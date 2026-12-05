@@ -277,6 +277,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
   const handleLaunch = (isTutorial = false) => {
     sfx.playStormOrBuff();
     if (isTutorial) {
+      try {
+        localStorage.removeItem('kt_tutorial_dismissed');
+      } catch {
+        // ignore storage restrictions
+      }
       const initialState = createInitialGameState({
         mode: 'pve',
         aiDifficulty: 'recruit',
@@ -297,6 +302,16 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
       return;
     }
 
+    let autoSpotlightFirstRun = false;
+    if (mode === 'pve' && coachMode) {
+      try {
+        autoSpotlightFirstRun =
+          localStorage.getItem('kt_tutorial_dismissed') !== '1';
+      } catch {
+        autoSpotlightFirstRun = true;
+      }
+    }
+
     const kz = KILLZONES.find((k) => k.id === killzoneId) || KILLZONES[0];
     const crit = CRIT_OPS.find((c) => c.id === critOpId) || CRIT_OPS[0];
 
@@ -304,6 +319,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
       mode,
       aiDifficulty,
       coachMode,
+      isTutorial: autoSpotlightFirstRun,
       playerRoster,
       enemyRoster,
       killzone: kz,

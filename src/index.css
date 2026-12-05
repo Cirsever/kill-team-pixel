@@ -2679,3 +2679,232 @@ button:disabled {
   font-weight: 800;
   color: #fff3c4;
 }
+
+/* ==================== CONTEXT-FOLLOWING SPOTLIGHT COACH OVERLAY ==================== */
+@keyframes reticlePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(255, 213, 79, 0.9),
+      0 0 18px rgba(255, 213, 79, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 3.5px #ffe57f, 0 0 26px rgba(92, 225, 255, 0.72);
+  }
+}
+
+@keyframes coachPopoverFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.kt-guided-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 125;
+  pointer-events: none;
+}
+
+.kt-spotlight-svg {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+
+.kt-spotlight-reticle {
+  position: fixed;
+  border-radius: 10px;
+  border: 2.5px solid #ffd54f;
+  pointer-events: none;
+  transition: left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: reticlePulse 1.5s infinite ease-in-out;
+}
+
+.reticle-corner {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-color: #7ee8ff;
+  border-style: solid;
+}
+
+.reticle-corner.tl {
+  top: -4px;
+  left: -4px;
+  border-width: 3px 0 0 3px;
+}
+
+.reticle-corner.tr {
+  top: -4px;
+  right: -4px;
+  border-width: 3px 3px 0 0;
+}
+
+.reticle-corner.bl {
+  bottom: -4px;
+  left: -4px;
+  border-width: 0 0 3px 3px;
+}
+
+.reticle-corner.br {
+  bottom: -4px;
+  right: -4px;
+  border-width: 0 3px 3px 0;
+}
+
+.kt-coach-popover {
+  position: fixed;
+  z-index: 126;
+  pointer-events: auto;
+  background: var(--parchment);
+  color: var(--ink-dark);
+  border: 3.5px solid #1b2028;
+  outline: 2px solid #ffd54f;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.72);
+  transition: left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: coachPopoverFloat 0.18s ease-out;
+}
+
+.kt-popover-arrow {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: var(--parchment);
+  transform: rotate(45deg);
+}
+
+.kt-popover-arrow.top {
+  top: -9px;
+  margin-left: -7px;
+  border-left: 3px solid #1b2028;
+  border-top: 3px solid #1b2028;
+}
+
+.kt-popover-arrow.bottom {
+  bottom: -9px;
+  margin-left: -7px;
+  border-right: 3px solid #1b2028;
+  border-bottom: 3px solid #1b2028;
+}
+
+.kt-popover-arrow.left {
+  left: -9px;
+  top: 42px;
+  border-left: 3px solid #1b2028;
+  border-bottom: 3px solid #1b2028;
+}
+
+.kt-popover-arrow.right {
+  right: -9px;
+  top: 42px;
+  border-right: 3px solid #1b2028;
+  border-top: 3px solid #1b2028;
+}
+
+.kt-coach-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.kt-coach-step-pill {
+  background: var(--crimson);
+  color: #fff6e5;
+  border: 1.5px solid #171a20;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+}
+
+.kt-coach-close-btn {
+  background: rgba(28, 34, 43, 0.12);
+  color: #463e30;
+  border: 1px solid #8a7f69;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.kt-coach-close-btn:hover {
+  background: rgba(28, 34, 43, 0.22);
+}
+
+.kt-coach-popover-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.kt-coach-avatar-badge {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 7px;
+  background: #222934;
+  border: 2px solid #ffd54f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.15);
+}
+
+.kt-coach-text-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.kt-coach-title {
+  font-size: 14px;
+  font-weight: 900;
+  color: #191d24;
+  margin-bottom: 3px;
+}
+
+.kt-coach-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.44;
+  color: #363024;
+}
+
+.kt-coach-popover-foot {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.kt-coach-next-btn {
+  background: #274c6e;
+  color: #eef7ff;
+  border: 1.5px solid #141920;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 900;
+}
+
+.cream-rivet-btn.tutorial-on {
+  background: #ffd54f;
+  color: #181b22;
+  border-color: #14181f;
+}

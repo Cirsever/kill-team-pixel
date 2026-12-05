@@ -56,6 +56,7 @@ import { BattlefieldCanvas } from './components/BattlefieldCanvas';
 import { OperativeDetailModal } from './components/OperativeDetailModal';
 import { MeleeModal, ShootingModal } from './components/CombatModals';
 import { InitiativeModal } from './components/InitiativeModal';
+import { GuidedTutorialOverlay } from './components/GuidedTutorialOverlay';
 import {
   CodexModal,
   MissionIntelModal,
@@ -197,13 +198,27 @@ export function App() {
     if (st.tutorial.completedSteps.includes(stepDone)) return st;
     const completed = [...st.tutorial.completedSteps, stepDone];
     const nextStep = Math.min(4, Math.max(st.tutorial.step, stepDone + 1));
+    const finishedAll = completed.length >= 3;
+    if (finishedAll) {
+      try {
+        localStorage.setItem('kt_tutorial_dismissed', '1');
+      } catch {
+        // ignore
+      }
+    }
     return {
       ...st,
       tutorial: {
-        active: completed.length < 3,
+        active: !finishedAll,
         step: nextStep,
         completedSteps: completed,
       },
+      battleLog: finishedAll
+        ? [
+            ...st.battleLog,
+            '🎓 恭喜完成全部实战教学步骤！你已掌握无网格走位、隐蔽/交战命令与四步投骰结算，现在自由指挥小队夺胜吧！',
+          ]
+        : st.battleLog,
     };
   };
 
@@ -451,12 +466,11 @@ export function App() {
         ? shooter.order
         : 'engage';
 
-      const stepped = markTutorialStep(prev, 3);
       return {
-        ...stepped,
-        stateVersion: stepped.stateVersion + 1,
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
         actionMode: 'idle',
-        operatives: stepped.operatives.map((o) =>
+        operatives: prev.operatives.map((o) =>
           o.uid === shooter.uid
             ? {
                 ...o,
@@ -753,6 +767,10 @@ export function App() {
         }
       }
 
+      if (attacker.side === 'player') {
+        cur = markTutorialStep(cur, 3);
+      }
+
       return resolvePostActionLifecycle(cur, attacker.uid, seq.resumeAiActorId);
     });
   };
@@ -807,12 +825,11 @@ export function App() {
         return { ...prev, meleeModal: null };
       }
 
-      const stepped = markTutorialStep(prev, 3);
       return {
-        ...stepped,
-        stateVersion: stepped.stateVersion + 1,
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
         actionMode: 'idle',
-        operatives: stepped.operatives.map((o) =>
+        operatives: prev.operatives.map((o) =>
           o.uid === attacker.uid
             ? {
                 ...o,
@@ -978,6 +995,10 @@ export function App() {
       }
       if (atkDmg > 0) {
         cur = applyDamageToOperative(cur, attacker.uid, atkDmg, defender.uid).nextState;
+      }
+
+      if (attacker.side === 'player') {
+        cur = markTutorialStep(cur, 3);
       }
 
       return resolvePostActionLifecycle(cur, attacker.uid, duel.resumeAiActorId);
@@ -1198,6 +1219,49 @@ export function App() {
               📖 桌面对照
             </button>
             <button
+              id="toggle-guided-tutorial-btn"
+              type="button"
+              className={`cream-rivet-btn subtle ${
+                gameState.tutorial?.active ? 'tutorial-on' : ''
+              }`}
+              onClick={() => {
+                sfx.playClick();
+                setGameState((p) => {
+                  if (!p) return p;
+                  const turnOn = !p.tutorial?.active;
+                  try {
+                    if (turnOn) {
+                      window.localStorage.removeItem('kt_tutorial_dismissed');
+                    } else {
+                      window.localStorage.setItem('kt_tutorial_dismissed', '1');
+                    }
+                  } catch {
+                    // ignore storage errors
+                  }
+                  return {
+                    ...p,
+                    tutorial: turnOn
+                      ? {
+                          active: true,
+                          step: 1,
+                          completedSteps:
+                            p.tutorial && p.tutorial.completedSteps.length < 3
+                              ? p.tutorial.completedSteps
+                              : [],
+                        }
+                      : {
+                          active: false,
+                          step: p.tutorial?.step ?? 4,
+                          completedSteps: p.tutorial?.completedSteps ?? [],
+                        },
+                  };
+                });
+              }}
+              title="开启或关闭跟随式蒙版教学会话"
+            >
+              🎓 引导
+            </button>
+            <button
               type="button"
               className="cream-rivet-btn subtle"
               onClick={() => {
@@ -1332,35 +1396,6 @@ export function App() {
               ↺ 返回军备室
             </button>
           </div>
-        </div>
-      )}
-
-      {/* GUIDED TUTORIAL STEP BANNER */}
-      {gameState.tutorial?.active && gameState.screen === 'battle' && (
-        <div className="tutorial-step-banner">
-          <span>
-            🎓 <strong>实战教学 ({gameState.tutorial.completedSteps.length}/3)：</strong>
-            {gameState.phase === 'deployment'
-              ? '开局准备【自由布阵】：可点选下方我方特工，再点击地图底线蓝色 4" 部署区调整开局位置，满意后点击右侧【✅ 确认部署】！'
-              : gameState.phase === 'strategy'
-              ? '第0步【战略阶段】：可先点击下方开启战略团策或移动 6" 元素风暴，再点击右侧【⚔️ 开始交火阶段】！'
-              : !gameState.tutorial.completedSteps.includes(1)
-              ? '第1课【无网格自由走位】：点击下方黄色【移动】，在 7" 绿圈内拖动标尺走到掩体或风暴圈内落脚！'
-              : !gameState.tutorial.completedSteps.includes(2)
-              ? '第2课【命令与专长】：点击右下【▼隐蔽 / ▲交战】切换命令，或点【交互】释放符文牧师风暴/烟雾弹！'
-              : '第3课【开火与拼刀】：点击【射击】或【冲锋】进攻敌军，或点【结束行动】体验交替激活！'}
-          </span>
-          <button
-            type="button"
-            className="tutorial-skip-btn"
-            onClick={() =>
-              setGameState((p) =>
-                p ? { ...p, tutorial: { active: false, step: 4, completedSteps: [1, 2, 3] } } : p
-              )
-            }
-          >
-            关闭指引
-          </button>
         </div>
       )}
 
@@ -2378,11 +2413,10 @@ export function App() {
               if (activeOp) {
                 setGameState((p) => {
                   if (!p) return p;
-                  const stepped = markTutorialStep(p, 3);
                   return advanceTurnAfterActivation(
-                    stepped,
+                    p,
                     activeOp.uid,
-                    stepped.isCounteractWindow
+                    p.isCounteractWindow
                   );
                 });
               }
@@ -2628,6 +2662,59 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* DYNAMIC CONTEXT-FOLLOWING SPOTLIGHT COACH OVERLAY */}
+      {gameState.tutorial?.active &&
+        !inspectOp &&
+        !showPloys &&
+        !showMissionIntel &&
+        !showCodex && (
+          <GuidedTutorialOverlay
+            state={gameState}
+            onDismissTutorial={() => {
+              try {
+                window.localStorage.setItem('kt_tutorial_dismissed', '1');
+              } catch {
+                // ignore storage errors
+              }
+              setGameState((p) =>
+                p
+                  ? {
+                      ...p,
+                      tutorial: {
+                        active: false,
+                        step: p.tutorial?.step ?? 4,
+                        completedSteps: p.tutorial?.completedSteps ?? [],
+                      },
+                    }
+                  : p
+              );
+            }}
+            onCompleteTutorial={() => {
+              try {
+                window.localStorage.setItem('kt_tutorial_dismissed', '1');
+              } catch {
+                // ignore storage errors
+              }
+              setGameState((p) =>
+                p
+                  ? {
+                      ...p,
+                      tutorial: {
+                        active: false,
+                        step: 4,
+                        completedSteps: [1, 2, 3],
+                      },
+                      battleLog: [
+                        ...p.battleLog,
+                        '🎓 恭喜完成【新手蒙版引导】！随时可点击右上角【🎓 引导】重新唤出聚焦指引。',
+                      ],
+                    }
+                  : p
+              );
+            }}
+          />
+        )}
     </div>
   );
 }
