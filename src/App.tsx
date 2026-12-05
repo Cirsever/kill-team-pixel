@@ -1,0 +1,2441 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  EquipmentId,
+  GameState,
+  MovePreview,
+  OrderState,
+  PloyCard,
+  TargetingPreview,
+  TeamSide,
+} from './types/game';
+import {
+  advanceTurnAfterActivation,
+  applyDamageToOperative,
+  checkTriggersAfterMoveOrDoor,
+  commitStrategyPhaseToFirefight,
+  confirmInitiativeChoice,
+  executeSingleAiActivation,
+  getTotalVp,
+  makeEffect,
+  passCounteractWindow,
+  performEquipmentAction,
+  performObjectiveMissionAction,
+  performUniqueActionImmediate,
+  rollInitiativeDice,
+  toggleHatchwayDoor,
+} from './engine/gameLogic';
+import {
+  autoCompleteMeleeDuel,
+  createMeleePreview,
+  createShootingPreview,
+  executeMeleeAttackerRoll,
+  executeMeleeDefenderRoll,
+  executeShootingAttackRoll,
+  executeShootingDefenseRoll,
+  getBestMeleeWeapon,
+  recomputeShootingOutcome,
+  resolveMeleeStep,
+  rollD6,
+  rollDisgustinglyResilientForSequence,
+} from './engine/combat';
+import {
+  distPoints,
+  getBaseRadiusInches,
+  getEnemiesInControlRange,
+  getNearbyClosedOrOpenDoor,
+  getObjectiveControlInfo,
+} from './engine/geometry';
+import { sfx } from './engine/sfx';
+import { SetupScreen } from './components/SetupScreen';
+import { BattlefieldCanvas } from './components/BattlefieldCanvas';
+import { OperativeDetailModal } from './components/OperativeDetailModal';
+import { MeleeModal, ShootingModal } from './components/CombatModals';
+import { InitiativeModal } from './components/InitiativeModal';
+import {
+  CodexModal,
+  MissionIntelModal,
+  PloysModal,
+} from './components/CardsAndCodexModal';
+import { getOperativeDataUrl } from './renderer/pixelSprites';
+import './index.css';
+
+export function App() {
+  const [gameState, setGameState] = useState<GameState | null>(null);
+  const [showPloys, setShowPloys] = useState(false);
+  const [showMissionIntel, setShowMissionIntel] = useState(false);
+  const [showCodex, setShowCodex] = useState(false);
+  const [showInteractTray, setShowInteractTray] = useState(false);
+  const [showSquadDrawer, setShowSquadDrawer] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(sfx.muted);
+
+  const lastPushedVersionRef = useRef<number>(0);
+
+  // Sync Online Room PVP State (Push local updates & Poll remote updates)
+  useEffect(() => {
+    if (!gameState || gameState.mode !== 'online_pvp' || !gameState.roomCode) {
+      return;
+    }
+    const code = gameState.roomCode;
+
+    if (gameState.stateVersion > lastPushedVersionRef.current) {
+      lastPushedVersionRef.current = gameState.stateVersion;
+      fetch(`/api/rooms/${code}/state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gameState: {
+            ...gameState,
+            onlineRole: undefined,
+          },
+        }),
+      }).catch(() => {});
+    }
+
+    const pollId = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/rooms/${code}`);
+        const data = await res.json();
+        const remote = data?.room?.gameState as GameState | undefined;
+        if (remote && remote.stateVersion > lastPushedVersionRef.current) {
+          lastPushedVersionRef.current = remote.stateVersion;
+          setGameState((prev) =>
+            prev
+              ? {
+                  ...remote,
+                  mode: 'online_pvp',
+                  onlineRole: prev.onlineRole,
+                  roomCode: prev.roomCode,
+                }
+              : prev
+          );
+        }
+      } catch {
+        // Ignore transient network hiccup
+      }
+    }, 850);
+
+    return () => clearInterval(pollId);
+  }, [gameState]);
+
+  // Automatic PVE AI Turn Execution when activeTurnSide === 'enemy' in Firefight
+  useEffect(() => {
+    if (!gameState) return;
+    if (
+      gameState.screen !== 'battle' ||
+      gameState.mode !== 'pve' ||
+      gameState.phase !== 'firefight' ||
+      !gameState.strategyInfo.decided ||
+      gameState.activeTurnSide !== 'enemy' ||
+      gameState.shootingModal ||
+      gameState.meleeModal
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      sfx.playMove();
+      setGameState((prev) => {
+        if (
+          !prev ||
+          prev.activeTurnSide !== 'enemy' ||
+          prev.screen !== 'battle' ||
+          prev.phase !== 'firefight' ||
+          prev.shootingModal ||
+          prev.meleeModal
+        ) {
+          return prev;
+        }
+        return executeSingleAiActivation(prev, true);
+      });
+    }, 760);
+
+    return () => clearTimeout(timer);
+  }, [gameState]);
+
+  // Advance tutorial step helper
+  const markTutorialStep = (st: GameState, stepDone: number): GameState => {
+    if (!st.tutorial?.active) return st;
+    if (st.tutorial.completedSteps.includes(stepDone)) return st;
+    const completed = [...st.tutorial.completedSteps, stepDone];
+    const nextStep = Math.min(4, Math.max(st.tutorial.step, stepDone + 1));
+    return {
+      ...st,
+      tutorial: {
+        active: completed.length < 3,
+        step: nextStep,
+        completedSteps: completed,
+      },
+    };
+  };
+
+  const handleSelectOperative = useCallback((uid: string) => {
+    sfx.playClick();
+    setShowInteractTray(false);
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const op = prev.operatives.find((o) => o.uid === uid);
+      if (!op || op.hp <= 0) return prev;
+
+      if (prev.phase === 'strategy') {
+        return { ...prev, inspectOperativeId: uid };
+      }
+
+      // In Counteract window, allow switching between eligible counteract operatives of activeTurnSide!
+      if (prev.isCounteractWindow) {
+        const team =
+          prev.activeTurnSide === 'player' ? prev.player : prev.enemy;
+        const eligible =
+          op.side === prev.activeTurnSide &&
+          op.activatedThisTurn &&
+          !op.counteractedThisTurn &&
+          (op.order === 'engage' || team.roster.id === 'sw_wolf_scouts');
+        if (eligible) {
+          return {
+            ...prev,
+            selectedOperativeId: uid,
+            actionMode: 'idle',
+            operatives: prev.operatives.map((o) =>
+              o.uid === uid
+                ? {
+                    ...o,
+                    ap: 1,
+                    maxAp: 1,
+                    isCounteracting: true,
+                    hasMovedThisActivation: false,
+                    shootCountThisActivation: 0,
+                    fightCountThisActivation: 0,
+                  }
+                : { ...o, isCounteracting: false, ap: o.activatedThisTurn ? 0 : o.ap }
+            ),
+          };
+        }
+        return { ...prev, inspectOperativeId: uid };
+      }
+
+      const currentOp = prev.operatives.find(
+        (o) => o.uid === prev.selectedOperativeId
+      );
+      const midActivation =
+        currentOp &&
+        currentOp.side === prev.activeTurnSide &&
+        !currentOp.activatedThisTurn &&
+        currentOp.ap < currentOp.maxAp;
+
+      if (midActivation && uid !== currentOp.uid) {
+        return { ...prev, inspectOperativeId: uid };
+      }
+
+      if (op.side !== prev.activeTurnSide || op.activatedThisTurn) {
+        return { ...prev, inspectOperativeId: uid };
+      }
+
+      return {
+        ...prev,
+        selectedOperativeId: uid,
+        actionMode: 'idle',
+        selectedWeaponId: null,
+        selectedUniqueActionId: null,
+      };
+    });
+  }, []);
+
+  const handleToggleOrder = () => {
+    sfx.playClick();
+    setGameState((prev) => {
+      if (!prev || !prev.selectedOperativeId) return prev;
+      const op = prev.operatives.find((o) => o.uid === prev.selectedOperativeId);
+      if (!op || op.side !== prev.activeTurnSide) return prev;
+      if (op.activatedThisTurn && !op.isCounteracting) return prev;
+
+      const nextOrder: OrderState = op.order === 'engage' ? 'conceal' : 'engage';
+      const updated = markTutorialStep(prev, 2);
+      return {
+        ...updated,
+        stateVersion: updated.stateVersion + 1,
+        operatives: updated.operatives.map((o) =>
+          o.uid === op.uid ? { ...o, order: nextOrder } : o
+        ),
+        battleLog: [
+          ...updated.battleLog,
+          `🔄【${op.template.shortName}】切换战术命令为【${
+            nextOrder === 'engage' ? '▲ 交战 Engage' : '▼ 隐蔽 Conceal'
+          }】。`,
+        ],
+      };
+    });
+  };
+
+  const handleCommitMove = (preview: MovePreview) => {
+    if (!preview.valid) return;
+    sfx.playMove();
+    setGameState((prev) => {
+      if (!prev || !prev.selectedOperativeId) return prev;
+      const op = prev.operatives.find((o) => o.uid === prev.selectedOperativeId);
+      if (!op) return prev;
+
+      const mode = prev.actionMode;
+      const apCost = mode === 'fall_back' ? 2 : 1;
+      if (op.ap < apCost) return prev;
+
+      const facing = preview.destX >= op.x ? 'right' : 'left';
+      const actionName =
+        mode === 'charge'
+          ? '冲锋'
+          : mode === 'dash'
+          ? '冲刺'
+          : mode === 'fall_back'
+          ? '战术撤退'
+          : '机动移动';
+
+      let nextState: GameState = markTutorialStep(prev, 1);
+      nextState = {
+        ...nextState,
+        stateVersion: nextState.stateVersion + 1,
+        actionMode: mode === 'charge' ? 'fight' : 'idle',
+        operatives: nextState.operatives.map((o) =>
+          o.uid === op.uid
+            ? {
+                ...o,
+                x: preview.destX,
+                y: preview.destY,
+                ap: o.ap - apCost,
+                onGuard: false,
+                facing,
+                hasMovedThisActivation:
+                  mode === 'move' || mode === 'fall_back'
+                    ? true
+                    : o.hasMovedThisActivation,
+                hasDashedThisActivation:
+                  mode === 'dash' ? true : o.hasDashedThisActivation,
+                hasChargedThisTurn:
+                  mode === 'charge' ? true : o.hasChargedThisTurn,
+              }
+            : o
+        ),
+        battleLog: [
+          ...nextState.battleLog,
+          `🥾【${op.template.shortName}】${actionName} ${preview.totalInches}"${
+            preview.onVantage ? ' (登上制高点)' : ''
+          }${preview.inStorm ? ' (踏入6"风暴圈)' : ''}。`,
+        ],
+      };
+
+      nextState = checkTriggersAfterMoveOrDoor(nextState, op.uid);
+      // If Counteracting, 1AP spent automatically finishes the Counteract window!
+      const afterOp = nextState.operatives.find((o) => o.uid === op.uid);
+      if (nextState.isCounteractWindow && afterOp && afterOp.ap <= 0) {
+        return advanceTurnAfterActivation(nextState, op.uid, true);
+      }
+      return nextState;
+    });
+  };
+
+  // ==================== 4-STEP SHOOTING HANDLERS ====================
+  const handleSelectShootTarget = (targetUid: string, preview: TargetingPreview) => {
+    sfx.playClick();
+    setGameState((prev) => {
+      if (!prev || !prev.selectedOperativeId) return prev;
+      const shooter = prev.operatives.find(
+        (o) => o.uid === prev.selectedOperativeId
+      );
+      const defender = prev.operatives.find((o) => o.uid === targetUid);
+      if (!shooter || !defender || shooter.ap < 1) return prev;
+
+      const weapon =
+        shooter.template.weapons.find((w) => w.id === prev.selectedWeaponId) ||
+        shooter.template.weapons.find((w) => w.type === 'ranged');
+      if (!weapon) return prev;
+
+      const extraPlasmaAp =
+        weapon.isPlasma && shooter.shootCountThisActivation >= 1 ? 1 : 0;
+      const apCost = 1 + extraPlasmaAp;
+      if (shooter.ap < apCost) return prev;
+
+      const atkTeam = shooter.side === 'player' ? prev.player : prev.enemy;
+      const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+      // Step 1: Open target confirmation & expected dice preview WITHOUT spending AP yet!
+      const seq = createShootingPreview(
+        shooter,
+        defender,
+        weapon,
+        preview,
+        apCost,
+        atkTeam,
+        defTeam,
+        prev.operatives,
+        prev.zoneTokens
+      );
+
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        shootingModal: seq,
+      };
+    });
+  };
+
+  const handleCancelShootPreview = () => {
+    sfx.playClick();
+    setGameState((prev) =>
+      prev ? { ...prev, shootingModal: null } : prev
+    );
+  };
+
+  const handleConfirmLockShoot = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      if (seq.stage !== 'confirm_target') return prev;
+      const shooter = prev.operatives.find((o) => o.uid === seq.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!shooter || !defender || shooter.ap < seq.apCost) {
+        return { ...prev, shootingModal: null };
+      }
+
+      const nextOrder: OrderState = seq.weapon.rules.includes('silent')
+        ? shooter.order
+        : 'engage';
+
+      const stepped = markTutorialStep(prev, 3);
+      return {
+        ...stepped,
+        stateVersion: stepped.stateVersion + 1,
+        actionMode: 'idle',
+        operatives: stepped.operatives.map((o) =>
+          o.uid === shooter.uid
+            ? {
+                ...o,
+                ap: o.ap - seq.apCost,
+                order: nextOrder,
+                shootCountThisActivation: o.shootCountThisActivation + 1,
+                facing: defender.x >= shooter.x ? 'right' : 'left',
+              }
+            : o
+        ),
+        shootingModal: {
+          ...seq,
+          stage: 'roll_attack',
+        },
+      };
+    });
+  };
+
+  const handleRollAttackDice = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      const attacker = prev.operatives.find((o) => o.uid === seq.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!attacker || !defender) return prev;
+
+      const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+      const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+      const rolled = executeShootingAttackRoll(
+        seq,
+        attacker,
+        defender,
+        atkTeam,
+        defTeam,
+        prev.operatives,
+        prev.zoneTokens
+      );
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        shootingModal: rolled,
+      };
+    });
+  };
+
+  const handleRollDefenseDice = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      const attacker = prev.operatives.find((o) => o.uid === seq.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!attacker || !defender) return prev;
+
+      const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+      const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+      const settled = executeShootingDefenseRoll(
+        seq,
+        defender,
+        atkTeam,
+        defTeam,
+        prev.zoneTokens
+      );
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        shootingModal: settled,
+      };
+    });
+  };
+
+  const handleRerollAttackDie = (dieId: string) => {
+    sfx.playDiceClatter(1);
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      const attacker = prev.operatives.find((o) => o.uid === seq.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!attacker || !defender) return prev;
+
+      const isPlayer = attacker.side === 'player';
+      const team = isPlayer ? prev.player : prev.enemy;
+      const oppTeam = isPlayer ? prev.enemy : prev.player;
+      if (!team.freeRerollAvailable && team.cp < 1) return prev;
+
+      const newVal = rollD6();
+      const updatedDice = seq.attackDice.map((d) =>
+        d.id === dieId
+          ? {
+              ...d,
+              value: newVal,
+              rerolled: true,
+              status: (newVal >= seq.expectedCrit
+                ? 'crit'
+                : newVal >= seq.expectedHit
+                ? 'normal'
+                : 'fail') as typeof d.status,
+            }
+          : d
+      );
+
+      const nextTeam = {
+        ...team,
+        cp: team.freeRerollAvailable ? team.cp : team.cp - 1,
+        freeRerollAvailable: false,
+      };
+
+      // Update piercing_crit_1 expectation if rerolling during 'roll_defense' before defender rolls!
+      const hasCritNow = updatedDice.some((d) => d.status === 'crit');
+      let nextExpectedDef = seq.expectedDefenseDice;
+      let nextPiercing = seq.piercingApplied;
+      if (
+        seq.stage === 'roll_defense' &&
+        hasCritNow &&
+        seq.weapon.rules.includes('piercing_crit_1') &&
+        seq.piercingApplied === 0 &&
+        defender.template.invulnSave === undefined
+      ) {
+        nextPiercing = 1;
+        nextExpectedDef = Math.max(0, 3 - nextPiercing);
+      }
+
+      let nextModal: typeof seq = {
+        ...seq,
+        attackDice: updatedDice,
+        attackerRerolled: true,
+        expectedDefenseDice: nextExpectedDef,
+        piercingApplied: nextPiercing,
+        summaryLines: [
+          ...seq.summaryLines,
+          `🎲 发动【指令重投】：攻击骰重投出 ${newVal} 点！`,
+        ],
+      };
+
+      if (seq.stage === 'settled') {
+        nextModal = recomputeShootingOutcome(
+          nextModal,
+          defender,
+          nextTeam,
+          oppTeam
+        );
+        nextModal = rollDisgustinglyResilientForSequence(
+          nextModal,
+          defender,
+          oppTeam
+        );
+      }
+
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        player: isPlayer ? nextTeam : prev.player,
+        enemy: !isPlayer ? nextTeam : prev.enemy,
+        shootingModal: nextModal,
+      };
+    });
+  };
+
+  const handleRerollDefenseDie = (dieId: string) => {
+    sfx.playDiceClatter(1);
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      const attacker = prev.operatives.find((o) => o.uid === seq.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!attacker || !defender) return prev;
+
+      const isPlayer = defender.side === 'player';
+      const team = isPlayer ? prev.player : prev.enemy;
+      const oppTeam = isPlayer ? prev.enemy : prev.player;
+      if (!team.freeRerollAvailable && team.cp < 1) return prev;
+
+      const newVal = rollD6();
+      const updatedDef = seq.defenseDice.map((d) =>
+        d.id === dieId
+          ? {
+              ...d,
+              value: newVal,
+              rerolled: true,
+              status: (newVal === 6
+                ? 'crit'
+                : newVal >= seq.expectedSave
+                ? 'normal'
+                : 'fail') as typeof d.status,
+            }
+          : d
+      );
+
+      const nextTeam = {
+        ...team,
+        cp: team.freeRerollAvailable ? team.cp : team.cp - 1,
+        freeRerollAvailable: false,
+      };
+
+      let recomputed = recomputeShootingOutcome(
+        {
+          ...seq,
+          defenseDice: updatedDef,
+          defenderRerolled: true,
+          summaryLines: [
+            ...seq.summaryLines,
+            `🛡️ 防御方【指令重投】：护甲骰重投出 ${newVal} 点！`,
+          ],
+        },
+        defender,
+        oppTeam,
+        nextTeam
+      );
+      recomputed = rollDisgustinglyResilientForSequence(
+        recomputed,
+        defender,
+        nextTeam
+      );
+
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        player: isPlayer ? nextTeam : prev.player,
+        enemy: !isPlayer ? nextTeam : prev.enemy,
+        shootingModal: recomputed,
+      };
+    });
+  };
+
+  const handleConfirmShooting = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      sfx.playShoot(Boolean(seq.weapon.isPlasma));
+      const attacker = prev.operatives.find((o) => o.uid === seq.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!attacker || !defender) return { ...prev, shootingModal: null };
+
+      const finalDmg = Math.max(0, seq.totalDamage - seq.drSavedDamage);
+      const stunHit = seq.weapon.rules.includes('stun') && seq.finalCritHits > 0;
+
+      let cur: GameState = {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        shootingModal: null,
+        operatives: prev.operatives.map((o) =>
+          o.uid === defender.uid && seq.ironHaloSaved > 0
+            ? { ...o, ironHaloUsed: true }
+            : o
+        ),
+        effects: [
+          ...prev.effects,
+          makeEffect({
+            type: 'beam',
+            x: attacker.x,
+            y: attacker.y,
+            targetX: defender.x,
+            targetY: defender.y,
+            color: seq.weapon.isPlasma ? '#5ce1ff' : '#ffd54f',
+          }),
+        ],
+        battleLog: [
+          ...prev.battleLog,
+          `🔫【${attacker.template.shortName}】以【${seq.weapon.name}】射击【${
+            defender.template.shortName
+          }】，造成 ${finalDmg} 点伤害${
+            seq.drSavedDamage > 0 ? ` (顽强免伤抵消 ${seq.drSavedDamage} 点)` : ''
+          }！`,
+        ],
+      };
+
+      cur = applyDamageToOperative(
+        cur,
+        defender.uid,
+        finalDmg,
+        attacker.uid,
+        stunHit
+      ).nextState;
+
+      if (seq.weapon.rules.includes('blast_2')) {
+        const splashTargets = cur.operatives.filter(
+          (o) =>
+            o.hp > 0 &&
+            o.side === defender.side &&
+            o.uid !== defender.uid &&
+            distPoints(o.x, o.y, defender.x, defender.y) <= 2.3
+        );
+        for (const st of splashTargets) {
+          const sDmg = Math.max(2, seq.weapon.dmgNormal);
+          cur = applyDamageToOperative(cur, st.uid, sDmg, attacker.uid).nextState;
+          cur = {
+            ...cur,
+            battleLog: [
+              ...cur.battleLog,
+              `💥「爆破 2"」溅射波及【${st.template.shortName}】(-${sDmg} HP)！`,
+            ],
+          };
+        }
+      }
+
+      if (seq.resumeAiActorId) {
+        if (cur.isCounteractWindow) {
+          return advanceTurnAfterActivation(cur, seq.resumeAiActorId, true);
+        }
+        const aiOp = cur.operatives.find((o) => o.uid === seq.resumeAiActorId);
+        if (!aiOp || aiOp.hp <= 0 || aiOp.ap <= 0) {
+          return advanceTurnAfterActivation(cur, seq.resumeAiActorId);
+        }
+        return {
+          ...cur,
+          activeTurnSide: 'enemy',
+          selectedOperativeId: seq.resumeAiActorId,
+        };
+      }
+
+      if (cur.isCounteractWindow) {
+        return advanceTurnAfterActivation(cur, attacker.uid, true);
+      }
+      return cur;
+    });
+  };
+
+  // ==================== 4-STEP MELEE HANDLERS ====================
+  const handleSelectFightTarget = (targetUid: string) => {
+    sfx.playClick();
+    setGameState((prev) => {
+      if (!prev || !prev.selectedOperativeId) return prev;
+      const attacker = prev.operatives.find(
+        (o) => o.uid === prev.selectedOperativeId
+      );
+      const defender = prev.operatives.find((o) => o.uid === targetUid);
+      if (!attacker || !defender || attacker.ap < 1) return prev;
+
+      const weapon = getBestMeleeWeapon(attacker);
+      const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+      const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+      // Step 1: Open melee target confirmation & expected dice preview WITHOUT spending AP yet!
+      const duel = createMeleePreview(
+        attacker,
+        defender,
+        weapon,
+        atkTeam,
+        defTeam,
+        prev.operatives,
+        prev.zoneTokens
+      );
+
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        meleeModal: duel,
+      };
+    });
+  };
+
+  const handleCancelMeleePreview = () => {
+    sfx.playClick();
+    setGameState((prev) => (prev ? { ...prev, meleeModal: null } : prev));
+  };
+
+  const handleConfirmLockMelee = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      if (duel.stage !== 'confirm_target') return prev;
+      const attacker = prev.operatives.find((o) => o.uid === duel.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === duel.defenderId);
+      if (!attacker || !defender || attacker.ap < 1) {
+        return { ...prev, meleeModal: null };
+      }
+
+      const stepped = markTutorialStep(prev, 3);
+      return {
+        ...stepped,
+        stateVersion: stepped.stateVersion + 1,
+        actionMode: 'idle',
+        operatives: stepped.operatives.map((o) =>
+          o.uid === attacker.uid
+            ? {
+                ...o,
+                ap: o.ap - 1,
+                order: 'engage',
+                fightCountThisActivation: o.fightCountThisActivation + 1,
+                facing: defender.x >= attacker.x ? 'right' : 'left',
+              }
+            : o
+        ),
+        meleeModal: {
+          ...duel,
+          stage: 'roll_attacker',
+        },
+      };
+    });
+  };
+
+  const handleRollMeleeAttacker = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      const attacker = prev.operatives.find((o) => o.uid === duel.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === duel.defenderId);
+      if (!attacker || !defender) return prev;
+
+      const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+      const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+      const nextDuel = executeMeleeAttackerRoll(
+        duel,
+        attacker,
+        defender,
+        atkTeam,
+        defTeam,
+        prev.operatives,
+        prev.zoneTokens
+      );
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        meleeModal: nextDuel,
+      };
+    });
+  };
+
+  const handleRollMeleeDefender = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      const attacker = prev.operatives.find((o) => o.uid === duel.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === duel.defenderId);
+      if (!attacker || !defender) return prev;
+
+      const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+      const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+      const nextDuel = executeMeleeDefenderRoll(
+        duel,
+        attacker,
+        defender,
+        atkTeam,
+        defTeam,
+        prev.operatives,
+        prev.zoneTokens
+      );
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        meleeModal: nextDuel,
+      };
+    });
+  };
+
+  const handlePlayerChooseMeleeDie = useCallback(
+    (dieId: string, action: 'strike' | 'parry') => {
+      if (action === 'strike') sfx.playSlash();
+      else sfx.playParry();
+
+      setGameState((prev) => {
+        if (!prev || !prev.meleeModal) return prev;
+        const duel = prev.meleeModal;
+        const attacker = prev.operatives.find((o) => o.uid === duel.attackerId);
+        const defender = prev.operatives.find((o) => o.uid === duel.defenderId);
+        if (!attacker || !defender) return prev;
+
+        const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+        const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+        const nextDuel = resolveMeleeStep(
+          duel,
+          dieId,
+          action,
+          attacker,
+          defender,
+          atkTeam,
+          defTeam
+        );
+        return {
+          ...prev,
+          stateVersion: prev.stateVersion + 1,
+          meleeModal: nextDuel,
+        };
+      });
+    },
+    []
+  );
+
+  const handleAutoFinishMelee = () => {
+    sfx.playSlash();
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      const attacker = prev.operatives.find((o) => o.uid === duel.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === duel.defenderId);
+      if (!attacker || !defender) return prev;
+
+      const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+      const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        meleeModal: autoCompleteMeleeDuel(
+          duel,
+          attacker,
+          defender,
+          atkTeam,
+          defTeam
+        ),
+      };
+    });
+  };
+
+  const handleCloseFinishedMelee = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      const attacker = prev.operatives.find((o) => o.uid === duel.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === duel.defenderId);
+      if (!attacker || !defender) return { ...prev, meleeModal: null };
+
+      const atkDmg = Math.max(0, attacker.hp - duel.attackerHp);
+      const defDmg = Math.max(0, defender.hp - duel.defenderHp);
+
+      let cur: GameState = {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        meleeModal: null,
+        effects: [
+          ...prev.effects,
+          makeEffect({
+            type: 'slash',
+            x: defender.x,
+            y: defender.y,
+            color: '#ffd54f',
+          }),
+        ],
+      };
+
+      if (defDmg > 0) {
+        cur = applyDamageToOperative(cur, defender.uid, defDmg, attacker.uid).nextState;
+      }
+      if (atkDmg > 0) {
+        cur = applyDamageToOperative(cur, attacker.uid, atkDmg, defender.uid).nextState;
+      }
+
+      if (duel.resumeAiActorId) {
+        if (cur.isCounteractWindow) {
+          return advanceTurnAfterActivation(cur, duel.resumeAiActorId, true);
+        }
+        const aiOp = cur.operatives.find((o) => o.uid === duel.resumeAiActorId);
+        if (!aiOp || aiOp.hp <= 0 || aiOp.ap <= 0) {
+          return advanceTurnAfterActivation(cur, duel.resumeAiActorId);
+        }
+        return {
+          ...cur,
+          activeTurnSide: 'enemy',
+          selectedOperativeId: duel.resumeAiActorId,
+        };
+      }
+
+      if (cur.isCounteractWindow) {
+        return advanceTurnAfterActivation(cur, attacker.uid, true);
+      }
+      return cur;
+    });
+  };
+
+  const handleActivatePloy = (ploy: PloyCard) => {
+    sfx.playStormOrBuff();
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const actingEnemySide =
+        (prev.mode === 'pvp' && prev.activeTurnSide === 'enemy') ||
+        (prev.mode === 'online_pvp' && prev.onlineRole === 'enemy');
+
+      const team = actingEnemySide ? prev.enemy : prev.player;
+      if (team.cp < ploy.cpCost || team.activePloys.includes(ploy.id)) return prev;
+
+      const nextTeam = {
+        ...team,
+        cp: team.cp - ploy.cpCost,
+        activePloys: [...team.activePloys, ploy.id],
+      };
+
+      let nextOps = prev.operatives;
+      const isPlusOneAp = [
+        'ploy_bounding_lope',
+        'ploy_counter_charge',
+        'ploy_wrath_angel',
+        'ploy_krump_em',
+        'ploy_command_override',
+        'ploy_recon_sweep',
+      ].includes(ploy.id);
+
+      if (isPlusOneAp && prev.selectedOperativeId) {
+        nextOps = nextOps.map((o) =>
+          o.uid === prev.selectedOperativeId ? { ...o, ap: o.ap + 1 } : o
+        );
+      } else if (ploy.id === 'ploy_grandfather_gift' && prev.selectedOperativeId) {
+        nextOps = nextOps.map((o) =>
+          o.uid === prev.selectedOperativeId
+            ? { ...o, hp: Math.min(o.maxHp, o.hp + 4) }
+            : o
+        );
+      } else if (ploy.id === 'ploy_sssshhhh') {
+        const dir = actingEnemySide ? 1.8 : -1.8;
+        nextOps = nextOps.map((o) =>
+          o.side === team.side && o.hp > 0 && o.order === 'conceal'
+            ? { ...o, y: Math.max(2, Math.min(28, o.y + dir)) }
+            : o
+        );
+      }
+
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        player: actingEnemySide ? prev.player : nextTeam,
+        enemy: actingEnemySide ? nextTeam : prev.enemy,
+        operatives: nextOps,
+        battleLog: [
+          ...prev.battleLog,
+          `🏳️ 发动阵营团策【${ploy.name}】(-${ploy.cpCost} CP)！`,
+        ],
+      };
+    });
+  };
+
+  if (!gameState || gameState.screen === 'setup') {
+    return (
+      <SetupScreen
+        onStartBattleState={(st) => {
+          lastPushedVersionRef.current = st.stateVersion;
+          setGameState(st);
+        }}
+      />
+    );
+  }
+
+  // ==================== BATTLE & GAMEOVER SCREEN ====================
+  const activeOp =
+    gameState.operatives.find((o) => o.uid === gameState.selectedOperativeId) ||
+    null;
+
+  const inspectOp = gameState.inspectOperativeId
+    ? gameState.operatives.find((o) => o.uid === gameState.inspectOperativeId) ||
+      null
+    : null;
+
+  const canControlActiveSide =
+    gameState.mode === 'pvp'
+      ? true
+      : gameState.mode === 'online_pvp'
+      ? gameState.onlineRole === gameState.activeTurnSide
+      : gameState.activeTurnSide === 'player';
+
+  const canActWithSelected =
+    gameState.phase === 'firefight' &&
+    Boolean(activeOp) &&
+    canControlActiveSide &&
+    activeOp!.side === gameState.activeTurnSide &&
+    (!activeOp!.activatedThisTurn || Boolean(activeOp!.isCounteracting)) &&
+    activeOp!.hp > 0;
+
+  const engagedEnemies = activeOp
+    ? getEnemiesInControlRange(activeOp, gameState.operatives)
+    : [];
+
+  const rangedWeapons = activeOp
+    ? activeOp.template.weapons.filter((w) => w.type === 'ranged')
+    : [];
+
+  const maxShoots = activeOp?.template.doubleShootOrFight ? 2 : 1;
+  const maxFights = activeOp?.template.doubleShootOrFight ? 2 : 1;
+
+  const canMove =
+    canActWithSelected &&
+    activeOp!.ap >= 1 &&
+    !activeOp!.hasMovedThisActivation &&
+    !activeOp!.hasChargedThisTurn &&
+    engagedEnemies.length === 0;
+
+  const canShoot =
+    canActWithSelected &&
+    activeOp!.ap >= 1 &&
+    rangedWeapons.length > 0 &&
+    activeOp!.shootCountThisActivation < maxShoots &&
+    engagedEnemies.length === 0;
+
+  const canCharge =
+    canActWithSelected &&
+    !gameState.isCounteractWindow &&
+    activeOp!.ap >= 1 &&
+    !activeOp!.hasMovedThisActivation &&
+    !activeOp!.hasDashedThisActivation &&
+    !activeOp!.hasChargedThisTurn &&
+    engagedEnemies.length === 0;
+
+  const canFight =
+    canActWithSelected &&
+    activeOp!.ap >= 1 &&
+    engagedEnemies.length > 0 &&
+    activeOp!.fightCountThisActivation < maxFights;
+
+  const canFallBack =
+    canActWithSelected &&
+    !gameState.isCounteractWindow &&
+    activeOp!.ap >= 2 &&
+    engagedEnemies.length > 0 &&
+    !activeOp!.hasMovedThisActivation;
+
+  const nearbyDoor = activeOp
+    ? getNearbyClosedOrOpenDoor(activeOp, gameState.killzone)
+    : null;
+
+  const nearbyControllableObj = activeOp
+    ? gameState.killzone.objectives.find((obj) => {
+        const d =
+          distPoints(activeOp.x, activeOp.y, obj.x, obj.y) -
+          getBaseRadiusInches(activeOp.template.baseSize);
+        if (d > 1.55) return false;
+        const ctrl = getObjectiveControlInfo(
+          obj,
+          gameState.operatives,
+          gameState.critOp.id
+        );
+        return ctrl.controlledBy === activeOp.side;
+      })
+    : undefined;
+
+  const currentTeamForHud =
+    (gameState.mode === 'pvp' && gameState.activeTurnSide === 'enemy') ||
+    (gameState.mode === 'online_pvp' && gameState.onlineRole === 'enemy')
+      ? gameState.enemy
+      : gameState.player;
+
+  const aliveMySquadCount = gameState.operatives.filter(
+    (o) => o.side === currentTeamForHud.side && o.hp > 0
+  ).length;
+
+  return (
+    <div className="battle-app-shell">
+      {/* TOP BAR */}
+      <header className="battle-topbar">
+        <div className="topbar-row-1">
+          <button
+            id="open-mission-intel-btn"
+            type="button"
+            className="mission-title-btn"
+            onClick={() => setShowMissionIntel(true)}
+          >
+            <span className="eagle-icon">🦅</span>
+            <div>
+              <div className="mission-name-main">
+                {gameState.killzone.name}
+                {gameState.roomCode ? ` · 房间[${gameState.roomCode}]` : ''}
+              </div>
+              <div className="mission-sub-link">
+                {gameState.critOp.name} · 地形与任务卡 ▸
+              </div>
+            </div>
+          </button>
+
+          <div className="topbar-right-btns">
+            <button
+              id="open-ploys-btn"
+              type="button"
+              className="cream-rivet-btn"
+              onClick={() => setShowPloys(true)}
+            >
+              🏳️ 团策 {currentTeamForHud.cp}
+            </button>
+            <button
+              id="open-codex-battle-btn"
+              type="button"
+              className="cream-rivet-btn"
+              onClick={() => setShowCodex(true)}
+            >
+              📖 桌面对照
+            </button>
+            <button
+              type="button"
+              className="cream-rivet-btn subtle"
+              onClick={() => {
+                sfx.muted = !soundMuted;
+                setSoundMuted(sfx.muted);
+              }}
+              title="音效开关"
+            >
+              {soundMuted ? '🔇' : '🔊'}
+            </button>
+            <button
+              type="button"
+              className="cream-rivet-btn subtle"
+              onClick={() => setGameState(null)}
+              title="返回军备室重选队伍与地图"
+            >
+              ↺ 重选
+            </button>
+          </div>
+        </div>
+
+        {/* Scoreboard Row */}
+        <div className="scoreboard-strip">
+          <div className="score-team-box player-bg">
+            <span className="score-team-name">
+              蓝 · {gameState.player.roster.name.split(' · ')[0]}
+            </span>
+            <strong className="score-vp-num">
+              {getTotalVp(gameState.player)}
+            </strong>
+          </div>
+
+          <div className="score-turn-center">
+            <div className="tp-label">
+              第 {gameState.turningPoint} / 4 轮 ·{' '}
+              {gameState.phase === 'strategy' ? '战略阶段' : '交火阶段'}
+            </div>
+            <div
+              className={`turn-who ${
+                gameState.activeTurnSide === 'player' ? 'p-turn' : 'e-turn'
+              }`}
+            >
+              {gameState.phase === 'strategy'
+                ? '战前部署团策与风暴'
+                : gameState.isCounteractWindow
+                ? '⚡ 反制行动窗口 (1AP)'
+                : gameState.activeTurnSide === 'player'
+                ? '蓝方激活行动'
+                : gameState.mode === 'pve'
+                ? '敌方 AI 行动中...'
+                : '红方激活行动'}
+            </div>
+          </div>
+
+          <div className="score-team-box enemy-bg">
+            <strong className="score-vp-num">
+              {getTotalVp(gameState.enemy)}
+            </strong>
+            <span className="score-team-name">
+              红 · {gameState.enemy.roster.name.split(' · ')[0]}
+            </span>
+          </div>
+        </div>
+
+        {/* Objective Status Strip + Tac Op Progress */}
+        <div className="objective-status-bar">
+          <div className="obj-pills-wrap">
+            {gameState.killzone.objectives.map((obj) => {
+              const info = getObjectiveControlInfo(
+                obj,
+                gameState.operatives,
+                gameState.critOp.id
+              );
+              return (
+                <div
+                  key={obj.id}
+                  className={`obj-status-item ${
+                    info.controlledBy ? `ctrl-${info.controlledBy}` : ''
+                  }`}
+                >
+                  <span className="obj-badge-letter">{obj.id}</span>
+                  <span>
+                    蓝{info.playerApl} 红{info.enemyApl}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="tacop-mini-card-btn"
+            onClick={() => setShowMissionIntel(true)}
+          >
+            🃏 {currentTeamForHud.tacOp.name.slice(0, 4)}{' '}
+            {currentTeamForHud.score.tacVp}/6
+          </button>
+        </div>
+      </header>
+
+      {/* GUIDED TUTORIAL STEP BANNER */}
+      {gameState.tutorial?.active && (
+        <div className="tutorial-step-banner">
+          <span>
+            🎓 <strong>实战教学 ({gameState.tutorial.completedSteps.length}/3)：</strong>
+            {gameState.phase === 'strategy'
+              ? '第0步【战略阶段】：可先点击下方开启战略团策或移动 6" 元素风暴，再点击右侧【⚔️ 开始交火阶段】！'
+              : !gameState.tutorial.completedSteps.includes(1)
+              ? '第1课【无网格自由走位】：点击下方黄色【移动】，在 7" 绿圈内拖动标尺走到掩体或风暴圈内落脚！'
+              : !gameState.tutorial.completedSteps.includes(2)
+              ? '第2课【命令与专长】：点击右下【▼隐蔽 / ▲交战】切换命令，或点【交互】释放符文牧师风暴/烟雾弹！'
+              : '第3课【开火与拼刀】：点击【射击】或【冲锋】进攻敌军，或点【结束行动】体验交替激活！'}
+          </span>
+          <button
+            type="button"
+            className="tutorial-skip-btn"
+            onClick={() =>
+              setGameState((p) =>
+                p ? { ...p, tutorial: { active: false, step: 4, completedSteps: [1, 2, 3] } } : p
+              )
+            }
+          >
+            关闭指引
+          </button>
+        </div>
+      )}
+
+      {/* STRATEGY PHASE ACTION STRIP (TP 1..4) */}
+      {gameState.phase === 'strategy' && (
+        <div className="strategy-phase-bar">
+          <div className="strat-info-left">
+            <strong>
+              🏴 第 {gameState.turningPoint} 轮【战略阶段】
+              {gameState.strategyInfo.decided
+                ? ` · 先攻骰 蓝(${gameState.strategyInfo.playerRoll}) vs 红(${
+                    gameState.strategyInfo.enemyRoll
+                  }) → ${
+                    gameState.initiativeSide === 'player' ? '蓝方先手' : '红方先手'
+                  }`
+                : ' · 等待投掷先攻骰...'}
+            </strong>
+            <span className="strat-hint">
+              可发动战略团策({currentTeamForHud.cp}CP)
+              {currentTeamForHud.roster.id === 'sw_wolf_scouts'
+                ? ' · 狼群侦察兵可免费部署 6" 元素风暴！'
+                : ''}
+            </span>
+          </div>
+
+          <div className="strat-btns-right">
+            {currentTeamForHud.roster.id === 'sw_wolf_scouts' && (
+              <button
+                id="strat-place-storm-btn"
+                type="button"
+                className={`subtray-btn skill ${
+                  gameState.actionMode === 'strategy_place_storm' ? 'active' : ''
+                }`}
+                onClick={() => {
+                  sfx.playStormOrBuff();
+                  setGameState((p) =>
+                    p
+                      ? {
+                          ...p,
+                          actionMode:
+                            p.actionMode === 'strategy_place_storm'
+                              ? 'idle'
+                              : 'strategy_place_storm',
+                        }
+                      : p
+                  );
+                }}
+              >
+                ❄️ {gameState.actionMode === 'strategy_place_storm' ? '点击地图放置风暴...' : '部署6"元素风暴'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="cream-rivet-btn"
+              onClick={() => setShowPloys(true)}
+            >
+              🏳️ 选战略团策
+            </button>
+
+            <button
+              id="commit-strategy-btn"
+              type="button"
+              className="ploy-cast-btn start-firefight-btn"
+              onClick={() => {
+                sfx.playStormOrBuff();
+                setGameState((p) =>
+                  p ? commitStrategyPhaseToFirefight(p) : p
+                );
+              }}
+            >
+              ⚔️ 开始交火阶段 ▸
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* COUNTERACT WINDOW BANNER */}
+      {gameState.phase === 'firefight' &&
+        gameState.isCounteractWindow &&
+        canControlActiveSide && (
+          <div className="counteract-banner">
+            <span>
+              ⚡ <strong>反制行动窗口 (Counteract)：</strong>敌方人数更多，你可任选一名可用特工免费执行 1AP 行动（移动限 2" / 射击 / 近战）！
+            </span>
+            <button
+              id="pass-counteract-btn"
+              type="button"
+              className="cream-rivet-btn"
+              onClick={() =>
+                setGameState((p) => (p ? passCounteractWindow(p) : p))
+              }
+            >
+              ⏭️ 跳过反制
+            </button>
+          </div>
+        )}
+
+      {/* AI Action Notification Toast */}
+      {gameState.aiBanner && gameState.phase === 'firefight' && (
+        <div className="ai-action-toast">{gameState.aiBanner}</div>
+      )}
+
+      {/* MAIN 3-COLUMN WORKSPACE */}
+      <div className="battle-main-grid">
+        {/* DESKTOP LEFT PANEL */}
+        <aside className="desktop-side-panel left-roster-panel">
+          <div className="side-panel-title">
+            🔵 蓝方小队 ({gameState.operatives.filter((o) => o.side === 'player' && o.hp > 0).length}/
+            {gameState.player.roster.operatives.length})
+          </div>
+          <div className="roster-unit-list">
+            {gameState.operatives
+              .filter((o) => o.side === 'player')
+              .map((op) => {
+                const dead = op.hp <= 0;
+                const selected = op.uid === gameState.selectedOperativeId;
+                return (
+                  <div
+                    key={op.uid}
+                    className={`roster-unit-row ${selected ? 'selected' : ''} ${
+                      dead ? 'dead' : op.activatedThisTurn && !op.isCounteracting ? 'done' : ''
+                    }`}
+                    onClick={() => !dead && handleSelectOperative(op.uid)}
+                  >
+                    <img
+                      src={getOperativeDataUrl(op.template, true)}
+                      alt={op.template.shortName}
+                      className="kt-pixel-img mini-unit-avatar"
+                    />
+                    <div className="unit-row-info">
+                      <div className="unit-row-top">
+                        <strong>{op.template.shortName}</strong>
+                        <span className="unit-order-mini">
+                          {dead
+                            ? '💀阵亡'
+                            : op.isCounteracting
+                            ? '⚡反制中'
+                            : op.activatedThisTurn
+                            ? '✓已完毕'
+                            : op.order === 'engage'
+                            ? '▲交战'
+                            : '▼隐蔽'}
+                        </span>
+                      </div>
+                      <div className="unit-row-sub">
+                        HP {op.hp}/{op.maxHp} · AP {op.ap}/{op.maxAp} · 移{op.template.move}"
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="unit-card-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setGameState((p) =>
+                          p ? { ...p, inspectOperativeId: op.uid } : p
+                        );
+                      }}
+                      title="查看数据卡"
+                    >
+                      📋
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+
+          <div className="side-panel-title" style={{ marginTop: 10 }}>
+            🔴 红方小队 ({gameState.operatives.filter((o) => o.side === 'enemy' && o.hp > 0).length}/
+            {gameState.enemy.roster.operatives.length})
+          </div>
+          <div className="roster-unit-list">
+            {gameState.operatives
+              .filter((o) => o.side === 'enemy')
+              .map((op) => {
+                const dead = op.hp <= 0;
+                const selected = op.uid === gameState.selectedOperativeId;
+                return (
+                  <div
+                    key={op.uid}
+                    className={`roster-unit-row enemy ${selected ? 'selected' : ''} ${
+                      dead ? 'dead' : op.activatedThisTurn && !op.isCounteracting ? 'done' : ''
+                    }`}
+                    onClick={() => !dead && handleSelectOperative(op.uid)}
+                  >
+                    <img
+                      src={getOperativeDataUrl(op.template, true)}
+                      alt={op.template.shortName}
+                      className="kt-pixel-img mini-unit-avatar"
+                    />
+                    <div className="unit-row-info">
+                      <div className="unit-row-top">
+                        <strong>{op.template.shortName}</strong>
+                        <span>
+                          {dead
+                            ? '💀已歼灭'
+                            : op.activatedThisTurn
+                            ? '✓已完毕'
+                            : op.order === 'engage'
+                            ? '▲交战'
+                            : '▼隐蔽'}
+                        </span>
+                      </div>
+                      <div className="unit-row-sub">
+                        HP {op.hp}/{op.maxHp} · 护甲 {op.template.save}+
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="unit-card-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setGameState((p) =>
+                          p ? { ...p, inspectOperativeId: op.uid } : p
+                        );
+                      }}
+                      title="查看数据卡"
+                    >
+                      📋
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+        </aside>
+
+        {/* CENTER BATTLEFIELD CANVAS */}
+        <main className="battle-center-stage">
+          <BattlefieldCanvas
+            state={gameState}
+            canControlActiveSide={canControlActiveSide}
+            onSelectOperative={handleSelectOperative}
+            onInspectOperative={(uid) =>
+              setGameState((p) => (p ? { ...p, inspectOperativeId: uid } : p))
+            }
+            onCommitMove={handleCommitMove}
+            onSelectShootTarget={handleSelectShootTarget}
+            onSelectFightTarget={handleSelectFightTarget}
+            onCommitUniqueActionAt={(x, y, targetUid) => {
+              if (!activeOp || !gameState.selectedUniqueActionId) return;
+              sfx.playStormOrBuff();
+              setGameState((prev) => {
+                if (!prev || !prev.selectedUniqueActionId) return prev;
+                const next = markTutorialStep(
+                  performUniqueActionImmediate(
+                    prev,
+                    activeOp.uid,
+                    prev.selectedUniqueActionId,
+                    x,
+                    y,
+                    targetUid
+                  ),
+                  2
+                );
+                return next;
+              });
+            }}
+            onCommitEquipmentAt={(x, y) => {
+              if (!activeOp) return;
+              sfx.playExplosion();
+              const eqMap: Record<string, EquipmentId> = {
+                throw_smoke: 'eq_smoke_grenade',
+                throw_eq_frag: 'eq_frag_pack',
+                place_eq_barricade: 'eq_barricade',
+              };
+              const eqId = eqMap[gameState.actionMode];
+              if (!eqId) return;
+              setGameState((prev) =>
+                prev
+                  ? markTutorialStep(
+                      performEquipmentAction(prev, activeOp.uid, eqId, x, y),
+                      2
+                    )
+                  : prev
+              );
+            }}
+            onCommitStrategyStormAt={(x, y) => {
+              sfx.playStormOrBuff();
+              const stormOwner: TeamSide =
+                gameState.mode === 'online_pvp' && gameState.onlineRole === 'enemy'
+                  ? 'enemy'
+                  : 'player';
+              setGameState((prev) => {
+                if (!prev) return prev;
+                const existing = prev.zoneTokens.find(
+                  (z) => z.type === 'storm' && z.owner === stormOwner
+                );
+                const nextZones = existing
+                  ? prev.zoneTokens.map((z) =>
+                      z.id === existing.id ? { ...z, x, y } : z
+                    )
+                  : [
+                      ...prev.zoneTokens,
+                      {
+                        id: `storm_${stormOwner}`,
+                        type: 'storm' as const,
+                        owner: stormOwner,
+                        x,
+                        y,
+                        radius: 6.0,
+                        label: '6" 元素风暴',
+                      },
+                    ];
+                return {
+                  ...prev,
+                  stateVersion: prev.stateVersion + 1,
+                  actionMode: 'idle',
+                  zoneTokens: nextZones,
+                  battleLog: [
+                    ...prev.battleLog,
+                    `❄️ 战略弈策：已将 6" 元素风暴部署至 (${x.toFixed(1)}", ${y.toFixed(1)}")！`,
+                  ],
+                };
+              });
+            }}
+          />
+        </main>
+
+        {/* DESKTOP RIGHT PANEL */}
+        <aside className="desktop-side-panel right-intel-panel">
+          {gameState.coachMode && (
+            <div className="coach-live-box">
+              <div className="side-panel-title">🎓 桌面过渡实时教练</div>
+              <p className="coach-tip-text">
+                {gameState.phase === 'strategy' &&
+                  '🏴 桌面每轮先进行【战略阶段】：投先攻骰、获 CP、释放战略团策或部署狼群元素风暴，再进入交替激活的交火阶段。'}
+                {gameState.phase === 'firefight' &&
+                  gameState.actionMode === 'move' &&
+                  '📏 无网格自由走位：在圆环内任意移动鼠标，虚线卷尺实时显示英寸距离、掩体保护与未来可射击视线！'}
+                {gameState.phase === 'firefight' &&
+                  gameState.actionMode === 'fall_back' &&
+                  '🏃 战术撤退 (2AP)：脱离敌军 1" 控制圈重获射击自由，让队友得以集火该敌军！'}
+                {gameState.phase === 'firefight' &&
+                  gameState.actionMode === 'charge' &&
+                  '⚔️ 冲锋规则：可直接点击射程内敌军自动贴底盘！普通单位须为▲交战才能冲锋（野狼在6"风暴内或兽人可▼隐蔽冲锋！）。'}
+                {gameState.phase === 'firefight' &&
+                  gameState.actionMode === 'shoot' &&
+                  '🔫 瞄准规则：绿圈为合法目标；若目标显示🔒【隐蔽+轻掩体】，尝试爬上▲制高点或冲锋破隐！'}
+                {gameState.phase === 'firefight' &&
+                  gameState.actionMode === 'idle' &&
+                  '💡 提示：点击下方行动卡执行移动/射击/冲锋/交互；右键任意小人直接查看桌面原版数据卡。'}
+              </p>
+            </div>
+          )}
+
+          <div className="side-panel-card-summary">
+            <div className="side-panel-title">🃏 本局计分面板 (满分 21VP)</div>
+            <div className="mini-vp-bars">
+              <div>
+                🚩 主任务 ({gameState.critOp.name.split(' · ')[0]})：
+                {currentTeamForHud.score.critVp} / 6 VP
+              </div>
+              <div>
+                🃏 战术卡 ({currentTeamForHud.tacOp.name})：
+                {currentTeamForHud.score.tacVp} / 6 VP
+              </div>
+              <div>
+                💀 歼灭分 (Kill Op)：{currentTeamForHud.score.killVp} / 6 VP
+              </div>
+            </div>
+          </div>
+
+          <div className="battle-log-panel">
+            <div className="side-panel-title">📜 战况记录 · BATTLE LOG</div>
+            <div className="battle-log-scroll">
+              {[...gameState.battleLog].reverse().map((entry, idx) => (
+                <div key={idx} className="log-item">
+                  {entry}
+                </div>
+              ))}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* CONTEXTUAL WEAPON / INTERACT SUB-TRAY */}
+      {activeOp &&
+        gameState.phase === 'firefight' &&
+        gameState.actionMode === 'shoot' &&
+        rangedWeapons.length > 0 && (
+          <div className="contextual-subtray">
+            <span className="subtray-label">
+              选择射击武器（点击地图绿圈敌军开火）：
+            </span>
+            <div className="subtray-pills">
+              {rangedWeapons.map((w) => {
+                const chosen =
+                  (gameState.selectedWeaponId || rangedWeapons[0].id) === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`subtray-btn ${chosen ? 'active' : ''}`}
+                    onClick={() =>
+                      setGameState((p) =>
+                        p ? { ...p, selectedWeaponId: w.id } : p
+                      )
+                    }
+                  >
+                    🔫 {w.name} ({w.attacks}骰 {w.hit}+ 伤{w.dmgNormal}/
+                    {w.dmgCrit})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+      {activeOp &&
+        gameState.phase === 'firefight' &&
+        showInteractTray &&
+        canActWithSelected && (
+          <div className="contextual-subtray interact-tray">
+            <div className="subtray-pills">
+              {/* 3" Dash */}
+              {!gameState.isCounteractWindow && (
+                <button
+                  type="button"
+                  className="subtray-btn"
+                  disabled={
+                    activeOp.ap < 1 ||
+                    activeOp.hasDashedThisActivation ||
+                    activeOp.hasChargedThisTurn ||
+                    engagedEnemies.length > 0
+                  }
+                  onClick={() => {
+                    setShowInteractTray(false);
+                    setGameState((p) => (p ? { ...p, actionMode: 'dash' } : p));
+                  }}
+                >
+                  💨 冲刺 Dash (3" 微调 · 1AP)
+                </button>
+              )}
+
+              {/* 2AP Fall Back when engaged in melee! */}
+              {engagedEnemies.length > 0 && (
+                <button
+                  type="button"
+                  className="subtray-btn highlight"
+                  disabled={!canFallBack}
+                  onClick={() => {
+                    setShowInteractTray(false);
+                    setGameState((p) =>
+                      p ? { ...p, actionMode: 'fall_back' } : p
+                    );
+                  }}
+                >
+                  🏃 战术撤退 Fall Back (脱离近战 · 2AP)
+                </button>
+              )}
+
+              {/* 1AP Guard Overwatch */}
+              {!gameState.isCounteractWindow &&
+                rangedWeapons.length > 0 &&
+                engagedEnemies.length === 0 && (
+                  <button
+                    type="button"
+                    className="subtray-btn"
+                    disabled={activeOp.ap < 1 || activeOp.onGuard}
+                    onClick={() => {
+                      sfx.playClick();
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p
+                          ? {
+                              ...p,
+                              stateVersion: p.stateVersion + 1,
+                              operatives: p.operatives.map((o) =>
+                                o.uid === activeOp.uid
+                                  ? {
+                                      ...o,
+                                      ap: o.ap - 1,
+                                      order: 'engage',
+                                      onGuard: true,
+                                    }
+                                  : o
+                              ),
+                              battleLog: [
+                                ...p.battleLog,
+                                `👁️【${activeOp.template.shortName}】进入【警戒架枪 Guard】状态，随时反应射击暴露移动的敌军！`,
+                              ],
+                            }
+                          : p
+                      );
+                    }}
+                  >
+                    👁️ 警戒架枪 Guard (反应射击 · 1AP)
+                  </button>
+                )}
+
+              {/* Objective Mission Action */}
+              {nearbyControllableObj && !activeOp.template.isBeastOrDrone && (
+                <button
+                  type="button"
+                  className="subtray-btn highlight"
+                  disabled={activeOp.ap < 1}
+                  onClick={() => {
+                    sfx.playStormOrBuff();
+                    setShowInteractTray(false);
+                    setGameState((p) =>
+                      p
+                        ? performObjectiveMissionAction(
+                            p,
+                            activeOp.uid,
+                            nearbyControllableObj.id
+                          )
+                        : p
+                    );
+                  }}
+                >
+                  📡 点 {nearbyControllableObj.id}：
+                  {gameState.critOp.missionActionName}
+                </button>
+              )}
+
+              {/* Gallowdark Hatchway Open/Close */}
+              {nearbyDoor && (
+                <button
+                  type="button"
+                  className="subtray-btn highlight"
+                  disabled={activeOp.ap < 1}
+                  onClick={() => {
+                    sfx.playClick();
+                    setShowInteractTray(false);
+                    setGameState((p) =>
+                      p ? toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id) : p
+                    );
+                  }}
+                >
+                  🚪 {nearbyDoor.isOpen ? '关闭' : '打开'}【{nearbyDoor.name}】(1AP)
+                </button>
+              )}
+
+              {/* Operative Specialist Unique Actions */}
+              {activeOp.template.uniqueActions.map((ua) => {
+                const usedTurn = activeOp.usedOnceTurnActions.includes(ua.id);
+                const usedBattle = activeOp.usedOnceBattleActions.includes(ua.id);
+                const disabled =
+                  activeOp.ap < ua.apCost || usedTurn || usedBattle;
+                return (
+                  <button
+                    key={ua.id}
+                    type="button"
+                    className="subtray-btn skill"
+                    disabled={disabled}
+                    onClick={() => {
+                      setShowInteractTray(false);
+                      if (ua.effectType === 'squig_boom') {
+                        sfx.playExplosion();
+                        setGameState((p) =>
+                          p
+                            ? performUniqueActionImmediate(
+                                p,
+                                activeOp.uid,
+                                ua.id,
+                                activeOp.x,
+                                activeOp.y
+                              )
+                            : p
+                        );
+                      } else {
+                        setGameState((p) =>
+                          p
+                            ? {
+                                ...p,
+                                actionMode: 'unique_action',
+                                selectedUniqueActionId: ua.id,
+                              }
+                            : p
+                        );
+                      }
+                    }}
+                  >
+                    ⚡ {ua.name} ({ua.apCost}AP
+                    {usedBattle ? '·已用完' : usedTurn ? '·本轮已用' : ''})
+                  </button>
+                );
+              })}
+
+              {/* Team Universal Equipment Active Items */}
+              {!activeOp.template.isBeastOrDrone &&
+                currentTeamForHud.equipment.includes('eq_smoke_grenade') &&
+                !currentTeamForHud.usedEquipmentIds.includes('eq_smoke_grenade') && (
+                  <button
+                    type="button"
+                    className="subtray-btn skill"
+                    disabled={activeOp.ap < 1}
+                    onClick={() => {
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p ? { ...p, actionMode: 'throw_smoke' } : p
+                      );
+                    }}
+                  >
+                    💨 装备：投掷烟雾雷 (1AP)
+                  </button>
+                )}
+
+              {!activeOp.template.isBeastOrDrone &&
+                currentTeamForHud.equipment.includes('eq_frag_pack') &&
+                !currentTeamForHud.usedEquipmentIds.includes('eq_frag_pack') && (
+                  <button
+                    type="button"
+                    className="subtray-btn skill"
+                    disabled={activeOp.ap < 1}
+                    onClick={() => {
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p ? { ...p, actionMode: 'throw_eq_frag' } : p
+                      );
+                    }}
+                  >
+                    💣 装备：投掷破片雷 (1AP)
+                  </button>
+                )}
+
+              {!activeOp.template.isBeastOrDrone &&
+                currentTeamForHud.equipment.includes('eq_barricade') &&
+                !currentTeamForHud.usedEquipmentIds.includes('eq_barricade') && (
+                  <button
+                    type="button"
+                    className="subtray-btn skill"
+                    disabled={activeOp.ap < 1}
+                    onClick={() => {
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p ? { ...p, actionMode: 'place_eq_barricade' } : p
+                      );
+                    }}
+                  >
+                    🛡️ 装备：架设轻掩体盾 (1AP)
+                  </button>
+                )}
+
+              {!activeOp.template.isBeastOrDrone &&
+                currentTeamForHud.equipment.includes('eq_med_stimms') &&
+                !currentTeamForHud.usedEquipmentIds.includes('eq_med_stimms') && (
+                  <button
+                    type="button"
+                    className="subtray-btn highlight"
+                    disabled={activeOp.ap < 1}
+                    onClick={() => {
+                      sfx.playStormOrBuff();
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p
+                          ? performEquipmentAction(
+                              p,
+                              activeOp.uid,
+                              'eq_med_stimms',
+                              activeOp.x,
+                              activeOp.y
+                            )
+                          : p
+                      );
+                    }}
+                  >
+                    💉 装备：复苏兴奋剂 (+4HP · 1AP)
+                  </button>
+                )}
+            </div>
+          </div>
+        )}
+
+      {/* BOTTOM TACTICAL COMMAND DECK */}
+      <footer className="battle-bottom-deck">
+        <div className="selected-unit-bar">
+          <button
+            type="button"
+            className="cream-rivet-btn squad-btn"
+            onClick={() => setShowSquadDrawer((v) => !v)}
+          >
+            小队 {aliveMySquadCount}
+          </button>
+
+          {activeOp ? (
+            <>
+              <button
+                id="inspect-selected-unit-btn"
+                type="button"
+                className="unit-avatar-inspect-btn"
+                onClick={() =>
+                  setGameState((p) =>
+                    p ? { ...p, inspectOperativeId: activeOp.uid } : p
+                  )
+                }
+              >
+                <img
+                  src={getOperativeDataUrl(activeOp.template, true)}
+                  alt={activeOp.template.shortName}
+                  className="kt-pixel-img hud-avatar-img"
+                />
+                <div className="hud-unit-names">
+                  <div className="hud-unit-title">
+                    {activeOp.template.shortName}{' '}
+                    <span className="info-hint">ⓘ</span>
+                  </div>
+                  <div className="hud-unit-sub">
+                    移 {activeOp.template.move}" · 甲 {activeOp.template.save}+
+                  </div>
+                </div>
+              </button>
+
+              <div className="hud-hp-ap-block">
+                <div className="hud-hp-pill">
+                  HP {activeOp.hp}/{activeOp.maxHp}
+                </div>
+                <div className="hud-ap-row">
+                  <span>
+                    行动点 {activeOp.ap}/{activeOp.maxAp}
+                  </span>
+                  <span className="hud-ap-dots">
+                    {Array.from({ length: activeOp.maxAp }).map((_, i) => (
+                      <i
+                        key={i}
+                        className={`ap-dot ${i < activeOp.ap ? 'on' : ''}`}
+                      />
+                    ))}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                id="toggle-order-btn"
+                type="button"
+                className={`cream-rivet-btn order-switch-btn ${
+                  activeOp.order === 'engage' ? 'eng' : 'con'
+                }`}
+                disabled={!canActWithSelected}
+                onClick={handleToggleOrder}
+              >
+                {activeOp.order === 'engage' ? '▲ 交战' : '▼ 隐蔽'}
+              </button>
+            </>
+          ) : (
+            <div className="no-unit-prompt">
+              {gameState.phase === 'strategy'
+                ? '请点击上方【⚔️ 开始交火阶段】展开行动'
+                : '请点击战场上未激活的我方特工'}
+            </div>
+          )}
+        </div>
+
+        {showSquadDrawer && (
+          <div className="mobile-squad-strip">
+            {gameState.operatives
+              .filter((o) => o.side === currentTeamForHud.side && o.hp > 0)
+              .map((op) => (
+                <button
+                  key={op.uid}
+                  type="button"
+                  className={`mob-squad-chip ${
+                    op.uid === gameState.selectedOperativeId ? 'active' : ''
+                  } ${op.activatedThisTurn ? 'done' : ''}`}
+                  onClick={() => {
+                    handleSelectOperative(op.uid);
+                    setShowSquadDrawer(false);
+                  }}
+                >
+                  <img
+                    src={getOperativeDataUrl(op.template, true)}
+                    alt={op.template.shortName}
+                    className="kt-pixel-img"
+                  />
+                  <span>{op.template.shortName}</span>
+                </button>
+              ))}
+          </div>
+        )}
+
+        <div className="command-6-grid">
+          <button
+            id="cmd-move-btn"
+            type="button"
+            className={`cmd-card-btn yellow ${
+              gameState.actionMode === 'move' ? 'selected-cmd' : ''
+            }`}
+            disabled={!canMove}
+            onClick={() => {
+              sfx.playClick();
+              setShowInteractTray(false);
+              setGameState((p) =>
+                p
+                  ? {
+                      ...p,
+                      actionMode: p.actionMode === 'move' ? 'idle' : 'move',
+                    }
+                  : p
+              );
+            }}
+          >
+            <span className="cmd-icon">🥾</span>
+            <span className="cmd-title">移动</span>
+            <span className="cmd-sub">
+              {activeOp?.isCounteracting
+                ? '反制 2" · 1点'
+                : activeOp
+                ? `${activeOp.template.move}" 自由 · 1点`
+                : '1点'}
+            </span>
+          </button>
+
+          <button
+            id="cmd-shoot-btn"
+            type="button"
+            className={`cmd-card-btn cyan ${
+              gameState.actionMode === 'shoot' ? 'selected-cmd' : ''
+            }`}
+            disabled={!canShoot}
+            onClick={() => {
+              sfx.playClick();
+              setShowInteractTray(false);
+              setGameState((p) => {
+                if (!p || !activeOp) return p;
+                const firstRanged = activeOp.template.weapons.find(
+                  (w) => w.type === 'ranged'
+                );
+                const autoEngage =
+                  firstRanged &&
+                  !firstRanged.rules.includes('silent') &&
+                  activeOp.order === 'conceal';
+                return {
+                  ...p,
+                  actionMode: p.actionMode === 'shoot' ? 'idle' : 'shoot',
+                  selectedWeaponId: firstRanged?.id ?? null,
+                  operatives: autoEngage
+                    ? p.operatives.map((o) =>
+                        o.uid === activeOp.uid ? { ...o, order: 'engage' } : o
+                      )
+                    : p.operatives,
+                };
+              });
+            }}
+          >
+            <span className="cmd-icon">🔫</span>
+            <span className="cmd-title">射击</span>
+            <span className="cmd-sub">
+              {activeOp?.template.doubleShootOrFight && !activeOp.isCounteracting
+                ? `1点 (${activeOp.shootCountThisActivation}/2)`
+                : '1点'}
+            </span>
+          </button>
+
+          <button
+            id="cmd-charge-btn"
+            type="button"
+            className={`cmd-card-btn red ${
+              gameState.actionMode === 'charge' ? 'selected-cmd' : ''
+            }`}
+            disabled={!canCharge}
+            onClick={() => {
+              sfx.playClick();
+              setShowInteractTray(false);
+              setGameState((p) =>
+                p
+                  ? {
+                      ...p,
+                      actionMode: p.actionMode === 'charge' ? 'idle' : 'charge',
+                    }
+                  : p
+              );
+            }}
+          >
+            <span className="cmd-icon">⚔️</span>
+            <span className="cmd-title">冲锋</span>
+            <span className="cmd-sub">
+              {activeOp ? `${activeOp.template.move + 2}" 突进 · 1点` : '1点'}
+            </span>
+          </button>
+
+          <button
+            id="cmd-fight-btn"
+            type="button"
+            className={`cmd-card-btn slate ${
+              gameState.actionMode === 'fight' ? 'selected-cmd' : ''
+            }`}
+            disabled={!canFight}
+            onClick={() => {
+              sfx.playClick();
+              setShowInteractTray(false);
+              if (engagedEnemies.length === 1) {
+                handleSelectFightTarget(engagedEnemies[0].uid);
+              } else {
+                setGameState((p) => (p ? { ...p, actionMode: 'fight' } : p));
+              }
+            }}
+          >
+            <span className="cmd-icon">🗡️</span>
+            <span className="cmd-title">近战</span>
+            <span className="cmd-sub">
+              {canFight ? '贴身拼刀 · 1点' : '需1"贴身'}
+            </span>
+          </button>
+
+          <button
+            id="cmd-interact-btn"
+            type="button"
+            className={`cmd-card-btn cream ${
+              showInteractTray ||
+              gameState.actionMode === 'dash' ||
+              gameState.actionMode === 'fall_back' ||
+              gameState.actionMode === 'unique_action' ||
+              gameState.actionMode === 'throw_smoke' ||
+              gameState.actionMode === 'throw_eq_frag' ||
+              gameState.actionMode === 'place_eq_barricade'
+                ? 'selected-cmd'
+                : ''
+            }`}
+            disabled={!canActWithSelected || (activeOp?.ap ?? 0) < 1}
+            onClick={() => {
+              sfx.playClick();
+              setShowInteractTray((v) => !v);
+            }}
+          >
+            <span className="cmd-icon">⚙️</span>
+            <span className="cmd-title">交互</span>
+            <span className="cmd-sub">专长 · 装备 · 夺点</span>
+          </button>
+
+          <button
+            id="cmd-end-turn-btn"
+            type="button"
+            className="cmd-card-btn lime"
+            disabled={!canActWithSelected}
+            onClick={() => {
+              sfx.playClick();
+              setShowInteractTray(false);
+              if (activeOp) {
+                setGameState((p) => {
+                  if (!p) return p;
+                  const stepped = markTutorialStep(p, 3);
+                  return advanceTurnAfterActivation(
+                    stepped,
+                    activeOp.uid,
+                    stepped.isCounteractWindow
+                  );
+                });
+              }
+            }}
+          >
+            <span className="cmd-icon">✔</span>
+            <span className="cmd-title">
+              {gameState.isCounteractWindow ? '结束反制' : '结束行动'}
+            </span>
+            <span className="cmd-sub">轮换下一特工</span>
+          </button>
+        </div>
+      </footer>
+
+      {/* MODALS */}
+      {gameState.phase === 'strategy' &&
+        !gameState.strategyInfo.decided &&
+        gameState.screen === 'battle' && (
+          <InitiativeModal
+            state={gameState}
+            onRollInitiative={(isReroll) =>
+              setGameState((p) => (p ? rollInitiativeDice(p, isReroll) : p))
+            }
+            onConfirmInitiative={(chosenFirst) =>
+              setGameState((p) =>
+                p ? confirmInitiativeChoice(p, chosenFirst) : p
+              )
+            }
+          />
+        )}
+
+      {inspectOp && (
+        <OperativeDetailModal
+          template={inspectOp.template}
+          liveInstance={inspectOp}
+          factionLabel={
+            inspectOp.side === 'player'
+              ? `蓝方 · ${gameState.player.roster.name}`
+              : `红方 · ${gameState.enemy.roster.name}`
+          }
+          bannerColor={
+            inspectOp.side === 'player'
+              ? gameState.player.roster.themeColor
+              : gameState.enemy.roster.themeColor
+          }
+          onClose={() =>
+            setGameState((p) => (p ? { ...p, inspectOperativeId: null } : p))
+          }
+        />
+      )}
+
+      {gameState.shootingModal && (
+        <ShootingModal
+          state={gameState}
+          seq={gameState.shootingModal}
+          onCancelTargetPreview={handleCancelShootPreview}
+          onConfirmLockTarget={handleConfirmLockShoot}
+          onRollAttackDice={handleRollAttackDice}
+          onRollDefenseDice={handleRollDefenseDice}
+          onCommandRerollAttackDie={handleRerollAttackDie}
+          onCommandRerollDefenseDie={handleRerollDefenseDie}
+          onApplyFinalDamage={handleConfirmShooting}
+        />
+      )}
+
+      {gameState.meleeModal && (
+        <MeleeModal
+          state={gameState}
+          duel={gameState.meleeModal}
+          onCancelMeleePreview={handleCancelMeleePreview}
+          onConfirmLockMelee={handleConfirmLockMelee}
+          onRollMeleeAttacker={handleRollMeleeAttacker}
+          onRollMeleeDefender={handleRollMeleeDefender}
+          onPlayerChooseMeleeDie={handlePlayerChooseMeleeDie}
+          onAutoFinishMelee={handleAutoFinishMelee}
+          onCloseFinishedMelee={handleCloseFinishedMelee}
+        />
+      )}
+
+      {showPloys && (
+        <PloysModal
+          state={gameState}
+          onActivatePloy={handleActivatePloy}
+          onSelectSubOption={(subId) =>
+            setGameState((p) => {
+              if (!p) return p;
+              const isEnemySide =
+                (p.mode === 'pvp' && p.activeTurnSide === 'enemy') ||
+                (p.mode === 'online_pvp' && p.onlineRole === 'enemy');
+              return isEnemySide
+                ? {
+                    ...p,
+                    stateVersion: p.stateVersion + 1,
+                    enemy: { ...p.enemy, selectedSubOptionId: subId },
+                  }
+                : {
+                    ...p,
+                    stateVersion: p.stateVersion + 1,
+                    player: { ...p.player, selectedSubOptionId: subId },
+                  };
+            })
+          }
+          onClose={() => setShowPloys(false)}
+        />
+      )}
+
+      {showMissionIntel && (
+        <MissionIntelModal
+          state={gameState}
+          onRevealTacOp={() =>
+            setGameState((p) =>
+              p
+                ? {
+                    ...p,
+                    stateVersion: p.stateVersion + 1,
+                    player: { ...p.player, tacOpRevealed: true },
+                    battleLog: [
+                      ...p.battleLog,
+                      `🃏 我方公开亮明战术暗牌：【${p.player.tacOp.name}】！`,
+                    ],
+                  }
+                : p
+            )
+          }
+          onClose={() => setShowMissionIntel(false)}
+        />
+      )}
+
+      {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
+
+      {/* GAME OVER VICTORY SUMMARY MODAL */}
+      {gameState.screen === 'gameover' && (
+        <div className="kt-modal-backdrop">
+          <div
+            className="kt-parchment-modal"
+            role="dialog"
+            aria-label="战役终局战报"
+          >
+            <div className="kt-winged-skull">🪽 💀 🪽</div>
+            <div className="kt-crimson-banner">
+              <span className="kt-rivet-dot" />
+              <span>🏆 战役结算 · BATTLE REPORT</span>
+              <span className="kt-rivet-dot" />
+            </div>
+
+            <h2 className="gameover-headline">
+              {getTotalVp(gameState.player) > getTotalVp(gameState.enemy)
+                ? '帝皇见证 —— 蓝方杀戮小队获胜！'
+                : getTotalVp(gameState.player) < getTotalVp(gameState.enemy)
+                ? '血战终局 —— 红方杀戮小队获胜！'
+                : '势均力敌 —— 惨烈平局！'}
+            </h2>
+
+            <div className="vp-summary-grid">
+              <div className="vp-side-card player">
+                <div className="vp-side-head">
+                  蓝方 · {gameState.player.roster.name}
+                </div>
+                <div className="vp-big">{getTotalVp(gameState.player)} VP</div>
+                <div className="vp-detail-line">
+                  主任务 {gameState.player.score.critVp} · 战术卡{' '}
+                  {gameState.player.score.tacVp} · 歼灭{' '}
+                  {gameState.player.score.killVp} · 主攻奖励 +
+                  {gameState.player.score.primaryBonusVp}
+                </div>
+              </div>
+
+              <div className="vp-side-card enemy">
+                <div className="vp-side-head">
+                  红方 · {gameState.enemy.roster.name}
+                </div>
+                <div className="vp-big">{getTotalVp(gameState.enemy)} VP</div>
+                <div className="vp-detail-line">
+                  主任务 {gameState.enemy.score.critVp} · 战术卡{' '}
+                  {gameState.enemy.score.tacVp} · 歼灭{' '}
+                  {gameState.enemy.score.killVp} · 主攻奖励 +
+                  {gameState.enemy.score.primaryBonusVp}
+                </div>
+              </div>
+            </div>
+
+            <div className="kt-coach-note" style={{ marginBottom: 14 }}>
+              🎓 <strong>桌面进阶复盘：</strong>在实体战锤 Kill Team 对局中，同样通过 4 个转折点围绕【主任务 + 战术卡 + 歼灭 + 主攻暗牌 = 21VP】决出胜负。尝试切换不同杀戮区地图（如绞架暗渊舱室战）或太空野狼双编制体验截然不同的推进节奏吧！
+            </div>
+
+            <button
+              id="gameover-return-setup-btn"
+              type="button"
+              className="kt-yellow-cta"
+              onClick={() => setGameState(null)}
+            >
+              <span>🛡️ 返回军备室 · 重新选择队伍与任务</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

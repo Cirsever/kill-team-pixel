@@ -1,0 +1,808 @@
+import React, { useEffect, useState } from 'react';
+import type {
+  GameState,
+  MeleeDuelState,
+  RolledDie,
+  ShootingResolutionState,
+} from '../types/game';
+import { sfx } from '../engine/sfx';
+import { getOperativeDataUrl } from '../renderer/pixelSprites';
+import { AnimatedDiceRow } from './PixelDiceRoller';
+
+interface ShootingModalProps {
+  state: GameState;
+  seq: ShootingResolutionState;
+  onCancelTargetPreview: () => void;
+  onConfirmLockTarget: () => void;
+  onRollAttackDice: () => void;
+  onRollDefenseDice: () => void;
+  onCommandRerollAttackDie: (dieId: string) => void;
+  onCommandRerollDefenseDie: (dieId: string) => void;
+  onApplyFinalDamage: () => void;
+}
+
+export const ShootingModal: React.FC<ShootingModalProps> = ({
+  state,
+  seq,
+  onCancelTargetPreview,
+  onConfirmLockTarget,
+  onRollAttackDice,
+  onRollDefenseDice,
+  onCommandRerollAttackDie,
+  onCommandRerollDefenseDie,
+  onApplyFinalDamage,
+}) => {
+  const [atkAnimDone, setAtkAnimDone] = useState(false);
+  const [defAnimDone, setDefAnimDone] = useState(false);
+
+  // When AI initiates a shot against Player, seq opens at 'roll_defense' with attackDice already rolled — play clatter SFX immediately!
+  useEffect(() => {
+    if (seq.attackDice.length > 0 && seq.stage === 'roll_defense') {
+      sfx.playDiceClatter(seq.attackDice.length);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seq.attackerId, seq.defenderId]);
+
+  const attacker = state.operatives.find((o) => o.uid === seq.attackerId);
+  const defender = state.operatives.find((o) => o.uid === seq.defenderId);
+  if (!attacker || !defender) return null;
+
+  const atkTeam = attacker.side === 'player' ? state.player : state.enemy;
+  const defTeam = defender.side === 'player' ? state.player : state.enemy;
+
+  const canHumanRerollAtk =
+    atkAnimDone &&
+    (seq.stage === 'roll_defense' || seq.stage === 'settled') &&
+    (attacker.side === 'player' || state.mode !== 'pve') &&
+    !seq.attackerRerolled &&
+    (atkTeam.cp >= 1 || atkTeam.freeRerollAvailable);
+
+  const canHumanRerollDef =
+    defAnimDone &&
+    seq.stage === 'settled' &&
+    (defender.side === 'player' || state.mode !== 'pve') &&
+    !seq.defenderRerolled &&
+    (defTeam.cp >= 1 || defTeam.freeRerollAvailable);
+
+  const stepNum =
+    seq.stage === 'confirm_target'
+      ? 1
+      : seq.stage === 'roll_attack'
+      ? 2
+      : seq.stage === 'roll_defense'
+      ? 3
+      : 4;
+
+  const atkHitsCount = seq.attackDice.filter(
+    (d) => d.status === 'crit' || d.status === 'normal'
+  ).length;
+  const atkCritsCount = seq.attackDice.filter((d) => d.status === 'crit').length;
+
+  const netDamageAfterDr = Math.max(0, seq.totalDamage - seq.drSavedDamage);
+
+  return (
+    <div className="kt-modal-backdrop">
+      <div
+        className="kt-parchment-modal combat-modal"
+        role="dialog"
+        aria-label="远程射击分步投骰"
+      >
+        <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
+          <span className="kt-rivet-dot" />
+          <span>🔫 远程交火投骰 · SHOOTING</span>
+          <span className="kt-rivet-dot" />
+        </div>
+
+        {/* 4-Step Progress Indicator */}
+        <div className="combat-step-stepper">
+          <span className={`step-pill ${stepNum >= 1 ? 'on' : ''} ${stepNum === 1 ? 'cur' : ''}`}>
+            ① 确认与预估
+          </span>
+          <span className={`step-pill ${stepNum >= 2 ? 'on' : ''} ${stepNum === 2 ? 'cur' : ''}`}>
+            ② 攻击投骰
+          </span>
+          <span className={`step-pill ${stepNum >= 3 ? 'on' : ''} ${stepNum === 3 ? 'cur' : ''}`}>
+            ③ 防御投骰
+          </span>
+          <span className={`step-pill ${stepNum >= 4 ? 'on' : ''} ${stepNum === 4 ? 'cur' : ''}`}>
+            ④ 伤害结算
+          </span>
+        </div>
+
+        {/* Combatants Header */}
+        <div className="combat-vs-row">
+          <div className="combat-fighter-card">
+            <img
+              src={getOperativeDataUrl(attacker.template, true)}
+              alt={attacker.template.shortName}
+              className="kt-pixel-img combat-avatar"
+            />
+            <div>
+              <div className="fighter-name">{attacker.template.shortName}</div>
+              <div className="fighter-wep">{seq.weapon.name}</div>
+              <div className="fighter-sub">
+                {seq.expectedAttackDice}骰 · {seq.expectedHit}+命中 (暴击{seq.expectedCrit}+) · 伤
+                {seq.weapon.dmgNormal}/{seq.weapon.dmgCrit}
+              </div>
+            </div>
+          </div>
+
+          <div className="combat-vs-badge">VS</div>
+
+          <div className="combat-fighter-card right">
+            <div>
+              <div className="fighter-name">{defender.template.shortName}</div>
+              <div className="fighter-wep">
+                HP {defender.hp}/{defender.maxHp} · 护甲 {seq.expectedSave}+
+              </div>
+              <div className="fighter-sub">
+                距离 {seq.targeting.distanceInches}"
+                {seq.targeting.inCover ? ' · 🛡️有掩体' : ' · 无掩体'}
+              </div>
+            </div>
+            <img
+              src={getOperativeDataUrl(defender.template, true)}
+              alt={defender.template.shortName}
+              className="kt-pixel-img combat-avatar"
+            />
+          </div>
+        </div>
+
+        {/* Pre-Roll Modifier Callouts */}
+        {(seq.stage === 'confirm_target' ? seq.previewModifiers : seq.summaryLines).length > 0 && (
+          <div className="combat-notes-list">
+            {(seq.stage === 'confirm_target' ? seq.previewModifiers : seq.summaryLines).map(
+              (line, idx) => (
+                <div key={idx} className="combat-note-item">
+                  {line}
+                </div>
+              )
+            )}
+          </div>
+        )}
+
+        {/* ATTACK DICE TRAY */}
+        <div
+          className={`dice-tray-box ${
+            seq.stage === 'roll_attack' ? 'active-duel-turn' : ''
+          }`}
+        >
+          <div className="dice-tray-header">
+            <span>
+              ⚔️ 攻击骰池 ({attacker.template.shortName} · 预计 {seq.expectedAttackDice} 颗 ·{' '}
+              {seq.expectedHit}+ 命中)
+            </span>
+            {seq.attackDice.length > 0 && atkAnimDone && (
+              <span className="tray-hit-summary">
+                有效命中：<strong>{atkHitsCount}</strong> 颗
+                {atkCritsCount > 0 ? ` (含 ${atkCritsCount} 暴击!)` : ''}
+              </span>
+            )}
+          </div>
+
+          <AnimatedDiceRow
+            dice={seq.attackDice}
+            expectedCount={seq.expectedAttackDice}
+            rollTriggerKey={`atk_${seq.attackDice.length}_${seq.attackerId}`}
+            canRerollFail={canHumanRerollAtk}
+            onRerollDie={onCommandRerollAttackDie}
+            onAnimationComplete={() => {
+              setAtkAnimDone(true);
+              if (seq.attackDice.some((d) => d.status === 'crit')) {
+                sfx.playCritChime();
+              }
+            }}
+          />
+
+          {canHumanRerollAtk && seq.attackDice.some((d) => d.status === 'fail') && (
+            <div className="reroll-hint" style={{ marginTop: 6 }}>
+              🎲 提示：可点击上方任意未中骰消耗{' '}
+              {atkTeam.freeRerollAvailable ? '免费重投机会' : '1 CP'} 重投！
+            </div>
+          )}
+        </div>
+
+        {/* DEFENSE DICE TRAY */}
+        <div
+          className={`dice-tray-box ${
+            seq.stage === 'roll_defense' && atkAnimDone ? 'active-duel-turn' : ''
+          }`}
+        >
+          <div className="dice-tray-header">
+            <span>
+              🛡️ 防御护甲骰池 ({defender.template.shortName} · 预计 {seq.expectedDefenseDice} 颗 ·{' '}
+              {seq.expectedSave}+ 成功)
+            </span>
+            {seq.expectedAutoCover > 0 && seq.defenseDice.length === 0 && (
+              <span className="tray-hit-summary">
+                含 {seq.expectedAutoCover} 颗掩体保底防骰
+              </span>
+            )}
+          </div>
+
+          <AnimatedDiceRow
+            dice={seq.defenseDice}
+            expectedCount={seq.expectedDefenseDice}
+            autoCoverCount={seq.expectedAutoCover}
+            piercedCount={seq.piercingApplied}
+            rollTriggerKey={`def_${seq.defenseDice.length}_${seq.defenderId}`}
+            canRerollFail={canHumanRerollDef}
+            onRerollDie={onCommandRerollDefenseDie}
+            onAnimationComplete={() => setDefAnimDone(true)}
+          />
+
+          {canHumanRerollDef && seq.defenseDice.some((d) => d.status === 'fail') && (
+            <div className="reroll-hint" style={{ marginTop: 6 }}>
+              🎲 提示：可点击失败护甲骰消耗{' '}
+              {defTeam.freeRerollAvailable ? '免费重投机会' : '1 CP'} 重投！
+            </div>
+          )}
+        </div>
+
+        {/* STEP 4 SETTLEMENT SUMMARY (only shown once Defense Dice finish landing!) */}
+        {seq.stage === 'settled' && defAnimDone && (
+          <div className="combat-result-banner">
+            <div>
+              穿透结算：未挡普通命中 <strong>{seq.finalNormalHits}</strong> 颗 · 未挡暴击{' '}
+              <strong>{seq.finalCritHits}</strong> 颗
+              {seq.ironHaloSaved > 0 && ` (力场减免 ${seq.ironHaloSaved} 伤)`}
+            </div>
+            {seq.drRolls && seq.drRolls.length > 0 && (
+              <div className="dr-rolls-line">
+                ☣️ 顽强免伤检定：
+                {seq.drRolls
+                  .map((r) => `[${r.val}${r.saved ? '✓免伤' : ''}]`)
+                  .join(' ')}{' '}
+                → 抵消 {seq.drSavedDamage} 点伤害！
+              </div>
+            )}
+            <div className="combat-dmg-big">
+              最终造成 <span>{netDamageAfterDr}</span> 点伤害！ (剩余 HP：
+              {Math.max(0, defender.hp - netDamageAfterDr)}/{defender.maxHp})
+            </div>
+          </div>
+        )}
+
+        {/* STAGE ACTION FOOTER BUTTONS */}
+        {seq.stage === 'confirm_target' && (
+          <div className="stage-btn-pair">
+            <button
+              id="cancel-shoot-preview-btn"
+              type="button"
+              className="cream-rivet-btn cancel-half-btn"
+              onClick={onCancelTargetPreview}
+            >
+              ↩ 取消重选目标
+            </button>
+            <button
+              id="confirm-lock-shoot-btn"
+              type="button"
+              className="kt-yellow-cta"
+              onClick={() => {
+                sfx.playClick();
+                onConfirmLockTarget();
+              }}
+            >
+              <span>🎯 确认攻击！(消耗 {seq.apCost} AP)</span>
+            </button>
+          </div>
+        )}
+
+        {seq.stage === 'roll_attack' && (
+          <button
+            id="roll-attack-dice-btn"
+            type="button"
+            className="kt-yellow-cta"
+            onClick={() => {
+              setAtkAnimDone(false);
+              sfx.playDiceClatter(seq.expectedAttackDice);
+              onRollAttackDice();
+            }}
+          >
+            <span>🎲 手动投掷攻击骰 ({seq.expectedAttackDice} 颗)！</span>
+          </button>
+        )}
+
+        {seq.stage === 'roll_defense' && (
+          <button
+            id="roll-defense-dice-btn"
+            type="button"
+            className="kt-yellow-cta"
+            disabled={!atkAnimDone}
+            onClick={() => {
+              setDefAnimDone(false);
+              sfx.playDiceClatter(Math.max(1, seq.expectedDefenseDice));
+              onRollDefenseDice();
+            }}
+          >
+            <span>
+              {!atkAnimDone
+                ? '🎲 攻击骰翻滚结算中...'
+                : defender.side === 'player'
+                ? `🛡️ 手动投掷我方护甲骰 (${seq.expectedDefenseDice} 颗)！`
+                : `🛡️ 投掷防御方护甲骰 (${seq.expectedDefenseDice} 颗)！`}
+            </span>
+          </button>
+        )}
+
+        {seq.stage === 'settled' && (
+          <button
+            id="confirm-shooting-btn"
+            type="button"
+            className="kt-yellow-cta"
+            disabled={!defAnimDone}
+            onClick={onApplyFinalDamage}
+          >
+            <span>
+              {!defAnimDone ? '🎲 护甲骰翻滚结算中...' : '⚡ 确认结算伤害'}
+            </span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+interface MeleeModalProps {
+  state: GameState;
+  duel: MeleeDuelState;
+  onCancelMeleePreview: () => void;
+  onConfirmLockMelee: () => void;
+  onRollMeleeAttacker: () => void;
+  onRollMeleeDefender: () => void;
+  onPlayerChooseMeleeDie: (dieId: string, action: 'strike' | 'parry') => void;
+  onAutoFinishMelee: () => void;
+  onCloseFinishedMelee: () => void;
+}
+
+export const MeleeModal: React.FC<MeleeModalProps> = ({
+  state,
+  duel,
+  onCancelMeleePreview,
+  onConfirmLockMelee,
+  onRollMeleeAttacker,
+  onRollMeleeDefender,
+  onPlayerChooseMeleeDie,
+  onAutoFinishMelee,
+  onCloseFinishedMelee,
+}) => {
+  const [atkAnimDone, setAtkAnimDone] = useState(false);
+  const [defAnimDone, setDefAnimDone] = useState(false);
+
+  useEffect(() => {
+    if (duel.attackerRawRolls.length > 0 && duel.stage === 'roll_defender') {
+      sfx.playDiceClatter(duel.attackerRawRolls.length);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duel.attackerId, duel.defenderId]);
+
+  const attacker = state.operatives.find((o) => o.uid === duel.attackerId);
+  const defender = state.operatives.find((o) => o.uid === duel.defenderId);
+
+  const activeOp = duel.activeTurn === 'attacker' ? attacker : defender;
+  const isAiStep =
+    duel.stage === 'duel' &&
+    defAnimDone &&
+    !duel.finished &&
+    state.mode === 'pve' &&
+    activeOp?.side === 'enemy';
+
+  useEffect(() => {
+    if (!isAiStep || !duel.coachRecommendation) return;
+    const timer = setTimeout(() => {
+      const pool =
+        duel.activeTurn === 'attacker' ? duel.attackerPool : duel.defenderPool;
+      const oppPool =
+        duel.activeTurn === 'attacker' ? duel.defenderPool : duel.attackerPool;
+      const rec = duel.coachRecommendation!;
+      const die = pool.find((d) => d.id === rec.dieId) || pool[0];
+      if (!die) return;
+      let act = rec.action;
+      if (
+        act === 'parry' &&
+        (oppPool.length === 0 ||
+          (die.status === 'normal' && !oppPool.some((od) => od.status === 'normal')))
+      ) {
+        act = 'strike';
+      }
+      onPlayerChooseMeleeDie(die.id, act);
+    }, 560);
+    return () => clearTimeout(timer);
+  }, [isAiStep, duel, onPlayerChooseMeleeDie]);
+
+  if (!attacker || !defender) return null;
+
+  const canParryWith = (die: RolledDie, isAtkSide: boolean): boolean => {
+    const oppPool = isAtkSide ? duel.defenderPool : duel.attackerPool;
+    if (oppPool.length === 0) return false;
+    if (die.status === 'crit') return true;
+    return oppPool.some((od) => od.status === 'normal');
+  };
+
+  const stepNum =
+    duel.stage === 'confirm_target'
+      ? 1
+      : duel.stage === 'roll_attacker'
+      ? 2
+      : duel.stage === 'roll_defender'
+      ? 3
+      : 4;
+
+  return (
+    <div className="kt-modal-backdrop">
+      <div
+        className="kt-parchment-modal combat-modal"
+        role="dialog"
+        aria-label="近战拼刀分步投骰"
+      >
+        <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
+          <span className="kt-rivet-dot" />
+          <span>⚔️ 近战交替拼刀 · FIGHT DUEL</span>
+          <span className="kt-rivet-dot" />
+        </div>
+
+        <div className="combat-step-stepper">
+          <span className={`step-pill ${stepNum >= 1 ? 'on' : ''} ${stepNum === 1 ? 'cur' : ''}`}>
+            ① 确认与预估
+          </span>
+          <span className={`step-pill ${stepNum >= 2 ? 'on' : ''} ${stepNum === 2 ? 'cur' : ''}`}>
+            ② 主攻投骰
+          </span>
+          <span className={`step-pill ${stepNum >= 3 ? 'on' : ''} ${stepNum === 3 ? 'cur' : ''}`}>
+            ③ 迎战投骰
+          </span>
+          <span className={`step-pill ${stepNum >= 4 ? 'on' : ''} ${stepNum === 4 ? 'cur' : ''}`}>
+            ④ 劈砍格挡
+          </span>
+        </div>
+
+        {/* Fighters + Live Duel HP */}
+        <div className="combat-vs-row">
+          <div className="combat-fighter-card">
+            <img
+              src={getOperativeDataUrl(attacker.template, true)}
+              alt={attacker.template.shortName}
+              className="kt-pixel-img combat-avatar"
+            />
+            <div>
+              <div className="fighter-name">
+                {attacker.template.shortName} (主攻)
+              </div>
+              <div className="fighter-wep">
+                {duel.attackerWeapon.name} ({duel.atkExpectedDice}骰 {duel.atkExpectedHit}+)
+              </div>
+              <div className="duel-hp-pill">
+                ❤️ HP {duel.attackerHp} / {attacker.maxHp}
+              </div>
+            </div>
+          </div>
+
+          <div className="combat-vs-badge">⚔️</div>
+
+          <div className="combat-fighter-card right">
+            <div>
+              <div className="fighter-name">
+                {defender.template.shortName} (迎战)
+              </div>
+              <div className="fighter-wep">
+                {duel.defenderWeapon.name} ({duel.defExpectedDice}骰 {duel.defExpectedHit}+)
+              </div>
+              <div className="duel-hp-pill">
+                ❤️ HP {duel.defenderHp} / {defender.maxHp}
+              </div>
+            </div>
+            <img
+              src={getOperativeDataUrl(defender.template, true)}
+              alt={defender.template.shortName}
+              className="kt-pixel-img combat-avatar"
+            />
+          </div>
+        </div>
+
+        {duel.stage === 'confirm_target' && duel.previewModifiers.length > 0 && (
+          <div className="combat-notes-list">
+            {duel.previewModifiers.map((m, i) => (
+              <div key={i} className="combat-note-item">
+                {m}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* STAGES 1..3: ANIMATED PIXEL DICE ROLLING TRAYS */}
+        {duel.stage !== 'duel' || !defAnimDone ? (
+          <>
+            <div
+              className={`dice-tray-box ${
+                duel.stage === 'roll_attacker' ? 'active-duel-turn' : ''
+              }`}
+            >
+              <div className="dice-tray-header">
+                <span>
+                  🗡️ 主攻方骰池 ({attacker.template.shortName} · 预计 {duel.atkExpectedDice} 颗 · 伤
+                  {duel.attackerWeapon.dmgNormal}/{duel.attackerWeapon.dmgCrit})
+                </span>
+              </div>
+              <AnimatedDiceRow
+                dice={duel.attackerRawRolls}
+                expectedCount={duel.atkExpectedDice}
+                rollTriggerKey={`matk_${duel.attackerRawRolls.length}_${duel.attackerId}`}
+                onAnimationComplete={() => setAtkAnimDone(true)}
+              />
+            </div>
+
+            <div
+              className={`dice-tray-box ${
+                duel.stage === 'roll_defender' && atkAnimDone ? 'active-duel-turn' : ''
+              }`}
+            >
+              <div className="dice-tray-header">
+                <span>
+                  🛡️ 迎战方骰池 ({defender.template.shortName} · 预计 {duel.defExpectedDice} 颗 · 伤
+                  {duel.defenderWeapon.dmgNormal}/{duel.defenderWeapon.dmgCrit})
+                </span>
+              </div>
+              <AnimatedDiceRow
+                dice={duel.defenderRawRolls}
+                expectedCount={duel.defExpectedDice}
+                rollTriggerKey={`mdef_${duel.defenderRawRolls.length}_${duel.defenderId}`}
+                onAnimationComplete={() => setDefAnimDone(true)}
+              />
+            </div>
+          </>
+        ) : (
+          /* STAGE 4: INTERACTIVE STRIKE / PARRY DUEL */
+          <>
+            {!duel.finished &&
+              state.coachMode &&
+              duel.coachRecommendation &&
+              !isAiStep && (
+                <div className="melee-coach-banner">
+                  {duel.coachRecommendation.reason}
+                </div>
+              )}
+
+            <div
+              className={`dice-tray-box ${
+                !duel.finished && duel.activeTurn === 'attacker'
+                  ? 'active-duel-turn'
+                  : ''
+              }`}
+            >
+              <div className="dice-tray-header">
+                <span>
+                  🗡️ {attacker.template.shortName} 有效命中池 (伤{' '}
+                  {duel.attackerWeapon.dmgNormal}/{duel.attackerWeapon.dmgCrit})
+                </span>
+                {!duel.finished && duel.activeTurn === 'attacker' && (
+                  <span className="turn-badge">
+                    {isAiStep ? 'AI 正在出招...' : '当前出招！'}
+                  </span>
+                )}
+              </div>
+              <div className="melee-dice-list">
+                {duel.attackerPool.length === 0 ? (
+                  <span className="empty-pool-text">无剩余可用命中骰</span>
+                ) : (
+                  duel.attackerPool.map((d) => {
+                    const interactive =
+                      !duel.finished &&
+                      duel.activeTurn === 'attacker' &&
+                      !isAiStep;
+                    const parryOk = canParryWith(d, true);
+                    const isRec = duel.coachRecommendation?.dieId === d.id;
+                    return (
+                      <div
+                        key={d.id}
+                        className={`melee-die-card ${
+                          d.status === 'crit' ? 'crit' : 'normal'
+                        } ${isRec && interactive ? 'rec-glow' : ''}`}
+                      >
+                        <div className="melee-die-top">
+                          <strong>{d.value}</strong> ·{' '}
+                          {d.status === 'crit' ? '💥暴击' : '✓命中'}
+                        </div>
+                        {interactive && (
+                          <div className="melee-die-btns">
+                            <button
+                              type="button"
+                              className="btn-strike"
+                              onClick={() =>
+                                onPlayerChooseMeleeDie(d.id, 'strike')
+                              }
+                            >
+                              ⚔️劈砍
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-parry"
+                              disabled={!parryOk}
+                              onClick={() =>
+                                onPlayerChooseMeleeDie(d.id, 'parry')
+                              }
+                            >
+                              🛡️格挡
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div
+              className={`dice-tray-box ${
+                !duel.finished && duel.activeTurn === 'defender'
+                  ? 'active-duel-turn'
+                  : ''
+              }`}
+            >
+              <div className="dice-tray-header">
+                <span>
+                  🛡️ {defender.template.shortName} 迎战命中池 (伤{' '}
+                  {duel.defenderWeapon.dmgNormal}/{duel.defenderWeapon.dmgCrit})
+                </span>
+                {!duel.finished && duel.activeTurn === 'defender' && (
+                  <span className="turn-badge">
+                    {isAiStep ? 'AI 正在招架/反击...' : '当前出招！'}
+                  </span>
+                )}
+              </div>
+              <div className="melee-dice-list">
+                {duel.defenderPool.length === 0 ? (
+                  <span className="empty-pool-text">无剩余可用命中骰</span>
+                ) : (
+                  duel.defenderPool.map((d) => {
+                    const interactive =
+                      !duel.finished &&
+                      duel.activeTurn === 'defender' &&
+                      !isAiStep;
+                    const parryOk = canParryWith(d, false);
+                    return (
+                      <div
+                        key={d.id}
+                        className={`melee-die-card ${
+                          d.status === 'crit' ? 'crit' : 'normal'
+                        }`}
+                      >
+                        <div className="melee-die-top">
+                          <strong>{d.value}</strong> ·{' '}
+                          {d.status === 'crit' ? '💥暴击' : '✓命中'}
+                        </div>
+                        {interactive && (
+                          <div className="melee-die-btns">
+                            <button
+                              type="button"
+                              className="btn-strike"
+                              onClick={() =>
+                                onPlayerChooseMeleeDie(d.id, 'strike')
+                              }
+                            >
+                              ⚔️劈砍
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-parry"
+                              disabled={!parryOk}
+                              onClick={() =>
+                                onPlayerChooseMeleeDie(d.id, 'parry')
+                              }
+                            >
+                              🛡️格挡
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="duel-log-box">
+              {duel.log.slice(-4).map((line, idx) => (
+                <div key={idx} className="duel-log-line">
+                  {line}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* FOOTER STAGE BUTTONS */}
+        <div className="duel-footer-actions">
+          {duel.stage === 'confirm_target' && (
+            <div className="stage-btn-pair">
+              <button
+                id="cancel-melee-preview-btn"
+                type="button"
+                className="cream-rivet-btn cancel-half-btn"
+                onClick={onCancelMeleePreview}
+              >
+                ↩ 取消近战
+              </button>
+              <button
+                id="confirm-lock-melee-btn"
+                type="button"
+                className="kt-yellow-cta"
+                onClick={() => {
+                  sfx.playClick();
+                  onConfirmLockMelee();
+                }}
+              >
+                <span>⚔️ 确认发起近战！(消耗 1 AP)</span>
+              </button>
+            </div>
+          )}
+
+          {duel.stage === 'roll_attacker' && (
+            <button
+              id="roll-melee-attacker-btn"
+              type="button"
+              className="kt-yellow-cta"
+              onClick={() => {
+                setAtkAnimDone(false);
+                sfx.playDiceClatter(duel.atkExpectedDice);
+                onRollMeleeAttacker();
+              }}
+            >
+              <span>🎲 手动投掷主攻近战骰 ({duel.atkExpectedDice} 颗)！</span>
+            </button>
+          )}
+
+          {duel.stage === 'roll_defender' && (
+            <button
+              id="roll-melee-defender-btn"
+              type="button"
+              className="kt-yellow-cta"
+              disabled={!atkAnimDone}
+              onClick={() => {
+                setDefAnimDone(false);
+                sfx.playDiceClatter(duel.defExpectedDice);
+                onRollMeleeDefender();
+              }}
+            >
+              <span>
+                {!atkAnimDone
+                  ? '🎲 主攻骰翻滚中...'
+                  : defender.side === 'player'
+                  ? `🛡️ 手动投掷我方迎战骰 (${duel.defExpectedDice} 颗)！`
+                  : `🎲 投掷迎战方近战骰 (${duel.defExpectedDice} 颗)！`}
+              </span>
+            </button>
+          )}
+
+          {duel.stage === 'duel' && !defAnimDone && (
+            <button type="button" className="kt-yellow-cta" disabled>
+              <span>🎲 迎战骰翻滚中...</span>
+            </button>
+          )}
+
+          {duel.stage === 'duel' && defAnimDone && !duel.finished && (
+            <button
+              id="auto-finish-melee-btn"
+              type="button"
+              className="kt-secondary-cta"
+              onClick={onAutoFinishMelee}
+            >
+              ⚡ 按教练最优解自动拼完剩余骰
+            </button>
+          )}
+
+          {duel.stage === 'duel' && defAnimDone && duel.finished && (
+            <button
+              id="finish-melee-btn"
+              type="button"
+              className="kt-yellow-cta"
+              onClick={onCloseFinishedMelee}
+            >
+              <span>⚡ 确认结算近战伤害</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

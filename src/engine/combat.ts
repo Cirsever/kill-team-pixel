@@ -1,0 +1,1179 @@
+import type {
+  BattlefieldZoneToken,
+  MeleeDuelState,
+  OperativeInstance,
+  RolledDie,
+  ShootingResolutionState,
+  TargetingPreview,
+  TeamRuntimeState,
+  WeaponProfile,
+} from '../types/game';
+import { edgeDistance, isPointInContagion, isPointInStorm } from './geometry';
+
+let dieSeq = 1;
+function nextDieId(): string {
+  return `d_${dieSeq++}`;
+}
+
+export function rollD6(): number {
+  return Math.floor(Math.random() * 6) + 1;
+}
+
+export function inspectWeaponPoolExpectation(
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  weapon: WeaponProfile,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[],
+  targeting?: TargetingPreview
+): {
+  numAttacks: number;
+  hitTarget: number;
+  critTarget: number;
+  hasAccurate: boolean;
+  modifiers: string[];
+} {
+  const modifiers: string[] = [];
+  const inFriendlyStorm = isPointInStorm(attacker.x, attacker.y, attacker.side, zoneTokens);
+  const inEnemyStorm = isPointInStorm(attacker.x, attacker.y, defender.side, zoneTokens);
+
+  let numAttacks = weapon.attacks;
+  if (
+    weapon.type === 'melee' &&
+    attackerTeam.roster.id === 'sw_strike_pack' &&
+    attacker.hasChargedThisTurn
+  ) {
+    numAttacks += 1;
+    modifiers.push('🪓 鲁斯之子冲锋狂怒：攻击骰 +1 颗');
+  }
+
+  if (
+    weapon.type === 'melee' &&
+    inEnemyStorm &&
+    defenderTeam.activePloys.includes('ploy_storms_bite')
+  ) {
+    numAttacks = Math.max(2, numAttacks - 1);
+    modifiers.push('❄️ 敌方刺骨寒风：攻击骰 -1 颗');
+  }
+
+  let hitTarget = weapon.hit;
+  if (
+    attacker.hp < attacker.maxHp / 2 &&
+    !attackerTeam.activePloys.includes('ploy_and_they_shall_know')
+  ) {
+    hitTarget = Math.min(6, hitTarget + 1);
+    modifiers.push(`🩸 重伤惩罚：命中需求恶化至 ${hitTarget}+`);
+  }
+
+  const nearPlagueContagion =
+    defenderTeam.activePloys.includes('ploy_contagion') &&
+    edgeDistance(attacker, defender) <= 3.05;
+  const inEnemyContagionCloud = isPointInContagion(
+    attacker.x,
+    attacker.y,
+    zoneTokens,
+    defender.side
+  );
+  const nearRadVanguard =
+    weapon.type === 'melee' &&
+    defender.template.passives.some((p) => p.id === 'rad_saturation') &&
+    edgeDistance(attacker, defender) <= 2.05;
+
+  if (nearPlagueContagion || inEnemyContagionCloud || nearRadVanguard) {
+    hitTarget = Math.min(6, hitTarget + 1);
+    modifiers.push(`☣️ 毒雾/辐射光环侵蚀：命中需求恶化至 ${hitTarget}+`);
+  }
+
+  if (weapon.type === 'melee') {
+    const supporters = allOperatives.filter(
+      (ally) =>
+        ally.hp > 0 &&
+        ally.side === attacker.side &&
+        ally.uid !== attacker.uid &&
+        edgeDistance(ally, defender) <= 1.05
+    );
+    if (supporters.length > 0) {
+      hitTarget = Math.max(2, hitTarget - 1);
+      modifiers.push(`🐺 近战夹击支援 (${supporters.length}名友军)：命中强化至 ${hitTarget}+`);
+    }
+  }
+
+  if (weapon.type === 'ranged' && defender.markerlights >= 2) {
+    hitTarget = Math.max(2, hitTarget - 1);
+    modifiers.push(`🎯 2层标记光束制导：命中强化至 ${hitTarget}+`);
+  }
+
+  let critTarget = 6;
+  if (weapon.rules.includes('lethal_5')) {
+    critTarget = 5;
+    modifiers.push('💥 致命 5+：投出 5 或 6 均为暴击');
+  } else if (
+    inFriendlyStorm &&
+    weapon.type === 'melee' &&
+    (attacker.template.sprite.startsWith('sw_') || weapon.id.includes('blade'))
+  ) {
+    critTarget = 5;
+    modifiers.push('❄️ 元素风暴寒霜淬刃：近战暴击强化为 5+');
+  }
+
+  const hasAccurate =
+    weapon.rules.includes('accurate_1') || Boolean(targeting?.vantageBonus);
+  if (hasAccurate) {
+    modifiers.push('🎯 精准 1 / 制高点俯射：1 颗攻击骰直接保底普通成功（少投1颗）');
+  }
+
+  if (weapon.type === 'ranged' && targeting?.obscured) {
+    modifiers.push('🌫️ 目标受【遮蔽 Obscured】：暴击将降为普通命中，并丢弃 1 颗成功骰');
+  }
+
+  return { numAttacks, hitTarget, critTarget, hasAccurate, modifiers };
+}
+
+export function rollWeaponAttackPool(
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  weapon: WeaponProfile,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[],
+  targeting?: TargetingPreview
+): { dice: RolledDie[]; notes: string[] } {
+  const exp = inspectWeaponPoolExpectation(
+    attacker,
+    defender,
+    weapon,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens,
+    targeting
+  );
+  const notes = [...exp.modifiers];
+  const inFriendlyStorm = isPointInStorm(attacker.x, attacker.y, attacker.side, zoneTokens);
+
+  const dice: RolledDie[] = [];
+  for (let i = 0; i < exp.numAttacks; i++) {
+    if (i === 0 && exp.hasAccurate) {
+      dice.push({
+        id: nextDieId(),
+        value: exp.hitTarget,
+        status: 'normal',
+      });
+      continue;
+    }
+    let val = rollD6();
+    let rerolled = false;
+    if (
+      val === 1 &&
+      (weapon.rules.includes('ceaseless') ||
+        attackerTeam.activePloys.includes('ploy_combat_doctrine') ||
+        attackerTeam.activePloys.includes('ploy_montka'))
+    ) {
+      val = rollD6();
+      rerolled = true;
+    }
+    const status: RolledDie['status'] =
+      val >= exp.critTarget ? 'crit' : val >= exp.hitTarget ? 'normal' : 'fail';
+    dice.push({ id: nextDieId(), value: val, status, rerolled });
+  }
+
+  const hasBalanced =
+    weapon.rules.includes('balanced') ||
+    (weapon.type === 'ranged' &&
+      (attackerTeam.selectedSubOptionId === 'sharpshooter' ||
+        attackerTeam.selectedSubOptionId === 'protector' ||
+        defender.markerlights >= 1)) ||
+    (weapon.type === 'melee' &&
+      (attackerTeam.selectedSubOptionId === 'saga_warrior' ||
+        attackerTeam.selectedSubOptionId === 'conqueror' ||
+        attackerTeam.selectedSubOptionId === 'dueller' ||
+        (attackerTeam.selectedSubOptionId === 'blackmanes' && inFriendlyStorm) ||
+        attackerTeam.activePloys.includes('ploy_waaagh')));
+
+  if (hasBalanced) {
+    const failDie = dice.find((d) => d.status === 'fail' && !d.rerolled);
+    if (failDie) {
+      failDie.value = rollD6();
+      failDie.rerolled = true;
+      failDie.status =
+        failDie.value >= exp.critTarget
+          ? 'crit'
+          : failDie.value >= exp.hitTarget
+          ? 'normal'
+          : 'fail';
+      notes.push('⚖️ 平衡/战术校准触发：自动重投 1 颗未命中骰');
+    }
+  }
+
+  const hasSevere =
+    weapon.rules.includes('severe') ||
+    (weapon.type === 'ranged' && attackerTeam.activePloys.includes('ploy_martial_protocol')) ||
+    (weapon.type === 'melee' &&
+      (attackerTeam.activePloys.includes('ploy_pack_ambush') ||
+        attackerTeam.activePloys.includes('ploy_death_howl')));
+
+  if (hasSevere && !dice.some((d) => d.status === 'crit')) {
+    const normalDie = dice.find((d) => d.status === 'normal');
+    if (normalDie) {
+      normalDie.status = 'crit';
+      notes.push('💥「重创 Severe」触发：1 颗普通命中升格为暴击！');
+    }
+  }
+
+  if (
+    weapon.type === 'melee' &&
+    attackerTeam.activePloys.includes('ploy_waaagh') &&
+    dice.filter((d) => d.status === 'normal').length >= 2
+  ) {
+    const nd = dice.find((d) => d.status === 'normal');
+    if (nd) {
+      nd.status = 'crit';
+      notes.push('💚 WAAAGH! 气势如虹：普通命中升格为暴击！');
+    }
+  }
+
+  const hasRending =
+    weapon.rules.includes('rending') ||
+    attackerTeam.activePloys.includes('ploy_virulent_blessing');
+
+  if (hasRending && dice.some((d) => d.status === 'crit')) {
+    const normalDie = dice.find((d) => d.status === 'normal');
+    if (normalDie) {
+      normalDie.status = 'crit';
+      notes.push('🩸「撕裂 Rending」触发：追加将 1 颗普通命中撕裂升格为暴击！');
+    }
+  }
+
+  if (weapon.type === 'ranged' && targeting?.obscured) {
+    for (const d of dice) {
+      if (d.status === 'crit') d.status = 'normal';
+    }
+    const firstNormal = dice.find((d) => d.status === 'normal');
+    if (firstNormal) {
+      firstNormal.status = 'discarded';
+    }
+  }
+
+  return { dice, notes };
+}
+
+function computeDefenseParams(
+  defender: OperativeInstance,
+  weapon: WeaponProfile,
+  targeting: TargetingPreview,
+  defenderTeam: TeamRuntimeState,
+  zoneTokens: BattlefieldZoneToken[],
+  hasAttackCrit: boolean
+): {
+  numDefDice: number;
+  effectiveSave: number;
+  piercingApplied: number;
+  autoCoverCount: number;
+  defNotes: string[];
+} {
+  const defNotes: string[] = [];
+  let piercing = 0;
+  if (weapon.rules.includes('piercing_2')) piercing = 2;
+  else if (weapon.rules.includes('piercing_1')) piercing = 1;
+  else if (weapon.rules.includes('piercing_crit_1') && hasAttackCrit) {
+    piercing = 1;
+  }
+
+  const defInStorm = isPointInStorm(defender.x, defender.y, defender.side, zoneTokens);
+  if (
+    piercing > 0 &&
+    ((defInStorm && defenderTeam.activePloys.includes('ploy_cloaked_storm')) ||
+      defenderTeam.activePloys.includes('ploy_runic_wards'))
+  ) {
+    piercing = Math.max(0, piercing - 1);
+    defNotes.push('❄️ 风暴/符文护身符：抵消敌方 1 点穿甲');
+  }
+
+  const useInvuln =
+    defender.template.invulnSave !== undefined &&
+    (piercing > 0 || defender.template.invulnSave < defender.template.save);
+
+  const effectiveSave = useInvuln
+    ? defender.template.invulnSave!
+    : defenderTeam.activePloys.includes('ploy_take_cover') && targeting.inCover
+    ? Math.min(defender.template.save, 4)
+    : defender.template.save;
+
+  const numDefDice = useInvuln ? 3 : Math.max(0, 3 - piercing);
+  const piercingApplied = useInvuln ? 0 : piercing;
+
+  if (useInvuln && piercing > 0) {
+    defNotes.push(`🛡️ 力场护盾 (${effectiveSave}+ 无敌)：无视穿甲保留全部 3 颗防骰`);
+  } else if (piercingApplied > 0) {
+    defNotes.push(`⚡ 穿甲 ${piercingApplied}：防御方少投 ${piercingApplied} 颗护甲骰`);
+  }
+
+  const autoCoverCount = targeting.inCover
+    ? defender.template.passives.some((p) => p.id === 'camo_cloak')
+      ? Math.min(numDefDice, 2)
+      : Math.min(numDefDice, 1)
+    : 0;
+
+  if (autoCoverCount > 0) {
+    defNotes.push(`🛡️ 掩体保护：保底自动成功 ${autoCoverCount} 颗防御骰`);
+  }
+
+  if (defender.template.passives.some((p) => p.id === 'disgustingly_resilient')) {
+    defNotes.push('☣️ 恶心顽强：穿透伤害结算时每点可再投 5+ 免伤骰');
+  }
+
+  return {
+    numDefDice,
+    effectiveSave,
+    piercingApplied,
+    autoCoverCount,
+    defNotes,
+  };
+}
+
+// ==================== STEP 1: SHOOTING PREVIEW ====================
+export function createShootingPreview(
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  weapon: WeaponProfile,
+  targeting: TargetingPreview,
+  apCost: number,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[],
+  resumeAiActorId?: string
+): ShootingResolutionState {
+  const atkExp = inspectWeaponPoolExpectation(
+    attacker,
+    defender,
+    weapon,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens,
+    targeting
+  );
+  const defExp = computeDefenseParams(
+    defender,
+    weapon,
+    targeting,
+    defenderTeam,
+    zoneTokens,
+    false
+  );
+
+  return {
+    stage: 'confirm_target',
+    apCost,
+    attackerId: attacker.uid,
+    defenderId: defender.uid,
+    weapon,
+    targeting,
+    expectedAttackDice: atkExp.numAttacks,
+    expectedHit: atkExp.hitTarget,
+    expectedCrit: atkExp.critTarget,
+    expectedDefenseDice: defExp.numDefDice,
+    expectedSave: defExp.effectiveSave,
+    expectedAutoCover: defExp.autoCoverCount,
+    previewModifiers: [...atkExp.modifiers, ...defExp.defNotes],
+    attackDice: [],
+    defenseDice: [],
+    piercingApplied: defExp.piercingApplied,
+    attackerRerolled: false,
+    defenderRerolled: false,
+    phase: 'rolling',
+    finalNormalHits: 0,
+    finalCritHits: 0,
+    totalDamage: 0,
+    drSavedDamage: 0,
+    ironHaloSaved: 0,
+    resumeAiActorId,
+    summaryLines: [],
+  };
+}
+
+// ==================== STEP 2: ROLL ATTACK DICE ====================
+export function executeShootingAttackRoll(
+  seq: ShootingResolutionState,
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[]
+): ShootingResolutionState {
+  const { dice: attackDice, notes } = rollWeaponAttackPool(
+    attacker,
+    defender,
+    seq.weapon,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens,
+    seq.targeting
+  );
+
+  const hasCrit = attackDice.some((d) => d.status === 'crit');
+  const defParams = computeDefenseParams(
+    defender,
+    seq.weapon,
+    seq.targeting,
+    defenderTeam,
+    zoneTokens,
+    hasCrit
+  );
+
+  return {
+    ...seq,
+    stage: 'roll_defense',
+    attackDice,
+    expectedDefenseDice: defParams.numDefDice,
+    expectedSave: defParams.effectiveSave,
+    expectedAutoCover: defParams.autoCoverCount,
+    piercingApplied: defParams.piercingApplied,
+    summaryLines: [...notes, ...defParams.defNotes],
+  };
+}
+
+// ==================== STEP 3 & 4: ROLL DEFENSE DICE & SETTLE ====================
+export function executeShootingDefenseRoll(
+  seq: ShootingResolutionState,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  zoneTokens: BattlefieldZoneToken[]
+): ShootingResolutionState {
+  const hasCrit = seq.attackDice.some((d) => d.status === 'crit');
+  const defParams = computeDefenseParams(
+    defender,
+    seq.weapon,
+    seq.targeting,
+    defenderTeam,
+    zoneTokens,
+    hasCrit
+  );
+
+  const defenseDice: RolledDie[] = [];
+  for (let i = 0; i < defParams.numDefDice; i++) {
+    if (i < defParams.autoCoverCount) {
+      defenseDice.push({
+        id: nextDieId(),
+        value: defParams.effectiveSave,
+        status: 'auto_cover',
+      });
+    } else {
+      const v = rollD6();
+      const st: RolledDie['status'] =
+        v === 6 ? 'crit' : v >= defParams.effectiveSave ? 'normal' : 'fail';
+      defenseDice.push({ id: nextDieId(), value: v, status: st });
+    }
+  }
+
+  const defInStorm = isPointInStorm(defender.x, defender.y, defender.side, zoneTokens);
+  const freeDefReroll =
+    (defInStorm &&
+      (defenderTeam.activePloys.includes('ploy_cloaked_storm') ||
+        defenderTeam.selectedSubOptionId === 'morkai')) ||
+    defenderTeam.activePloys.includes('ploy_cloud_of_flies') ||
+    defenderTeam.activePloys.includes('ploy_and_they_shall_know') ||
+    defenderTeam.selectedSubOptionId === 'bulwark';
+
+  const extraLines = [...seq.summaryLines];
+  if (freeDefReroll) {
+    const fd = defenseDice.find((d) => d.status === 'fail' && !d.rerolled);
+    if (fd) {
+      fd.value = rollD6();
+      fd.rerolled = true;
+      fd.status =
+        fd.value === 6
+          ? 'crit'
+          : fd.value >= defParams.effectiveSave
+          ? 'normal'
+          : 'fail';
+      extraLines.push('🛡️ 防御战术触发：自动重投 1 颗失败护甲骰');
+    }
+  }
+
+  const withOutcome = recomputeShootingOutcome(
+    {
+      ...seq,
+      stage: 'settled',
+      phase: 'resolved',
+      defenseDice,
+      piercingApplied: defParams.piercingApplied,
+      summaryLines: extraLines,
+    },
+    defender,
+    attackerTeam,
+    defenderTeam
+  );
+
+  return rollDisgustinglyResilientForSequence(withOutcome, defender, defenderTeam);
+}
+
+export function rollDisgustinglyResilientForSequence(
+  seq: ShootingResolutionState,
+  defender: OperativeInstance,
+  defenderTeam: TeamRuntimeState
+): ShootingResolutionState {
+  const hasDR = defender.template.passives.some(
+    (p) => p.id === 'disgustingly_resilient'
+  );
+  const hasSagaBear = defenderTeam.selectedSubOptionId === 'saga_bear';
+  if ((!hasDR && !hasSagaBear) || seq.totalDamage <= 0) {
+    return { ...seq, drSavedDamage: 0, drRolls: [] };
+  }
+
+  const threshold = hasDR ? 5 : 6;
+  const drRolls: Array<{ val: number; saved: boolean }> = [];
+  let saved = 0;
+  for (let i = 0; i < seq.totalDamage; i++) {
+    const v = rollD6();
+    const ok = v >= threshold;
+    if (ok) saved++;
+    drRolls.push({ val: v, saved: ok });
+  }
+
+  return {
+    ...seq,
+    drSavedDamage: saved,
+    drRolls,
+  };
+}
+
+// Instant full resolution helper (used by Guard Overwatch & unit tests)
+export function createShootingSequence(
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  weapon: WeaponProfile,
+  targeting: TargetingPreview,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[]
+): ShootingResolutionState {
+  const s1 = createShootingPreview(
+    attacker,
+    defender,
+    weapon,
+    targeting,
+    1,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens
+  );
+  const s2 = executeShootingAttackRoll(
+    s1,
+    attacker,
+    defender,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens
+  );
+  return executeShootingDefenseRoll(s2, defender, attackerTeam, defenderTeam, zoneTokens);
+}
+
+export function recomputeShootingOutcome(
+  seq: ShootingResolutionState,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState
+): ShootingResolutionState {
+  let atkCrits = seq.attackDice.filter((d) => d.status === 'crit').length;
+  let atkNormals = seq.attackDice.filter((d) => d.status === 'normal').length;
+
+  if (defenderTeam.activePloys.includes('ploy_transhuman') && atkCrits > 0) {
+    atkCrits -= 1;
+    atkNormals += 1;
+  }
+
+  const devastatingPerCrit = seq.weapon.rules.includes('devastating_2') ? 2 : 0;
+  const devastatingTotal = atkCrits * devastatingPerCrit;
+
+  let defCrits = seq.defenseDice.filter((d) => d.status === 'crit').length;
+  let defNormals = seq.defenseDice.filter(
+    (d) => d.status === 'normal' || d.status === 'auto_cover'
+  ).length;
+
+  const cancelCritByCrit = Math.min(atkCrits, defCrits);
+  atkCrits -= cancelCritByCrit;
+  defCrits -= cancelCritByCrit;
+
+  const cancelNormByCrit = Math.min(atkNormals, defCrits);
+  atkNormals -= cancelNormByCrit;
+  defCrits -= cancelNormByCrit;
+
+  if (atkCrits > 0 && defNormals >= 2 && seq.weapon.dmgCrit > seq.weapon.dmgNormal * 2) {
+    const cancelCritBy2Norm = Math.min(atkCrits, Math.floor(defNormals / 2));
+    atkCrits -= cancelCritBy2Norm;
+    defNormals -= cancelCritBy2Norm * 2;
+  }
+
+  const cancelNormByNorm = Math.min(atkNormals, defNormals);
+  atkNormals -= cancelNormByNorm;
+  defNormals -= cancelNormByNorm;
+
+  if (atkCrits > 0 && defNormals >= 2) {
+    const cancelCritBy2Norm = Math.min(atkCrits, Math.floor(defNormals / 2));
+    atkCrits -= cancelCritBy2Norm;
+    defNormals -= cancelCritBy2Norm * 2;
+  }
+
+  let critDmg = seq.weapon.dmgCrit;
+  if (
+    defender.markerlights > 0 &&
+    attackerTeam.activePloys.includes('ploy_focused_fire')
+  ) {
+    critDmg += 1;
+  }
+
+  let rawDmg = atkNormals * seq.weapon.dmgNormal + atkCrits * critDmg + devastatingTotal;
+
+  let haloSaved = 0;
+  if (rawDmg > 0) {
+    if (
+      defender.template.passives.some((p) => p.id === 'iron_halo') &&
+      !defender.ironHaloUsed
+    ) {
+      const cut = Math.min(rawDmg, 2);
+      rawDmg -= cut;
+      haloSaved += cut;
+    } else if (
+      defender.template.passives.some((p) => p.id === 'psychic_hood') &&
+      atkNormals > 0
+    ) {
+      rawDmg = Math.max(0, rawDmg - 1);
+      haloSaved += 1;
+    } else if (
+      defenderTeam.activePloys.includes('ploy_just_a_scratch') &&
+      atkNormals > 0
+    ) {
+      const cut = Math.min(rawDmg, 2);
+      rawDmg -= cut;
+      haloSaved += cut;
+    }
+  }
+
+  return {
+    ...seq,
+    finalNormalHits: atkNormals,
+    finalCritHits: atkCrits,
+    totalDamage: rawDmg,
+    ironHaloSaved: haloSaved,
+  };
+}
+
+export function applyPostDefenseMitigation(
+  rawDmg: number,
+  defender: OperativeInstance,
+  defenderTeam: TeamRuntimeState
+): { finalDmg: number; mitigated: number } {
+  let finalDmg = rawDmg;
+  let mitigated = 0;
+
+  const hasDR = defender.template.passives.some((p) => p.id === 'disgustingly_resilient');
+  const hasSagaBear = defenderTeam.selectedSubOptionId === 'saga_bear';
+
+  if (hasDR || hasSagaBear) {
+    const threshold = hasDR ? 5 : 6;
+    for (let i = 0; i < rawDmg; i++) {
+      if (rollD6() >= threshold) {
+        finalDmg -= 1;
+        mitigated += 1;
+      }
+    }
+  }
+
+  return { finalDmg: Math.max(0, finalDmg), mitigated };
+}
+
+// ==================== MELEE DUEL MULTI-STAGE ENGINE ====================
+
+export function getBestMeleeWeapon(op: OperativeInstance): WeaponProfile {
+  const melees = op.template.weapons.filter((w) => w.type === 'melee');
+  if (melees.length > 0) return melees[0];
+  return {
+    id: 'bare_fists',
+    name: '近身搏击',
+    nameEn: 'Gun Butt',
+    type: 'melee',
+    attacks: 3,
+    hit: 4,
+    dmgNormal: 2,
+    dmgCrit: 3,
+    rules: [],
+  };
+}
+
+export function createMeleePreview(
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerWeapon: WeaponProfile,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[],
+  resumeAiActorId?: string
+): MeleeDuelState {
+  const defenderWeapon = getBestMeleeWeapon(defender);
+  const atkExp = inspectWeaponPoolExpectation(
+    attacker,
+    defender,
+    attackerWeapon,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens
+  );
+  const defExp = inspectWeaponPoolExpectation(
+    defender,
+    attacker,
+    defenderWeapon,
+    defenderTeam,
+    attackerTeam,
+    allOperatives,
+    zoneTokens
+  );
+
+  return {
+    stage: 'confirm_target',
+    attackerId: attacker.uid,
+    defenderId: defender.uid,
+    attackerWeapon,
+    defenderWeapon,
+    atkExpectedDice: atkExp.numAttacks,
+    atkExpectedHit: atkExp.hitTarget,
+    atkExpectedCrit: atkExp.critTarget,
+    defExpectedDice: defExp.numAttacks,
+    defExpectedHit: defExp.hitTarget,
+    defExpectedCrit: defExp.critTarget,
+    previewModifiers: [
+      ...atkExp.modifiers.map((m) => `[主攻] ${m}`),
+      ...defExp.modifiers.map((m) => `[迎战] ${m}`),
+    ],
+    attackerPool: [],
+    defenderPool: [],
+    attackerRawRolls: [],
+    defenderRawRolls: [],
+    activeTurn: 'attacker',
+    attackerHp: attacker.hp,
+    defenderHp: defender.hp,
+    log: [],
+    finished: false,
+    resumeAiActorId,
+  };
+}
+
+export function executeMeleeAttackerRoll(
+  duel: MeleeDuelState,
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[]
+): MeleeDuelState {
+  const atkRoll = rollWeaponAttackPool(
+    attacker,
+    defender,
+    duel.attackerWeapon,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens
+  );
+  const atkPool = atkRoll.dice
+    .filter((d) => d.status === 'crit' || d.status === 'normal')
+    .sort((a, b) => (a.status === 'crit' && b.status !== 'crit' ? -1 : 1));
+
+  return {
+    ...duel,
+    stage: 'roll_defender',
+    attackerRawRolls: atkRoll.dice,
+    attackerPool: atkPool,
+    log: [
+      `⚔️ 主攻方【${attacker.template.shortName}】投出 ${atkPool.length} 颗有效命中！`,
+      ...atkRoll.notes,
+    ],
+  };
+}
+
+export function executeMeleeDefenderRoll(
+  duel: MeleeDuelState,
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[]
+): MeleeDuelState {
+  const defRoll = rollWeaponAttackPool(
+    defender,
+    attacker,
+    duel.defenderWeapon,
+    defenderTeam,
+    attackerTeam,
+    allOperatives,
+    zoneTokens
+  );
+  const defPool = defRoll.dice
+    .filter((d) => d.status === 'crit' || d.status === 'normal')
+    .sort((a, b) => (a.status === 'crit' && b.status !== 'crit' ? -1 : 1));
+
+  const firstTurn: 'attacker' | 'defender' =
+    duel.attackerPool.length > 0 ? 'attacker' : 'defender';
+  const finished = duel.attackerPool.length === 0 && defPool.length === 0;
+
+  const logs = [
+    ...duel.log,
+    `🛡️ 迎战方【${defender.template.shortName}】投出 ${defPool.length} 颗反击命中！`,
+    ...defRoll.notes,
+  ];
+  if (finished) {
+    logs.push('双方均未投出有效命中，缠斗僵持结束！');
+  }
+
+  const nextState: MeleeDuelState = {
+    ...duel,
+    stage: 'duel',
+    defenderRawRolls: defRoll.dice,
+    defenderPool: defPool,
+    activeTurn: firstTurn,
+    log: logs,
+    finished,
+  };
+
+  return {
+    ...nextState,
+    coachRecommendation: finished
+      ? undefined
+      : computeMeleeCoachAdvice(nextState, attacker, defender, attackerTeam, defenderTeam),
+  };
+}
+
+export function createMeleeDuel(
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerWeapon: WeaponProfile,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[]
+): MeleeDuelState {
+  const m1 = createMeleePreview(
+    attacker,
+    defender,
+    attackerWeapon,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens
+  );
+  const m2 = executeMeleeAttackerRoll(
+    m1,
+    attacker,
+    defender,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens
+  );
+  return executeMeleeDefenderRoll(
+    m2,
+    attacker,
+    defender,
+    attackerTeam,
+    defenderTeam,
+    allOperatives,
+    zoneTokens
+  );
+}
+
+export function computeMeleeCoachAdvice(
+  duel: MeleeDuelState,
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState
+): MeleeDuelState['coachRecommendation'] {
+  const isAtk = duel.activeTurn === 'attacker';
+  const myPool = isAtk ? duel.attackerPool : duel.defenderPool;
+  const oppPool = isAtk ? duel.defenderPool : duel.attackerPool;
+  const myWeapon = isAtk ? duel.attackerWeapon : duel.defenderWeapon;
+  const oppWeapon = isAtk ? duel.defenderWeapon : duel.attackerWeapon;
+  const myHp = isAtk ? duel.attackerHp : duel.defenderHp;
+  const oppHp = isAtk ? duel.defenderHp : duel.attackerHp;
+  const myOp = isAtk ? attacker : defender;
+  const myTeam = isAtk ? attackerTeam : defenderTeam;
+
+  if (myPool.length === 0) return undefined;
+
+  const bestDie = myPool[0];
+  const bonusChargeDmg =
+    isAtk &&
+    myOp.hasChargedThisTurn &&
+    (myTeam.roster.id === 'sw_strike_pack' || myTeam.activePloys.includes('ploy_savage_fury'))
+      ? 1
+      : 0;
+
+  const bestStrikeDmg =
+    (bestDie.status === 'crit' ? myWeapon.dmgCrit : myWeapon.dmgNormal) + bonusChargeDmg;
+
+  if (bestStrikeDmg >= oppHp) {
+    const normalDie = myPool.find((d) => d.status === 'normal');
+    if (normalDie && myWeapon.dmgNormal + bonusChargeDmg >= oppHp) {
+      return {
+        action: 'strike',
+        dieId: normalDie.id,
+        reason: '💡 斩杀线已到！直接用普通命中【劈砍】即可击倒对手，令其剩余攻击骰全部作废！',
+      };
+    }
+    return {
+      action: 'strike',
+      dieId: bestDie.id,
+      reason: `💡 一击必杀！选择【劈砍】造成 ${bestStrikeDmg} 伤直接终结对手，无伤化解其反击！`,
+    };
+  }
+
+  const oppBestDie = oppPool[0];
+  if (oppBestDie) {
+    const oppNextDmg =
+      oppBestDie.status === 'crit' ? oppWeapon.dmgCrit : oppWeapon.dmgNormal;
+    const canParryOppBest =
+      bestDie.status === 'crit' || oppBestDie.status === 'normal';
+
+    if (oppNextDmg >= myHp && canParryOppBest) {
+      return {
+        action: 'parry',
+        dieId: bestDie.id,
+        reason: `💡 保命关键！对手下一刀可造成 ${oppNextDmg} 伤致命，优先【格挡】挑飞其命中骰！`,
+      };
+    }
+
+    if (myPool.length >= 2 && oppNextDmg < myHp) {
+      const secondDmg =
+        myPool[1].status === 'crit' ? myWeapon.dmgCrit : myWeapon.dmgNormal;
+      if (bestStrikeDmg + secondDmg >= oppHp) {
+        return {
+          action: 'strike',
+          dieId: bestDie.id,
+          reason: '💡 抢血换刀必胜！你硬吃对手一刀不死，第二刀即可完成反杀，果断【劈砍】！',
+        };
+      }
+    }
+
+    if (
+      myOp.template.passives.some((p) => p.id === 'storm_shield') &&
+      oppPool.filter((d) => d.status === 'normal').length >= 2
+    ) {
+      return {
+        action: 'parry',
+        dieId: myPool[myPool.length - 1].id,
+        reason: '💡 风暴护盾专精：一次【格挡】可同时震飞对手 2 颗普通命中骰，血赚！',
+      };
+    }
+  }
+
+  return {
+    action: 'strike',
+    dieId: bestDie.id,
+    reason: '💡 压低敌方血线：优先打出高伤【劈砍】（带「冲击 Shock」词条更可顺带震飞敌骰）！',
+  };
+}
+
+export function resolveMeleeStep(
+  duel: MeleeDuelState,
+  dieId: string,
+  choice: 'strike' | 'parry',
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState
+): MeleeDuelState {
+  if (duel.finished) return duel;
+
+  const isAtk = duel.activeTurn === 'attacker';
+  const myPool = [...(isAtk ? duel.attackerPool : duel.defenderPool)];
+  const oppPool = [...(isAtk ? duel.defenderPool : duel.attackerPool)];
+  const myOp = isAtk ? attacker : defender;
+  const oppOp = isAtk ? defender : attacker;
+  const myWeapon = isAtk ? duel.attackerWeapon : duel.defenderWeapon;
+  const myTeam = isAtk ? attackerTeam : defenderTeam;
+  const oppTeam = isAtk ? defenderTeam : attackerTeam;
+
+  const idx = myPool.findIndex((d) => d.id === dieId);
+  if (idx === -1) return duel;
+
+  const chosenDie = myPool.splice(idx, 1)[0];
+  let newAtkHp = duel.attackerHp;
+  let newDefHp = duel.defenderHp;
+  const newLog = [...duel.log];
+
+  if (choice === 'strike') {
+    let dmg = chosenDie.status === 'crit' ? myWeapon.dmgCrit : myWeapon.dmgNormal;
+
+    if (chosenDie.status === 'crit' && myWeapon.rules.includes('devastating_2')) {
+      dmg += 2;
+    }
+
+    if (isAtk && myOp.hasChargedThisTurn) {
+      if (
+        myTeam.roster.id === 'sw_strike_pack' ||
+        myTeam.activePloys.includes('ploy_savage_fury')
+      ) {
+        dmg += 1;
+      }
+      if (
+        chosenDie.status === 'crit' &&
+        myOp.template.passives.some((p) => p.id === 'berserk_charge')
+      ) {
+        dmg += 1;
+      }
+    }
+    if (
+      chosenDie.status === 'crit' &&
+      myOp.template.passives.some((p) => p.id === 'headhunter_fury') &&
+      oppOp.hp === oppOp.maxHp
+    ) {
+      dmg += 1;
+    }
+
+    const mit = applyPostDefenseMitigation(dmg, oppOp, oppTeam);
+    dmg = mit.finalDmg;
+
+    if (isAtk) newDefHp = Math.max(0, newDefHp - dmg);
+    else newAtkHp = Math.max(0, newAtkHp - dmg);
+
+    let strikeMsg = `⚔️【${myOp.template.shortName}】使用${
+      chosenDie.status === 'crit' ? '暴击' : '普通'
+    }骰【劈砍】，造成 ${dmg} 点伤害${
+      mit.mitigated > 0 ? ` (对手顽强免伤 ${mit.mitigated} 点)` : ''
+    }！`;
+
+    if (chosenDie.status === 'crit' && myWeapon.rules.includes('shock')) {
+      const oppNormIdx = oppPool.findIndex((d) => d.status === 'normal');
+      if (oppNormIdx !== -1) {
+        oppPool.splice(oppNormIdx, 1);
+        strikeMsg += ' ⚡触发「冲击 Shock」震飞对手 1 颗普通命中骰！';
+      }
+    }
+
+    newLog.push(strikeMsg);
+  } else {
+    const hasStormShield = myOp.template.passives.some((p) => p.id === 'storm_shield');
+    if (chosenDie.status === 'crit') {
+      const oppCritIdx = oppPool.findIndex((d) => d.status === 'crit');
+      if (oppCritIdx !== -1) {
+        oppPool.splice(oppCritIdx, 1);
+        newLog.push(`🛡️【${myOp.template.shortName}】以暴击骰精准【格挡】，挑飞对手 1 颗暴击骰！`);
+      } else {
+        const removeCount = hasStormShield ? 2 : 1;
+        let removed = 0;
+        for (let k = 0; k < removeCount; k++) {
+          const ni = oppPool.findIndex((d) => d.status === 'normal');
+          if (ni !== -1) {
+            oppPool.splice(ni, 1);
+            removed++;
+          }
+        }
+        newLog.push(
+          `🛡️【${myOp.template.shortName}】【格挡】挑飞对手 ${removed} 颗普通命中骰！`
+        );
+      }
+    } else {
+      const removeCount = hasStormShield ? 2 : 1;
+      let removed = 0;
+      for (let k = 0; k < removeCount; k++) {
+        const ni = oppPool.findIndex((d) => d.status === 'normal');
+        if (ni !== -1) {
+          oppPool.splice(ni, 1);
+          removed++;
+        }
+      }
+      if (removed > 0) {
+        newLog.push(
+          `🛡️【${myOp.template.shortName}】【格挡】挑飞对手 ${removed} 颗普通命中骰！`
+        );
+      } else {
+        newLog.push(
+          `⚠️ 对手仅剩暴击骰，普通成功无法格挡暴击！`
+        );
+      }
+    }
+  }
+
+  const nextAtkPool = isAtk ? myPool : oppPool;
+  const nextDefPool = isAtk ? oppPool : myPool;
+
+  let finished = false;
+  if (newDefHp <= 0) {
+    finished = true;
+    newLog.push(`💀【${defender.template.shortName}】被当场斩倒！剩余未结算骰作废！`);
+  } else if (newAtkHp <= 0) {
+    finished = true;
+    newLog.push(`💀【${attacker.template.shortName}】在反击中倒下！`);
+  } else if (nextAtkPool.length === 0 && nextDefPool.length === 0) {
+    finished = true;
+    newLog.push('⚔️ 双方命中骰全部结算完毕！');
+  }
+
+  let nextTurn: 'attacker' | 'defender' = isAtk ? 'defender' : 'attacker';
+  if (!finished) {
+    if (nextTurn === 'defender' && nextDefPool.length === 0) nextTurn = 'attacker';
+    else if (nextTurn === 'attacker' && nextAtkPool.length === 0) nextTurn = 'defender';
+  }
+
+  const nextState: MeleeDuelState = {
+    ...duel,
+    attackerPool: nextAtkPool,
+    defenderPool: nextDefPool,
+    activeTurn: nextTurn,
+    attackerHp: newAtkHp,
+    defenderHp: newDefHp,
+    log: newLog,
+    finished,
+  };
+
+  return {
+    ...nextState,
+    coachRecommendation: finished
+      ? undefined
+      : computeMeleeCoachAdvice(nextState, attacker, defender, attackerTeam, defenderTeam),
+  };
+}
+
+export function autoCompleteMeleeDuel(
+  duel: MeleeDuelState,
+  attacker: OperativeInstance,
+  defender: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState
+): MeleeDuelState {
+  let cur = duel;
+  let guard = 0;
+  while (!cur.finished && guard < 24) {
+    guard++;
+    const rec = computeMeleeCoachAdvice(cur, attacker, defender, attackerTeam, defenderTeam);
+    const pool = cur.activeTurn === 'attacker' ? cur.attackerPool : cur.defenderPool;
+    if (pool.length === 0) break;
+    const dieId = rec ? rec.dieId : pool[0].id;
+    let action = rec ? rec.action : 'strike';
+    const oppPool = cur.activeTurn === 'attacker' ? cur.defenderPool : cur.attackerPool;
+    const die = pool.find((d) => d.id === dieId) || pool[0];
+    if (
+      action === 'parry' &&
+      (oppPool.length === 0 ||
+        (die.status === 'normal' && !oppPool.some((od) => od.status === 'normal')))
+    ) {
+      action = 'strike';
+    }
+    cur = resolveMeleeStep(cur, die.id, action, attacker, defender, attackerTeam, defenderTeam);
+  }
+  return cur;
+}

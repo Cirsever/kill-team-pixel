@@ -1,0 +1,225 @@
+import React, { useEffect, useState } from 'react';
+import type { RolledDie } from '../types/game';
+
+// Classic D6 pip positions in a 3x3 grid (indices 0..8)
+const PIP_PATTERNS: Record<number, number[]> = {
+  1: [4],
+  2: [2, 6],
+  3: [2, 4, 6],
+  4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8],
+  6: [0, 2, 3, 5, 6, 8],
+};
+
+interface PixelD6FaceProps {
+  value?: number; // 1..6; if undefined, renders '?' unrolled slot
+  variant:
+    | 'unrolled'
+    | 'crit'
+    | 'normal'
+    | 'cover'
+    | 'fail'
+    | 'discarded'
+    | 'pierced'
+    | 'blue'
+    | 'red';
+  isTumbling?: boolean;
+  label?: string;
+  canReroll?: boolean;
+  onClick?: () => void;
+}
+
+export const PixelD6Cube: React.FC<PixelD6FaceProps> = ({
+  value,
+  variant,
+  isTumbling = false,
+  label,
+  canReroll = false,
+  onClick,
+}) => {
+  const [scrambleVal, setScrambleVal] = useState<number>(() => ((value ?? 3) % 6) + 1);
+
+  useEffect(() => {
+    if (!isTumbling) return;
+    const iv = setInterval(() => {
+      setScrambleVal((prev) => ((prev + Math.floor(Math.random() * 5)) % 6) + 1);
+    }, 50);
+    return () => clearInterval(iv);
+  }, [isTumbling]);
+
+  const shownValue = isTumbling ? scrambleVal : value;
+  const pips = shownValue && PIP_PATTERNS[shownValue] ? PIP_PATTERNS[shownValue] : null;
+
+  return (
+    <button
+      type="button"
+      className={`px-d6-wrap variant-${isTumbling ? 'tumbling' : variant} ${
+        canReroll && !isTumbling ? 'reroll-ready' : ''
+      }`}
+      disabled={!canReroll || isTumbling}
+      onClick={canReroll && !isTumbling ? onClick : undefined}
+      title={
+        canReroll && !isTumbling
+          ? '点击重投这颗失败骰！'
+          : undefined
+      }
+    >
+      <div className={`px-d6-cube ${isTumbling ? 'anim-tumble' : 'anim-land'}`}>
+        {variant === 'cover' && !isTumbling ? (
+          <span className="px-d6-special-icon">🛡️</span>
+        ) : variant === 'pierced' ? (
+          <span className="px-d6-special-icon">✕</span>
+        ) : variant === 'unrolled' && !isTumbling ? (
+          <span className="px-d6-question">?</span>
+        ) : pips ? (
+          <div className="px-pip-grid">
+            {Array.from({ length: 9 }).map((_, idx) => (
+              <span
+                key={idx}
+                className={`px-pip-cell ${pips.includes(idx) ? 'dot' : ''}`}
+              />
+            ))}
+          </div>
+        ) : (
+          <span className="px-d6-question">{shownValue ?? '?'}</span>
+        )}
+      </div>
+
+      {label && (
+        <span className="px-d6-caption">
+          {isTumbling ? '投掷中...' : label}
+        </span>
+      )}
+    </button>
+  );
+};
+
+interface AnimatedDiceRowProps {
+  dice: RolledDie[];
+  expectedCount?: number;
+  autoCoverCount?: number;
+  piercedCount?: number;
+  rollTriggerKey: string | number;
+  canRerollFail?: boolean;
+  onRerollDie?: (dieId: string) => void;
+  onAnimationComplete?: () => void;
+}
+
+export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
+  dice,
+  expectedCount = 0,
+  autoCoverCount = 0,
+  piercedCount = 0,
+  rollTriggerKey,
+  canRerollFail = false,
+  onRerollDie,
+  onAnimationComplete,
+}) => {
+  const [landedCount, setLandedCount] = useState<number>(0);
+  const [rerollingDieId, setRerollingDieId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (dice.length === 0) return;
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    dice.forEach((d, idx) => {
+      // Auto-cover dice are already locked on the board immediately
+      const delay = d.status === 'auto_cover' ? 40 : 420 + idx * 105;
+      const t = setTimeout(() => {
+        setLandedCount((prev) => Math.max(prev, idx + 1));
+        if (idx === dice.length - 1 && onAnimationComplete) {
+          onAnimationComplete();
+        }
+      }, delay);
+      timers.push(t);
+    });
+    return () => timers.forEach(clearTimeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rollTriggerKey]);
+
+  const handleSingleReroll = (dieId: string) => {
+    if (!onRerollDie) return;
+    setRerollingDieId(dieId);
+    onRerollDie(dieId);
+    setTimeout(() => {
+      setRerollingDieId(null);
+    }, 460);
+  };
+
+  // Unrolled Preview Slots before rolling!
+  if (dice.length === 0) {
+    return (
+      <div className="px-dice-tray-row">
+        {Array.from({ length: expectedCount }).map((_, idx) => {
+          const isLockedCover = idx < autoCoverCount;
+          return (
+            <PixelD6Cube
+              key={`slot_${idx}`}
+              variant={isLockedCover ? 'cover' : 'unrolled'}
+              label={isLockedCover ? '掩体保底' : `待投 #${idx + 1}`}
+            />
+          );
+        })}
+        {Array.from({ length: piercedCount }).map((_, idx) => (
+          <PixelD6Cube
+            key={`pierce_${idx}`}
+            variant="pierced"
+            label="穿甲扣除"
+          />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="px-dice-tray-row">
+      {dice.map((d, idx) => {
+        const isStillTumbling =
+          (idx >= landedCount && d.status !== 'auto_cover') ||
+          rerollingDieId === d.id;
+
+        const variant =
+          d.status === 'crit'
+            ? 'crit'
+            : d.status === 'auto_cover'
+            ? 'cover'
+            : d.status === 'normal'
+            ? 'normal'
+            : d.status === 'discarded'
+            ? 'discarded'
+            : 'fail';
+
+        const caption =
+          d.status === 'crit'
+            ? `💥${d.value} 暴击`
+            : d.status === 'auto_cover'
+            ? '🛡️掩体保底'
+            : d.status === 'normal'
+            ? `✓${d.value} 成功`
+            : d.status === 'discarded'
+            ? `${d.value} 遮蔽弃`
+            : canRerollFail
+            ? `${d.value} 点此重投`
+            : `${d.value} 未中`;
+
+        return (
+          <PixelD6Cube
+            key={d.id}
+            value={d.value}
+            variant={variant}
+            isTumbling={isStillTumbling}
+            label={caption}
+            canReroll={canRerollFail && d.status === 'fail' && !isStillTumbling}
+            onClick={() => handleSingleReroll(d.id)}
+          />
+        );
+      })}
+      {Array.from({ length: piercedCount }).map((_, idx) => (
+        <PixelD6Cube
+          key={`pierce_end_${idx}`}
+          variant="pierced"
+          label="穿甲扣除"
+        />
+      ))}
+    </div>
+  );
+};

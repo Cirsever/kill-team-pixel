@@ -1,0 +1,1043 @@
+import type {
+  BaseSize,
+  BattlefieldZoneToken,
+  EquipmentId,
+  KillzoneMap,
+  MovePreview,
+  ObjectiveMarker,
+  OperativeInstance,
+  TeamSide,
+  TargetingPreview,
+  TerrainFeature,
+  WeaponProfile,
+} from '../types/game';
+
+export function getBaseRadiusInches(baseSize: BaseSize): number {
+  switch (baseSize) {
+    case '25mm':
+      return 0.5;
+    case '28mm':
+      return 0.55;
+    case '32mm':
+      return 0.63;
+    case '40mm':
+      return 0.79;
+    case '60x35mm':
+      return 0.82;
+  }
+}
+
+export function distPoints(ax: number, ay: number, bx: number, by: number): number {
+  return Math.hypot(bx - ax, by - ay);
+}
+
+export function edgeDistance(a: OperativeInstance, b: OperativeInstance): number {
+  const cDist = distPoints(a.x, a.y, b.x, b.y);
+  return Math.max(
+    0,
+    cDist - getBaseRadiusInches(a.template.baseSize) - getBaseRadiusInches(b.template.baseSize)
+  );
+}
+
+export function pointToRectDist(
+  px: number,
+  py: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number
+): number {
+  const dx = Math.max(rx - px, 0, px - (rx + rw));
+  const dy = Math.max(ry - py, 0, py - (ry + rh));
+  return Math.hypot(dx, dy);
+}
+
+export function segmentToPointDist(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  px: number,
+  py: number
+): number {
+  const abx = x2 - x1;
+  const aby = y2 - y1;
+  const lenSq = abx * abx + aby * aby;
+  const proj =
+    lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - x1) * abx + (py - y1) * aby) / lenSq)) : 0;
+  return distPoints(x1 + proj * abx, y1 + proj * aby, px, py);
+}
+
+export function isPointInsideRect(
+  px: number,
+  py: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  padding = 0
+): boolean {
+  return (
+    px >= rx - padding &&
+    px <= rx + rw + padding &&
+    py >= ry - padding &&
+    py <= ry + rh + padding
+  );
+}
+
+export function segmentIntersectsRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number
+): { hits: boolean; enterT: number; exitT: number } {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+
+  const checks: Array<[number, number]> = [
+    [-dx, x1 - rx],
+    [dx, rx + rw - x1],
+    [-dy, y1 - ry],
+    [dy, ry + rh - y1],
+  ];
+
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-8) {
+      if (q < 0) return { hits: false, enterT: 0, exitT: 0 };
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return { hits: false, enterT: 0, exitT: 0 };
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return { hits: false, enterT: 0, exitT: 0 };
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return { hits: t0 <= t1, enterT: t0, exitT: t1 };
+}
+
+export function isOperativeOnVantage(op: OperativeInstance, killzone: KillzoneMap): boolean {
+  return isPointOnVantage(op.x, op.y, killzone);
+}
+
+export function isPointOnVantage(x: number, y: number, killzone: KillzoneMap): boolean {
+  return killzone.terrains.some(
+    (t) => t.trait === 'vantage' && isPointInsideRect(x, y, t.x, t.y, t.width, t.height, -0.1)
+  );
+}
+
+export function isPointInStorm(
+  x: number,
+  y: number,
+  side: TeamSide,
+  zoneTokens: BattlefieldZoneToken[]
+): boolean {
+  return zoneTokens.some(
+    (z) => z.type === 'storm' && z.owner === side && distPoints(x, y, z.x, z.y) <= z.radius
+  );
+}
+
+export function isPointInEnemyStorm(
+  x: number,
+  y: number,
+  side: TeamSide,
+  zoneTokens: BattlefieldZoneToken[]
+): boolean {
+  return zoneTokens.some(
+    (z) => z.type === 'storm' && z.owner !== side && distPoints(x, y, z.x, z.y) <= z.radius
+  );
+}
+
+export function isPointInContagion(
+  x: number,
+  y: number,
+  zoneTokens: BattlefieldZoneToken[],
+  owner?: TeamSide
+): boolean {
+  return zoneTokens.some(
+    (z) =>
+      z.type === 'contagion' &&
+      (owner === undefined || z.owner === owner) &&
+      distPoints(x, y, z.x, z.y) <= z.radius
+  );
+}
+
+export function getEnemiesInControlRange(
+  op: OperativeInstance,
+  allOperatives: OperativeInstance[]
+): OperativeInstance[] {
+  return allOperatives.filter(
+    (other) => other.hp > 0 && other.side !== op.side && edgeDistance(op, other) <= 1.05
+  );
+}
+
+export function isTerrainImpassableForStand(t: TerrainFeature): boolean {
+  if (t.trait === 'wall' || t.trait === 'heavy' || t.trait === 'light') return true;
+  if (t.trait === 'door' && !t.isOpen) return true;
+  return false;
+}
+
+export function isTerrainBlockingMoveSegment(t: TerrainFeature, canBreachWalls?: boolean): boolean {
+  if (t.trait === 'door') return !t.isOpen;
+  if (t.trait === 'wall' || t.trait === 'heavy') {
+    return !canBreachWalls;
+  }
+  return false;
+}
+
+export function isValidStandingSpot(
+  x: number,
+  y: number,
+  mover: OperativeInstance,
+  killzone: KillzoneMap,
+  allOperatives: OperativeInstance[],
+  allowEngagementRange: boolean
+): { ok: boolean; reason?: string } {
+  const r = getBaseRadiusInches(mover.template.baseSize);
+  if (
+    x < r + 0.1 ||
+    x > killzone.boardWidth - r - 0.1 ||
+    y < r + 0.1 ||
+    y > killzone.boardHeight - r - 0.1
+  ) {
+    return { ok: false, reason: '超出杀戮区战场边缘' };
+  }
+
+  for (const t of killzone.terrains) {
+    if (isTerrainImpassableForStand(t)) {
+      const d = pointToRectDist(x, y, t.x, t.y, t.width, t.height);
+      if (d < r * 0.68) {
+        return { ok: false, reason: `不可停留在【${t.name}】障碍内部` };
+      }
+    }
+  }
+
+  for (const other of allOperatives) {
+    if (other.uid === mover.uid || other.hp <= 0) continue;
+    const otherR = getBaseRadiusInches(other.template.baseSize);
+    const cDist = distPoints(x, y, other.x, other.y);
+    if (cDist < r + otherR - 0.05) {
+      return { ok: false, reason: '底盘不可与其他特工重叠' };
+    }
+    if (!allowEngagementRange && other.side !== mover.side && cDist - r - otherR < 1.0) {
+      return {
+        ok: false,
+        reason: '落点位于敌军 1" 控制范围内（近战需使用【冲锋】）',
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+function segmentClearForMove(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  mover: OperativeInstance,
+  killzone: KillzoneMap,
+  allOperatives: OperativeInstance[],
+  allowEngagementAtEnd: boolean,
+  isFallBack = false
+): boolean {
+  const pad = getBaseRadiusInches(mover.template.baseSize) * 0.55;
+  for (const t of killzone.terrains) {
+    if (isTerrainBlockingMoveSegment(t, mover.template.canBreachWalls)) {
+      const hit = segmentIntersectsRect(
+        ax,
+        ay,
+        bx,
+        by,
+        t.x - pad,
+        t.y - pad,
+        t.width + pad * 2,
+        t.height + pad * 2
+      );
+      if (hit.hits) return false;
+    }
+  }
+
+  if (!allowEngagementAtEnd) {
+    const r = getBaseRadiusInches(mover.template.baseSize);
+    const initiallyEngagedIds = new Set(
+      isFallBack ? getEnemiesInControlRange(mover, allOperatives).map((e) => e.uid) : []
+    );
+    for (const other of allOperatives) {
+      if (other.hp <= 0 || other.side === mover.side) continue;
+      // During Fall Back, allowed to leave initially engaged enemies' 1" control range!
+      if (initiallyEngagedIds.has(other.uid)) continue;
+
+      const minCenterDist = r + getBaseRadiusInches(other.template.baseSize) + 0.95;
+      if (segmentToPointDist(ax, ay, bx, by, other.x, other.y) < minCenterDist) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function findSmartPath(
+  startX: number,
+  startY: number,
+  destX: number,
+  destY: number,
+  mover: OperativeInstance,
+  killzone: KillzoneMap,
+  allOperatives: OperativeInstance[],
+  allowEngagementAtEnd: boolean,
+  isFallBack = false
+): Array<{ x: number; y: number }> | null {
+  if (
+    segmentClearForMove(
+      startX,
+      startY,
+      destX,
+      destY,
+      mover,
+      killzone,
+      allOperatives,
+      allowEngagementAtEnd,
+      isFallBack
+    )
+  ) {
+    return [
+      { x: startX, y: startY },
+      { x: destX, y: destY },
+    ];
+  }
+
+  const r = getBaseRadiusInches(mover.template.baseSize) * 0.85;
+  const nodes: Array<{ x: number; y: number }> = [
+    { x: startX, y: startY },
+    { x: destX, y: destY },
+  ];
+
+  for (const t of killzone.terrains) {
+    if (t.trait === 'door' && t.isOpen) {
+      const cx = t.x + t.width / 2;
+      const cy = t.y + t.height / 2;
+      if (t.width > t.height) {
+        nodes.push({ x: cx, y: t.y - r - 0.25 }, { x: cx, y: t.y + t.height + r + 0.25 });
+      } else {
+        nodes.push({ x: t.x - r - 0.25, y: cy }, { x: t.x + t.width + r + 0.25, y: cy });
+      }
+    } else if (isTerrainBlockingMoveSegment(t, mover.template.canBreachWalls)) {
+      const off = r + 0.22;
+      const corners = [
+        { x: t.x - off, y: t.y - off },
+        { x: t.x + t.width + off, y: t.y - off },
+        { x: t.x - off, y: t.y + t.height + off },
+        { x: t.x + t.width + off, y: t.y + t.height + off },
+      ];
+      for (const c of corners) {
+        if (
+          c.x > 0.6 &&
+          c.x < killzone.boardWidth - 0.6 &&
+          c.y > 0.6 &&
+          c.y < killzone.boardHeight - 0.6
+        ) {
+          nodes.push(c);
+        }
+      }
+    }
+  }
+
+  const n = nodes.length;
+  const dist = new Array<number>(n).fill(Infinity);
+  const prev = new Array<number>(n).fill(-1);
+  const visited = new Array<boolean>(n).fill(false);
+  dist[0] = 0;
+
+  for (let iter = 0; iter < n; iter++) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!visited[i] && dist[i] < best) {
+        best = dist[i];
+        u = i;
+      }
+    }
+    if (u === -1 || u === 1) break;
+    visited[u] = true;
+
+    for (let v = 1; v < n; v++) {
+      if (visited[v]) continue;
+      const isFinalLeg = v === 1;
+      if (
+        segmentClearForMove(
+          nodes[u].x,
+          nodes[u].y,
+          nodes[v].x,
+          nodes[v].y,
+          mover,
+          killzone,
+          allOperatives,
+          isFinalLeg ? allowEngagementAtEnd : false,
+          u === 0 && isFallBack
+        )
+      ) {
+        const w = distPoints(nodes[u].x, nodes[u].y, nodes[v].x, nodes[v].y);
+        if (dist[u] + w < dist[v]) {
+          dist[v] = dist[u] + w;
+          prev[v] = u;
+        }
+      }
+    }
+  }
+
+  if (!Number.isFinite(dist[1])) return null;
+
+  const path: Array<{ x: number; y: number }> = [];
+  let cur = 1;
+  while (cur !== -1) {
+    path.unshift(nodes[cur]);
+    cur = prev[cur];
+  }
+  return path;
+}
+
+export function applySoftTacticalSnap(
+  rawX: number,
+  rawY: number,
+  killzone: KillzoneMap
+): { x: number; y: number } {
+  let x = rawX;
+  let y = rawY;
+  for (const obj of killzone.objectives) {
+    const d = distPoints(x, y, obj.x, obj.y);
+    if (d > 1.75 && d < 2.15) {
+      const ratio = 1.68 / d;
+      x = obj.x + (x - obj.x) * ratio;
+      y = obj.y + (y - obj.y) * ratio;
+      break;
+    }
+  }
+  return { x, y };
+}
+
+export function computeFreeMovePreview(
+  mover: OperativeInstance,
+  rawDestX: number,
+  rawDestY: number,
+  mode: 'move' | 'dash' | 'fall_back' | 'charge',
+  killzone: KillzoneMap,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[],
+  extraMoveInches = 0,
+  teamEquipment: EquipmentId[] = []
+): MovePreview {
+  let destX = rawDestX;
+  let destY = rawDestY;
+  if (mode === 'charge') {
+    const moverR = getBaseRadiusInches(mover.template.baseSize);
+    for (const other of allOperatives) {
+      if (other.hp <= 0 || other.side === mover.side) continue;
+      const otherR = getBaseRadiusInches(other.template.baseSize);
+      const d = distPoints(destX, destY, other.x, other.y);
+      const minContact = moverR + otherR + 0.12;
+      if (d < minContact) {
+        const ang =
+          d > 0.05
+            ? Math.atan2(destY - other.y, destX - other.x)
+            : Math.atan2(mover.y - other.y, mover.x - other.x);
+        destX = other.x + Math.cos(ang) * minContact;
+        destY = other.y + Math.sin(ang) * minContact;
+        break;
+      }
+    }
+  } else {
+    const snapped = applySoftTacticalSnap(rawDestX, rawDestY, killzone);
+    destX = snapped.x;
+    destY = snapped.y;
+  }
+
+  // KT3E Counteract move cap is 2.0"!
+  const maxInches = mover.isCounteracting
+    ? 2.0
+    : mode === 'dash'
+    ? 3 + extraMoveInches
+    : mode === 'charge'
+    ? mover.template.move + 2 + extraMoveInches
+    : mover.template.move + extraMoveInches;
+
+  const inStormAtStart = isPointInStorm(mover.x, mover.y, mover.side, zoneTokens);
+  const inStormAtDest = isPointInStorm(destX, destY, mover.side, zoneTokens);
+
+  if (mode === 'charge' && mover.order === 'conceal') {
+    const canConcealCharge =
+      Boolean(mover.template.concealChargeAlways) ||
+      (mover.template.sprite.startsWith('sw_') && (inStormAtStart || inStormAtDest)) ||
+      (mover.template.templateId === 'ws_fenrisian_wolf' && (inStormAtStart || inStormAtDest));
+
+    if (!canConcealCharge) {
+      return {
+        valid: false,
+        destX,
+        destY,
+        waypoints: [
+          { x: mover.x, y: mover.y },
+          { x: destX, y: destY },
+        ],
+        totalInches: distPoints(mover.x, mover.y, destX, destY),
+        climbPenaltyInches: 0,
+        maxInches,
+        inCoverFromEnemies: 0,
+        onVantage: isPointOnVantage(destX, destY, killzone),
+        inStorm: inStormAtDest,
+        contestedObjectives: [],
+        reasonIfInvalid:
+          mover.template.sprite.startsWith('sw_') ||
+          mover.template.templateId === 'ws_fenrisian_wolf'
+            ? '【隐蔽】状态不可冲锋——除非起点或终点位于我方 6" 元素风暴圈内（或切换为【交战】）！'
+            : '桌面规则：【隐蔽】命令下不可冲锋（请点击右下切换为【交战】）！',
+      };
+    }
+  }
+
+  const startEngaged = getEnemiesInControlRange(mover, allOperatives).length > 0;
+  if (startEngaged && mode !== 'charge' && mode !== 'fall_back') {
+    return {
+      valid: false,
+      destX,
+      destY,
+      waypoints: [
+        { x: mover.x, y: mover.y },
+        { x: destX, y: destY },
+      ],
+      totalInches: 0,
+      climbPenaltyInches: 0,
+      maxInches,
+      inCoverFromEnemies: 0,
+      onVantage: false,
+      inStorm: inStormAtDest,
+      contestedObjectives: [],
+      reasonIfInvalid: '正被敌军 1" 近战锁定！请使用【近战】或点【交互 → 撤退 (2AP)】脱离！',
+    };
+  }
+
+  const spotCheck = isValidStandingSpot(
+    destX,
+    destY,
+    mover,
+    killzone,
+    allOperatives,
+    mode === 'charge'
+  );
+  if (!spotCheck.ok) {
+    return {
+      valid: false,
+      destX,
+      destY,
+      waypoints: [
+        { x: mover.x, y: mover.y },
+        { x: destX, y: destY },
+      ],
+      totalInches: distPoints(mover.x, mover.y, destX, destY),
+      climbPenaltyInches: 0,
+      maxInches,
+      inCoverFromEnemies: 0,
+      onVantage: isPointOnVantage(destX, destY, killzone),
+      inStorm: inStormAtDest,
+      contestedObjectives: [],
+      reasonIfInvalid: spotCheck.reason,
+    };
+  }
+
+  if (mode === 'charge') {
+    const fakeMover: OperativeInstance = { ...mover, x: destX, y: destY };
+    const engagedAtEnd = getEnemiesInControlRange(fakeMover, allOperatives);
+    if (engagedAtEnd.length === 0) {
+      return {
+        valid: false,
+        destX,
+        destY,
+        waypoints: [
+          { x: mover.x, y: mover.y },
+          { x: destX, y: destY },
+        ],
+        totalInches: distPoints(mover.x, mover.y, destX, destY),
+        climbPenaltyInches: 0,
+        maxInches,
+        inCoverFromEnemies: 0,
+        onVantage: isPointOnVantage(destX, destY, killzone),
+        inStorm: inStormAtDest,
+        contestedObjectives: [],
+        reasonIfInvalid: '冲锋落点必须进入至少一名敌方特工的 1" 控制圈内！',
+      };
+    }
+  }
+
+  const path = findSmartPath(
+    mover.x,
+    mover.y,
+    destX,
+    destY,
+    mover,
+    killzone,
+    allOperatives,
+    mode === 'charge',
+    mode === 'fall_back'
+  );
+
+  if (!path) {
+    return {
+      valid: false,
+      destX,
+      destY,
+      waypoints: [
+        { x: mover.x, y: mover.y },
+        { x: destX, y: destY },
+      ],
+      totalInches: 99,
+      climbPenaltyInches: 0,
+      maxInches,
+      inCoverFromEnemies: 0,
+      onVantage: isPointOnVantage(destX, destY, killzone),
+      inStorm: inStormAtDest,
+      contestedObjectives: [],
+      reasonIfInvalid: '路线被舱壁或重型障碍阻断（太空废船可消耗1AP打开舱门）',
+    };
+  }
+
+  let horizontalDist = 0;
+  let crossesLight = false;
+  for (let i = 0; i < path.length - 1; i++) {
+    horizontalDist += distPoints(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y);
+    for (const t of killzone.terrains) {
+      if (t.trait === 'light') {
+        if (
+          segmentIntersectsRect(
+            path[i].x,
+            path[i].y,
+            path[i + 1].x,
+            path[i + 1].y,
+            t.x,
+            t.y,
+            t.width,
+            t.height
+          ).hits
+        ) {
+          crossesLight = true;
+        }
+      }
+    }
+  }
+
+  const startOnVantage = isPointOnVantage(mover.x, mover.y, killzone);
+  const endOnVantage = isPointOnVantage(destX, destY, killzone);
+  const hasClimbingGear = teamEquipment.includes('eq_climbing_rope');
+  const hasOptimisedGait = mover.template.passives.some((p) => p.id === 'optimised_gait');
+
+  let climbPenalty = 0;
+  if (!hasClimbingGear) {
+    if (!startOnVantage && endOnVantage) {
+      climbPenalty += hasOptimisedGait ? 0.5 : 1.5;
+    }
+    if (crossesLight) {
+      climbPenalty += hasOptimisedGait ? 0.2 : 0.6;
+    }
+  }
+
+  const totalInches = Math.round((horizontalDist + climbPenalty) * 10) / 10;
+  const valid = totalInches <= maxInches + 0.05;
+
+  const fakeAtDest: OperativeInstance = { ...mover, x: destX, y: destY };
+  let coverCount = 0;
+  for (const enemy of allOperatives) {
+    if (enemy.hp <= 0 || enemy.side === mover.side) continue;
+    const cov = checkCoverBetween(enemy.x, enemy.y, fakeAtDest, killzone);
+    if (cov.inCover) coverCount++;
+  }
+
+  const r = getBaseRadiusInches(mover.template.baseSize);
+  const contestedObjectives = killzone.objectives
+    .filter((obj) => distPoints(destX, destY, obj.x, obj.y) - r <= 1.5)
+    .map((obj) => obj.id);
+
+  return {
+    valid,
+    destX,
+    destY,
+    waypoints: path,
+    totalInches,
+    climbPenaltyInches: climbPenalty,
+    maxInches,
+    inCoverFromEnemies: coverCount,
+    onVantage: endOnVantage,
+    inStorm: inStormAtDest,
+    contestedObjectives,
+    reasonIfInvalid: valid ? undefined : `超出最大距离 (${totalInches}" / ${maxInches}")`,
+  };
+}
+
+export function checkCoverBetween(
+  shooterX: number,
+  shooterY: number,
+  target: OperativeInstance,
+  killzone: KillzoneMap
+): { inCover: boolean; coverType: 'none' | 'light' | 'heavy' } {
+  const cDist = distPoints(shooterX, shooterY, target.x, target.y);
+  const shooterEdgeToTarget = Math.max(
+    0,
+    cDist - getBaseRadiusInches(target.template.baseSize) - 0.6
+  );
+  if (shooterEdgeToTarget <= 2.0) {
+    return { inCover: false, coverType: 'none' };
+  }
+
+  const targetR = getBaseRadiusInches(target.template.baseSize);
+  let bestCover: 'none' | 'light' | 'heavy' = 'none';
+
+  for (const t of killzone.terrains) {
+    if (t.trait !== 'light' && t.trait !== 'heavy' && t.trait !== 'vantage') continue;
+    const dTargetToTerrain =
+      pointToRectDist(target.x, target.y, t.x, t.y, t.width, t.height) - targetR;
+    if (dTargetToTerrain <= 1.05) {
+      if (t.trait === 'vantage') {
+        const targetOnThisVantage = isPointInsideRect(target.x, target.y, t.x, t.y, t.width, t.height);
+        const shooterOnThisVantage = isPointInsideRect(shooterX, shooterY, t.x, t.y, t.width, t.height);
+        if (targetOnThisVantage && !shooterOnThisVantage && bestCover === 'none') {
+          bestCover = 'light';
+        }
+        continue;
+      }
+
+      const hit = segmentIntersectsRect(
+        shooterX,
+        shooterY,
+        target.x,
+        target.y,
+        t.x - 0.15,
+        t.y - 0.15,
+        t.width + 0.3,
+        t.height + 0.3
+      );
+      if (hit.hits) {
+        if (t.trait === 'heavy') {
+          bestCover = 'heavy';
+        } else if (bestCover === 'none') {
+          bestCover = 'light';
+        }
+      }
+    }
+  }
+
+  return { inCover: bestCover !== 'none', coverType: bestCover };
+}
+
+export function evaluateShootingTarget(
+  shooter: OperativeInstance,
+  target: OperativeInstance,
+  weapon: WeaponProfile,
+  killzone: KillzoneMap,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[]
+): TargetingPreview {
+  const distanceInches = Math.round(edgeDistance(shooter, target) * 10) / 10;
+
+  if (shooter.order === 'conceal' && !weapon.rules.includes('silent')) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: false,
+      coverType: 'none',
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason: '射手处于【隐蔽】状态（仅「静默 Silent」武器可在隐蔽下开火）',
+      coachTip: '💡 点击右下命令按钮切换为【交战 Engage】即可开火！',
+    };
+  }
+
+  if (
+    weapon.rules.includes('heavy_dash') &&
+    (shooter.hasMovedThisActivation || shooter.hasChargedThisTurn)
+  ) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: false,
+      coverType: 'none',
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason: '该武器具有「重型(仅冲刺)」：常规移动后本激活内无法射击',
+      coachTip: '💡 下次使用重型狙击枪时，请用 3"【冲刺 Dash】调整枪线再开火！',
+    };
+  }
+
+  if (getEnemiesInControlRange(shooter, allOperatives).length > 0) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: false,
+      coverType: 'none',
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason: '射手处于敌军 1" 近战控制范围内，不可执行远程射击',
+      coachTip: '💡 被近战锁定时请使用【近战】拼刀或消耗 2AP【撤退 Fall Back】！',
+    };
+  }
+
+  const alliesEngagingTarget = allOperatives.filter(
+    (op) =>
+      op.hp > 0 &&
+      op.side === shooter.side &&
+      op.uid !== shooter.uid &&
+      edgeDistance(op, target) <= 1.05
+  );
+  if (alliesEngagingTarget.length > 0) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: false,
+      coverType: 'none',
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason: '目标正与我方友军处于 1" 贴身肉搏中，不可朝其开枪以免误伤！',
+      coachTip: '💡 桌面规则：不能射击正被友军 1" 控制范围锁定的敌人。',
+    };
+  }
+
+  if (weapon.range !== undefined && distanceInches > weapon.range + 0.05) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: false,
+      coverType: 'none',
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason: `超出武器射程 (${distanceInches}" > ${weapon.range}")`,
+      coachTip: `💡【${weapon.name}】最大射程为 ${weapon.range}"，请先向前移动拉近距离。`,
+    };
+  }
+
+  for (const t of killzone.terrains) {
+    if (t.trait === 'wall' || (t.trait === 'door' && !t.isOpen)) {
+      const hit = segmentIntersectsRect(
+        shooter.x,
+        shooter.y,
+        target.x,
+        target.y,
+        t.x,
+        t.y,
+        t.width,
+        t.height
+      );
+      if (hit.hits) {
+        return {
+          valid: false,
+          distanceInches,
+          inCover: false,
+          coverType: 'none',
+          obscured: false,
+          vantageBonus: false,
+          vantageBreaksConceal: false,
+          blockedReason:
+            t.trait === 'door'
+              ? `视线被关闭的【${t.name}】阻挡`
+              : `视线被实心【${t.name}】彻底隔绝`,
+          coachTip:
+            t.trait === 'door'
+              ? '💡 靠近舱门 1" 内消耗 1AP 打开舱门即可打通走廊射界！'
+              : '💡 实心舱壁完全阻挡真实视线 (Visibility)。',
+        };
+      }
+    }
+  }
+
+  const shooterOnVantage = isOperativeOnVantage(shooter, killzone);
+  const targetOnVantage = isOperativeOnVantage(target, killzone);
+  const vantageAdvantage = shooterOnVantage && !targetOnVantage;
+
+  let { inCover, coverType } = checkCoverBetween(shooter.x, shooter.y, target, killzone);
+
+  if (target.omnispexScanned && coverType === 'light') {
+    inCover = false;
+    coverType = 'none';
+  }
+
+  const seekLight = weapon.rules.includes('seek_light');
+  let vantageBreaksConceal = false;
+
+  if (target.order === 'conceal' && inCover) {
+    if (coverType === 'light' && (vantageAdvantage || seekLight)) {
+      vantageBreaksConceal = true;
+    } else {
+      return {
+        valid: false,
+        distanceInches,
+        inCover,
+        coverType,
+        obscured: false,
+        vantageBonus: false,
+        vantageBreaksConceal: false,
+        blockedReason:
+          coverType === 'heavy'
+            ? '目标处于【隐蔽】且贴近【重掩体】——即使制高点也无法锁定！'
+            : '目标处于【隐蔽】且贴近【轻掩体】——受掩体保护不可成为射击目标！',
+        coachTip:
+          coverType === 'light'
+            ? '💡 破隐三招：① 登上二层【制高点】俯射 ② 突进至目标 2" 内无视掩体 ③ 直接【冲锋】近战！'
+            : '💡 重掩体+隐蔽是桌面最强铁壁！唯有绕侧翼避开掩体线、突入 2" 内或直接近战冲锋。',
+      };
+    }
+  }
+
+  // Obscuring (Heavy >2", Steam Vent, Smoke Grenade Token, Stealth Field, Storm Shroud)
+  let obscured = false;
+  if (!target.omnispexScanned) {
+    if (
+      (target.obscuredBuff || target.template.passives.some((p) => p.id === 'stealth_field')) &&
+      distanceInches > 3.0
+    ) {
+      obscured = true;
+    }
+
+    if (
+      target.template.sprite.startsWith('pm_') &&
+      isPointInContagion(target.x, target.y, zoneTokens, target.side) &&
+      distanceInches > 2.5
+    ) {
+      obscured = true;
+    }
+
+    // Smoke Grenade Token obscuring!
+    for (const z of zoneTokens) {
+      if (z.type === 'smoke') {
+        const dSeg = segmentToPointDist(shooter.x, shooter.y, target.x, target.y, z.x, z.y);
+        if (dSeg <= z.radius) {
+          obscured = true;
+        }
+      }
+    }
+
+    for (const t of killzone.terrains) {
+      if (t.trait === 'obscuring') {
+        if (
+          segmentIntersectsRect(
+            shooter.x,
+            shooter.y,
+            target.x,
+            target.y,
+            t.x,
+            t.y,
+            t.width,
+            t.height
+          ).hits
+        ) {
+          obscured = true;
+        }
+      } else if (t.trait === 'heavy') {
+        if (
+          segmentIntersectsRect(
+            shooter.x,
+            shooter.y,
+            target.x,
+            target.y,
+            t.x,
+            t.y,
+            t.width,
+            t.height
+          ).hits
+        ) {
+          const dShooter =
+            pointToRectDist(shooter.x, shooter.y, t.x, t.y, t.width, t.height) -
+            getBaseRadiusInches(shooter.template.baseSize);
+          const dTarget =
+            pointToRectDist(target.x, target.y, t.x, t.y, t.width, t.height) -
+            getBaseRadiusInches(target.template.baseSize);
+          if (dShooter > 1.0 && dTarget > 2.0) {
+            obscured = true;
+          }
+        }
+      }
+    }
+  }
+
+  if (target.markerlights >= 2 || weapon.rules.includes('saturate')) {
+    inCover = false;
+  }
+
+  const vantageBonus = vantageAdvantage && target.order === 'engage';
+
+  const tips: string[] = [];
+  if (vantageBreaksConceal) tips.push('🏔️ 制高点/探寻破除轻掩体隐蔽！');
+  if (vantageBonus) tips.push('🏔️ 制高点俯射：自动获得「精准 1」(保底1命中)！');
+  if (inCover) tips.push(`🛡️ 目标享【${coverType === 'heavy' ? '重' : '轻'}掩体】：保底自动成功 1 颗防骰`);
+  if (obscured) tips.push('🌫️ 视线受【遮蔽】：攻击无法暴击且丢弃 1 颗命中骰');
+  if (target.markerlights > 0) tips.push(`🎯 标记光束 (${target.markerlights}层) 加成生效`);
+  if (tips.length === 0) tips.push('✅ 无遮挡清晰射界，全火力倾泻！');
+
+  return {
+    valid: true,
+    distanceInches,
+    inCover,
+    coverType,
+    obscured,
+    vantageBonus,
+    vantageBreaksConceal,
+    coachTip: tips.join(' · '),
+  };
+}
+
+export function getEffectiveAplForControl(op: OperativeInstance): number {
+  if (op.hp <= 0) return 0;
+  const iconBonus = op.template.passives.some((p) => p.id === 'icon_of_contagion') ? 1 : 0;
+  return Math.max(0, op.template.apl + op.aplModifier + iconBonus);
+}
+
+export function getObjectiveControlInfo(
+  obj: ObjectiveMarker,
+  operatives: OperativeInstance[],
+  critOpId: string
+): {
+  playerApl: number;
+  enemyApl: number;
+  controlledBy: TeamSide | null;
+} {
+  let playerApl = 0;
+  let enemyApl = 0;
+
+  for (const op of operatives) {
+    if (op.hp <= 0) continue;
+    const d = distPoints(op.x, op.y, obj.x, obj.y) - getBaseRadiusInches(op.template.baseSize);
+    if (d <= 1.55) {
+      if (op.side === 'player') playerApl += getEffectiveAplForControl(op);
+      else enemyApl += getEffectiveAplForControl(op);
+    }
+  }
+
+  let controlledBy: TeamSide | null = null;
+  if (playerApl > enemyApl) controlledBy = 'player';
+  else if (enemyApl > playerApl) controlledBy = 'enemy';
+  else if (critOpId === 'secure' && obj.securedBy) controlledBy = obj.securedBy;
+
+  return { playerApl, enemyApl, controlledBy };
+}
+
+export function getNearbyClosedOrOpenDoor(
+  op: OperativeInstance,
+  killzone: KillzoneMap
+): TerrainFeature | null {
+  const r = getBaseRadiusInches(op.template.baseSize);
+  for (const t of killzone.terrains) {
+    if (t.trait === 'door') {
+      const d = pointToRectDist(op.x, op.y, t.x, t.y, t.width, t.height) - r;
+      if (d <= 1.25) return t;
+    }
+  }
+  return null;
+}

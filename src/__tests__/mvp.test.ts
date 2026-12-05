@@ -1,0 +1,698 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_ROSTERS,
+  FACTION_GROUPS,
+  ROSTER_ANGELS_OF_DEATH,
+  ROSTER_HUNTER_CLADE,
+  ROSTER_KOMMANDOS,
+  ROSTER_PATHFINDERS,
+  ROSTER_PLAGUE_MARINES,
+  ROSTER_SW_STRIKE_PACK,
+  ROSTER_WOLF_SCOUTS,
+} from '../data/factions';
+import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
+import { EQUIPMENT_CARDS } from '../data/equipment';
+import {
+  computeFreeMovePreview,
+  evaluateShootingTarget,
+} from '../engine/geometry';
+import {
+  autoCompleteMeleeDuel,
+  createMeleeDuel,
+  createMeleePreview,
+  createShootingPreview,
+  createShootingSequence,
+  executeMeleeAttackerRoll,
+  executeMeleeDefenderRoll,
+  executeShootingAttackRoll,
+  executeShootingDefenseRoll,
+  getBestMeleeWeapon,
+} from '../engine/combat';
+import {
+  advanceTurnAfterActivation,
+  applyDamageToOperative,
+  commitStrategyPhaseToFirefight,
+  confirmInitiativeChoice,
+  createInitialGameState,
+  executeSingleAiActivation,
+  getTotalVp,
+  performEquipmentAction,
+  performObjectiveMissionAction,
+  performUniqueActionImmediate,
+  rollInitiativeDice,
+  toggleHatchwayDoor,
+} from '../engine/gameLogic';
+
+describe('MVP Content & Roster Completeness', () => {
+  it('provides 6 distinct factions and 7 complete rosters including dual Space Wolves variants', () => {
+    expect(FACTION_GROUPS.length).toBeGreaterThanOrEqual(6);
+    expect(ALL_ROSTERS.length).toBe(7);
+
+    const swGroup = FACTION_GROUPS.find((g) => g.id === 'space_wolves');
+    expect(swGroup).toBeDefined();
+    expect(swGroup!.rosters.map((r) => r.id)).toEqual([
+      'sw_wolf_scouts',
+      'sw_strike_pack',
+    ]);
+
+    for (const roster of ALL_ROSTERS) {
+      expect(roster.operatives.length).toBeGreaterThanOrEqual(6);
+      expect(roster.ploys.length).toBe(4);
+      for (const op of roster.operatives) {
+        expect(op.wounds).toBeGreaterThan(0);
+        expect(op.weapons.length).toBeGreaterThanOrEqual(1);
+      }
+    }
+  });
+
+  it('provides 3 themed Killzones, 4 Crit Ops, 8 Tac Ops, and 6 Universal Equipment cards', () => {
+    expect(KILLZONES.length).toBe(3);
+    expect(CRIT_OPS.length).toBe(4);
+    expect(TAC_OPS.length).toBe(8);
+    expect(EQUIPMENT_CARDS.length).toBe(6);
+  });
+});
+
+describe('Interactive Initiative Roll-Off & 4-Step Manual Combat Dice Flow', () => {
+  it('starts Turning Point 1 with undecided Initiative, supports rolling + reroll + choosing who activates first', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+
+    expect(st.phase).toBe('strategy');
+    expect(st.strategyInfo.rolled).toBe(false);
+    expect(st.strategyInfo.decided).toBe(false);
+
+    st = rollInitiativeDice(st, false);
+    expect(st.strategyInfo.rolled).toBe(true);
+    expect(st.strategyInfo.decided).toBe(false);
+    expect(st.strategyInfo.playerRoll).toBeGreaterThanOrEqual(1);
+    expect(st.strategyInfo.enemyRoll).toBeGreaterThanOrEqual(1);
+    expect(st.strategyInfo.winnerSide).toBeTruthy();
+
+    // Test Wolf Scouts Pack Leader free reroll
+    const enemyRollBefore = st.strategyInfo.enemyRoll;
+    st = rollInitiativeDice(st, true);
+    expect(st.strategyInfo.rerollUsed).toBe(true);
+    expect(st.strategyInfo.enemyRoll).toBe(enemyRollBefore);
+
+    // Choose to let opponent go first ('enemy')
+    st = confirmInitiativeChoice(st, 'enemy');
+    expect(st.strategyInfo.decided).toBe(true);
+    expect(st.initiativeSide).toBe('enemy');
+
+    st = commitStrategyPhaseToFirefight(st);
+    expect(st.phase).toBe('firefight');
+    expect(st.activeTurnSide).toBe('enemy');
+  });
+
+  it('executes 4-step Shooting (confirm_target -> roll_attack -> roll_defense -> settled) and 4-step Melee (confirm_target -> roll_attacker -> roll_defender -> duel)', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+    st = confirmInitiativeChoice(rollInitiativeDice(st, false), 'player');
+    st = commitStrategyPhaseToFirefight(st);
+
+    const shooter = { ...st.operatives[0], x: 10, y: 22, order: 'engage' as const };
+    const defender = {
+      ...st.operatives.find((o) => o.side === 'enemy')!,
+      x: 10,
+      y: 14,
+      order: 'engage' as const,
+    };
+    const rangedWep = shooter.template.weapons.find((w) => w.type === 'ranged')!;
+    const tp = evaluateShootingTarget(
+      shooter,
+      defender,
+      rangedWep,
+      st.killzone,
+      [shooter, defender],
+      st.zoneTokens
+    );
+
+    // Step 1: Preview without rolling dice
+    const s1 = createShootingPreview(
+      shooter,
+      defender,
+      rangedWep,
+      tp,
+      1,
+      st.player,
+      st.enemy,
+      [shooter, defender],
+      st.zoneTokens
+    );
+    expect(s1.stage).toBe('confirm_target');
+    expect(s1.expectedAttackDice).toBe(rangedWep.attacks);
+    expect(s1.attackDice.length).toBe(0);
+    expect(s1.defenseDice.length).toBe(0);
+
+    // Step 2: Manual Attack Roll
+    const s2 = executeShootingAttackRoll(
+      s1,
+      shooter,
+      defender,
+      st.player,
+      st.enemy,
+      [shooter, defender],
+      st.zoneTokens
+    );
+    expect(s2.stage).toBe('roll_defense');
+    expect(s2.attackDice.length).toBe(s1.expectedAttackDice);
+    expect(s2.defenseDice.length).toBe(0);
+
+    // Step 3 & 4: Manual Defense Roll -> Settled (including Plague Marine DR rolls if totalDamage > 0)
+    const s3 = executeShootingDefenseRoll(
+      s2,
+      defender,
+      st.player,
+      st.enemy,
+      st.zoneTokens
+    );
+    expect(s3.stage).toBe('settled');
+    expect(s3.defenseDice.length).toBe(s3.expectedDefenseDice);
+    if (s3.totalDamage > 0) {
+      expect(s3.drRolls?.length).toBe(s3.totalDamage);
+    }
+
+    // Melee 4-step verification
+    const meleeWep = getBestMeleeWeapon(shooter);
+    const m1 = createMeleePreview(
+      shooter,
+      defender,
+      meleeWep,
+      st.player,
+      st.enemy,
+      [shooter, defender],
+      st.zoneTokens
+    );
+    expect(m1.stage).toBe('confirm_target');
+    expect(m1.attackerRawRolls.length).toBe(0);
+
+    const m2 = executeMeleeAttackerRoll(
+      m1,
+      shooter,
+      defender,
+      st.player,
+      st.enemy,
+      [shooter, defender],
+      st.zoneTokens
+    );
+    expect(m2.stage).toBe('roll_defender');
+    expect(m2.attackerRawRolls.length).toBe(m1.atkExpectedDice);
+    expect(m2.defenderRawRolls.length).toBe(0);
+
+    const m3 = executeMeleeDefenderRoll(
+      m2,
+      shooter,
+      defender,
+      st.player,
+      st.enemy,
+      [shooter, defender],
+      st.zoneTokens
+    );
+    expect(m3.stage).toBe('duel');
+    expect(m3.defenderRawRolls.length).toBe(m1.defExpectedDice);
+  });
+});
+
+describe('Free Inch-Ruler Movement, Doors, Breaching, Fall Back & Elemental Storm', () => {
+  it('supports continuous inch movement, Vantage climb cost, and Climbing Gear exemption', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_ANGELS_OF_DEATH,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[0], // Volkus
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[6],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+      playerEquipment: [],
+    });
+    st = commitStrategyPhaseToFirefight(st);
+
+    const mover = { ...st.operatives[0], x: 6.5, y: 24.0 };
+    // Climb onto South Vantage deck (x: 5.2..9.4, y: 20.2..23.2)
+    const withoutGear = computeFreeMovePreview(
+      mover,
+      6.8,
+      21.5,
+      'move',
+      st.killzone,
+      st.operatives,
+      st.zoneTokens,
+      0,
+      []
+    );
+    expect(withoutGear.onVantage).toBe(true);
+    expect(withoutGear.climbPenaltyInches).toBeGreaterThan(0);
+
+    const withGear = computeFreeMovePreview(
+      mover,
+      6.8,
+      21.5,
+      'move',
+      st.killzone,
+      st.operatives,
+      st.zoneTokens,
+      0,
+      ['eq_climbing_rope']
+    );
+    expect(withGear.climbPenaltyInches).toBe(0);
+    expect(withGear.totalInches).toBeLessThan(withoutGear.totalInches);
+  });
+
+  it('allows Wolf Scouts to Charge while Concealed inside 6" Elemental Storm, and blocks outside Storm', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+    st = commitStrategyPhaseToFirefight(st);
+
+    // Place enemy inside Player's Storm (center 11.0, 18.5, radius 6)
+    const scout = { ...st.operatives[0], x: 11.0, y: 23.0, order: 'conceal' as const };
+    const enemyInStorm = {
+      ...st.operatives.find((o) => o.side === 'enemy')!,
+      x: 11.0,
+      y: 18.0,
+    };
+    const ops = [scout, enemyInStorm];
+
+    const chargeInStorm = computeFreeMovePreview(
+      scout,
+      11.0,
+      19.1,
+      'charge',
+      st.killzone,
+      ops,
+      st.zoneTokens
+    );
+    expect(chargeInStorm.valid).toBe(true);
+
+    // Now test without Storm: Conceal Charge should be rejected for Wolf Scout
+    const chargeNoStorm = computeFreeMovePreview(
+      scout,
+      11.0,
+      19.1,
+      'charge',
+      st.killzone,
+      ops,
+      []
+    );
+    expect(chargeNoStorm.valid).toBe(false);
+  });
+
+  it('handles Gallowdark Hatchway doors, Ork Breacha Boy wall-breaching, and 2AP Fall Back', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_KOMMANDOS,
+      enemyRoster: ROSTER_HUNTER_CLADE,
+      killzone: KILLZONES[1], // Gallowdark
+      critOp: CRIT_OPS[1],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[4],
+      playerPrimaryOp: 'tac',
+      enemyPrimaryOp: 'crit',
+    });
+    st = commitStrategyPhaseToFirefight(st);
+
+    const breacha = st.operatives.find((o) => o.template.templateId === 'ork_breacha')!;
+    const regularBoy = st.operatives.find((o) => o.template.templateId === 'ork_boy_1')!;
+
+    // Position both south of solid Gallowdark bulkhead wall (y=20.0, x=9.0)
+    const bPos = { ...breacha, x: 9.5, y: 21.6 };
+    const rPos = { ...regularBoy, x: 9.5, y: 21.6 };
+
+    const breachMove = computeFreeMovePreview(
+      bPos,
+      9.5,
+      18.2,
+      'move',
+      st.killzone,
+      [bPos],
+      []
+    );
+    expect(breachMove.valid).toBe(true);
+
+    const blockedMove = computeFreeMovePreview(
+      rPos,
+      9.5,
+      18.2,
+      'move',
+      st.killzone,
+      [rPos],
+      []
+    );
+    // Regular boy cannot walk straight through solid bulkhead when doors are closed!
+    expect(blockedMove.valid).toBe(false);
+
+    // Open South-West Door (gd_door_sw at x=4.8..7.2, y=20.0)
+    const boyAtDoor = { ...regularBoy, x: 6.0, y: 21.2, ap: 2 };
+    st = {
+      ...st,
+      operatives: st.operatives.map((o) => (o.uid === boyAtDoor.uid ? boyAtDoor : o)),
+    };
+    st = toggleHatchwayDoor(st, boyAtDoor.uid, 'gd_door_sw');
+    const doorAfter = st.killzone.terrains.find((t) => t.id === 'gd_door_sw')!;
+    expect(doorAfter.isOpen).toBe(true);
+
+    // Test 2AP Fall Back when locked in 1" Control Range
+    const enemyCloser = {
+      ...st.operatives.find((o) => o.side === 'enemy')!,
+      x: 6.0,
+      y: 20.0,
+    };
+    const lockedBoy = { ...boyAtDoor, x: 6.0, y: 21.5, ap: 2 };
+    const normalMoveBlocked = computeFreeMovePreview(
+      lockedBoy,
+      6.0,
+      24.5,
+      'move',
+      st.killzone,
+      [lockedBoy, enemyCloser],
+      []
+    );
+    expect(normalMoveBlocked.valid).toBe(false);
+
+    const fallBackOk = computeFreeMovePreview(
+      lockedBoy,
+      6.0,
+      24.5,
+      'fall_back',
+      st.killzone,
+      [lockedBoy, enemyCloser],
+      []
+    );
+    expect(fallBackOk.valid).toBe(true);
+  });
+});
+
+describe('Line of Sight, Cover, Vantage, Silent, Smoke & Combat Resolution', () => {
+  it('enforces Conceal + Cover, Vantage breaking Light Conceal, Silent shooting, and Smoke Obscuring', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PATHFINDERS,
+      killzone: KILLZONES[0], // Volkus
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[4],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+    st = commitStrategyPhaseToFirefight(st);
+
+    const frosteye = {
+      ...st.operatives.find((o) => o.template.templateId === 'ws_frosteye')!,
+      x: 11.0,
+      y: 23.0,
+      order: 'conceal' as const,
+    };
+    const silentGun = frosteye.template.weapons[0];
+
+    // Target hiding in Conceal right behind midfield light barricade (x=10.0..12.2, y=17.3..18.05 -> put enemy at y=16.7, shooter at y=23.0)
+    const concealedTarget = {
+      ...st.operatives.find((o) => o.side === 'enemy')!,
+      x: 11.0,
+      y: 16.7,
+      order: 'conceal' as const,
+    };
+
+    const groundCheck = evaluateShootingTarget(
+      frosteye,
+      concealedTarget,
+      silentGun,
+      st.killzone,
+      [frosteye, concealedTarget],
+      []
+    );
+    expect(groundCheck.valid).toBe(false);
+
+    // Put Frosteye on South Vantage (x=6.8, y=21.5) -> Vantage breaks Light Conceal AND Silent shoots while Concealed!
+    const vantageFrosteye = { ...frosteye, x: 7.0, y: 21.5 };
+    const lightTargetForVantage = {
+      ...concealedTarget,
+      x: 4.2,
+      y: 15.8, // behind vk_crate_a (x=3.3..5.1, y=16.4..17.3)
+    };
+    const vantageCheck = evaluateShootingTarget(
+      vantageFrosteye,
+      lightTargetForVantage,
+      silentGun,
+      st.killzone,
+      [vantageFrosteye, lightTargetForVantage],
+      []
+    );
+    expect(vantageCheck.valid).toBe(true);
+    expect(vantageCheck.vantageBreaksConceal).toBe(true);
+
+    // Throw Smoke Grenade between shooter and target -> target becomes Obscured!
+    st = performEquipmentAction(
+      {
+        ...st,
+        operatives: st.operatives.map((o) =>
+          o.uid === vantageFrosteye.uid ? { ...vantageFrosteye, ap: 3 } : o
+        ),
+      },
+      vantageFrosteye.uid,
+      'eq_smoke_grenade',
+      5.6,
+      18.6
+    );
+    const smokeCheck = evaluateShootingTarget(
+      vantageFrosteye,
+      { ...lightTargetForVantage, order: 'engage' },
+      silentGun,
+      st.killzone,
+      [vantageFrosteye, lightTargetForVantage],
+      st.zoneTokens
+    );
+    expect(smokeCheck.valid).toBe(true);
+    expect(smokeCheck.obscured).toBe(true);
+  });
+
+  it('resolves Shooting, Melee Strike/Parry Duels, and Fangbearer Morkai life-save cleanly', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_SW_STRIKE_PACK,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[2], // Fenrisian Rig
+      critOp: CRIT_OPS[2], // Loot
+      playerTacOp: TAC_OPS[2],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'kill',
+      enemyPrimaryOp: 'crit',
+    });
+    st = commitStrategyPhaseToFirefight(st);
+
+    const wgLeader = st.operatives[0];
+    const plagueChamp = st.operatives.find((o) => o.side === 'enemy')!;
+
+    // Melee Duel resolution
+    const duel = createMeleeDuel(
+      { ...wgLeader, hasChargedThisTurn: true },
+      plagueChamp,
+      getBestMeleeWeapon(wgLeader),
+      st.player,
+      st.enemy,
+      st.operatives,
+      st.zoneTokens
+    );
+    const finishedDuel = autoCompleteMeleeDuel(
+      duel,
+      wgLeader,
+      plagueChamp,
+      st.player,
+      st.enemy
+    );
+    expect(finishedDuel.finished).toBe(true);
+
+    // Test Wolf Scouts Fangbearer Morkai Vigil life-save within 3"
+    let wsState = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+    const fang = wsState.operatives.find(
+      (o) => o.template.templateId === 'ws_fangbearer'
+    )!;
+    const skjald = wsState.operatives.find(
+      (o) => o.template.templateId === 'ws_skjald'
+    )!;
+    wsState = {
+      ...wsState,
+      operatives: wsState.operatives.map((o) =>
+        o.uid === fang.uid
+          ? { ...o, x: 10.0, y: 25.0 }
+          : o.uid === skjald.uid
+          ? { ...o, x: 11.2, y: 25.0 }
+          : o
+      ),
+    };
+    const lethalRes = applyDamageToOperative(wsState, skjald.uid, 99);
+    expect(lethalRes.savedByFang).toBe(true);
+    expect(lethalRes.killed).toBe(false);
+    expect(
+      lethalRes.nextState.operatives.find((o) => o.uid === skjald.uid)!.hp
+    ).toBe(1);
+
+    // Test Shooting Sequence creation & Skjald Call the Storm unique action
+    const stormMoved = performUniqueActionImmediate(
+      lethalRes.nextState,
+      skjald.uid,
+      'call_storm',
+      11.0,
+      15.0
+    );
+    const stormTok = stormMoved.zoneTokens.find(
+      (z) => z.type === 'storm' && z.owner === 'player'
+    )!;
+    expect(stormTok.x).toBe(11.0);
+    expect(stormTok.y).toBe(15.0);
+
+    const gunner = ROSTER_SW_STRIKE_PACK.operatives.find(
+      (o) => o.templateId === 'sw_grey_hunter'
+    )!;
+    const gunnerInst = {
+      ...st.operatives[0],
+      template: gunner,
+      order: 'engage' as const,
+      x: 10,
+      y: 20,
+    };
+    const targetInst = { ...plagueChamp, x: 10, y: 12, order: 'engage' as const };
+    const tp = evaluateShootingTarget(
+      gunnerInst,
+      targetInst,
+      gunner.weapons[0],
+      st.killzone,
+      [gunnerInst, targetInst],
+      []
+    );
+    const seq = createShootingSequence(
+      gunnerInst,
+      targetInst,
+      gunner.weapons[0],
+      tp,
+      st.player,
+      st.enemy,
+      [gunnerInst, targetInst],
+      []
+    );
+    expect(seq.attackDice.length).toBe(4);
+  });
+});
+
+describe('Full 4-Turning-Point Battle Lifecycle & Counteract Simulation', () => {
+  it('completes a full 4-Turning-Point match (Wolf Scouts 6-man vs Ork Kommandos 8-man with Counteract) through to Battle Report', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_KOMMANDOS,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[2], // Loot
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[2],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'kill',
+    });
+
+    let sawCounteract = false;
+    let safetySteps = 0;
+
+    while (st.screen !== 'gameover' && safetySteps < 200) {
+      safetySteps++;
+      if (st.phase === 'strategy') {
+        st = commitStrategyPhaseToFirefight(st);
+        continue;
+      }
+
+      if (st.isCounteractWindow) {
+        sawCounteract = true;
+      }
+
+      if (st.activeTurnSide === 'enemy') {
+        st = executeSingleAiActivation(st);
+      } else {
+        const activePlayerOp = st.operatives.find(
+          (o) => o.uid === st.selectedOperativeId
+        );
+        if (!activePlayerOp) break;
+        // Move player operative slightly toward objective B and perform Loot if on objective, then end activation
+        if (activePlayerOp.ap >= 1 && !activePlayerOp.isCounteracting) {
+          const ny = Math.max(15.0, activePlayerOp.y - 3.5);
+          st = {
+            ...st,
+            operatives: st.operatives.map((o) =>
+              o.uid === activePlayerOp.uid ? { ...o, x: 11.0, y: ny, ap: o.ap - 1 } : o
+            ),
+          };
+          if (ny <= 15.5 && activePlayerOp.ap >= 2 && !activePlayerOp.template.isBeastOrDrone) {
+            st = performObjectiveMissionAction(st, activePlayerOp.uid, 'B');
+          }
+        }
+        st = advanceTurnAfterActivation(
+          st,
+          activePlayerOp.uid,
+          st.isCounteractWindow
+        );
+      }
+    }
+
+    expect(st.screen).toBe('gameover');
+    expect(st.phase).toBe('battle_end');
+    expect(sawCounteract).toBe(true);
+    expect(getTotalVp(st.player)).toBeGreaterThanOrEqual(0);
+    expect(getTotalVp(st.player)).toBeLessThanOrEqual(21);
+    expect(getTotalVp(st.enemy)).toBeGreaterThanOrEqual(0);
+    expect(getTotalVp(st.enemy)).toBeLessThanOrEqual(21);
+  });
+});

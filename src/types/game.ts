@@ -1,0 +1,584 @@
+export type TeamSide = 'player' | 'enemy';
+
+export type OrderState = 'engage' | 'conceal';
+
+export type BaseSize = '25mm' | '28mm' | '32mm' | '40mm' | '60x35mm';
+
+export type ArchetypeId = 'infiltration' | 'seek_destroy' | 'recon' | 'security';
+
+export type FactionId =
+  | 'space_wolves'
+  | 'angels_of_death'
+  | 'plague_marines'
+  | 'kommandos'
+  | 'hunter_clade'
+  | 'pathfinders';
+
+export type RosterVariantId =
+  | 'sw_wolf_scouts'
+  | 'sw_strike_pack'
+  | 'aod_intercession'
+  | 'pm_bubonic'
+  | 'ork_kommandos'
+  | 'admech_clade'
+  | 'tau_pathfinders';
+
+export type WeaponType = 'ranged' | 'melee';
+
+export type WeaponRuleKey =
+  | 'piercing_1'
+  | 'piercing_2'
+  | 'piercing_crit_1'
+  | 'lethal_5'
+  | 'rending'
+  | 'balanced'
+  | 'ceaseless'
+  | 'severe'
+  | 'stun'
+  | 'blast_2'
+  | 'torrent_2'
+  | 'silent'
+  | 'seek_light'
+  | 'saturate'
+  | 'devastating_2'
+  | 'accurate_1'
+  | 'heavy_dash'
+  | 'shock';
+
+export interface WeaponProfile {
+  id: string;
+  name: string;
+  nameEn: string;
+  type: WeaponType;
+  range?: number;
+  attacks: number;
+  hit: number;
+  dmgNormal: number;
+  dmgCrit: number;
+  rules: WeaponRuleKey[];
+  isPsychic?: boolean;
+  isPlasma?: boolean;
+}
+
+export interface UniqueActionDef {
+  id: string;
+  name: string;
+  nameEn: string;
+  apCost: number;
+  range?: number;
+  oncePerTurn?: boolean;
+  oncePerBattle?: boolean;
+  description: string;
+  tabletopNote: string;
+  effectType:
+    | 'move_storm'
+    | 'place_mine'
+    | 'heal_ally'
+    | 'buff_ally'
+    | 'aoe_attack'
+    | 'place_contagion'
+    | 'scan_enemy'
+    | 'markerlight'
+    | 'squig_boom';
+}
+
+export interface PassiveTrait {
+  id: string;
+  name: string;
+  nameEn: string;
+  triggerLabel: string;
+  description: string;
+  tabletopNote?: string;
+}
+
+export type SpriteArchetype =
+  | 'sw_scout_leader'
+  | 'sw_skjald'
+  | 'sw_frosteye'
+  | 'sw_trapmaster'
+  | 'sw_fangbearer'
+  | 'fenrisian_wolf'
+  | 'sw_wg_leader'
+  | 'sw_rune_priest'
+  | 'sw_headtaker'
+  | 'sw_grey_hunter'
+  | 'sw_blood_claw'
+  | 'sm_captain'
+  | 'sm_grenadier'
+  | 'sm_sniper'
+  | 'sm_heavy'
+  | 'sm_gunner'
+  | 'sm_warrior'
+  | 'pm_champion'
+  | 'pm_caster'
+  | 'pm_fighter'
+  | 'pm_gunner'
+  | 'pm_icon'
+  | 'pm_warrior'
+  | 'ork_nob'
+  | 'ork_breacha'
+  | 'ork_snipa'
+  | 'ork_burna'
+  | 'ork_rokkit'
+  | 'ork_dakka'
+  | 'ork_boy'
+  | 'ork_squig'
+  | 'adm_alpha'
+  | 'adm_ruststalker'
+  | 'adm_infiltrator'
+  | 'adm_plasma'
+  | 'adm_arquebus'
+  | 'adm_surveyor'
+  | 'adm_vanguard'
+  | 'tau_leader'
+  | 'tau_rail'
+  | 'tau_ion'
+  | 'tau_stealth'
+  | 'tau_medic'
+  | 'tau_recon_drone'
+  | 'tau_shield_drone';
+
+export interface OperativeTemplate {
+  templateId: string;
+  name: string;
+  shortName: string;
+  nameEn: string;
+  roleTag: string;
+  apl: number;
+  move: number;
+  save: number;
+  invulnSave?: number;
+  wounds: number;
+  baseSize: BaseSize;
+  sprite: SpriteArchetype;
+  primaryColor: string;
+  secondaryColor: string;
+  trimColor: string;
+  weapons: WeaponProfile[];
+  passives: PassiveTrait[];
+  uniqueActions: UniqueActionDef[];
+  canBreachWalls?: boolean;
+  isBeastOrDrone?: boolean;
+  doubleShootOrFight?: boolean;
+  concealChargeAlways?: boolean;
+}
+
+export interface PloyCard {
+  id: string;
+  name: string;
+  nameEn: string;
+  type: 'strategy' | 'firefight';
+  cpCost: number;
+  description: string;
+  tabletopNote: string;
+}
+
+export interface FactionSubOption {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface RosterDefinition {
+  id: RosterVariantId;
+  factionId: FactionId;
+  name: string;
+  subTitle: string;
+  nameEn: string;
+  badgeIcon: string;
+  themeColor: string;
+  accentColor: string;
+  archetypes: ArchetypeId[];
+  summary: string;
+  factionRuleTitle: string;
+  factionRuleDesc: string;
+  tabletopIntro: string;
+  subOptionsTitle?: string;
+  subOptions?: FactionSubOption[];
+  operatives: OperativeTemplate[];
+  ploys: PloyCard[];
+}
+
+export interface FactionGroup {
+  id: FactionId;
+  name: string;
+  nameEn: string;
+  tagline: string;
+  emblemType: 'wolf' | 'aquila' | 'nurgle' | 'mechanicus' | 'ork' | 'tau';
+  bannerColor: string;
+  rosters: RosterDefinition[];
+}
+
+// Equipment Cards (Approved Ops Universal Equipment)
+export type EquipmentId =
+  | 'eq_smoke_grenade'
+  | 'eq_climbing_rope'
+  | 'eq_frag_pack'
+  | 'eq_purity_talisman'
+  | 'eq_med_stimms'
+  | 'eq_barricade';
+
+export interface EquipmentCard {
+  id: EquipmentId;
+  name: string;
+  nameEn: string;
+  icon: string;
+  summary: string;
+  tabletopNote: string;
+}
+
+// Battlefield & Killzone
+export type KillzoneId = 'volkus' | 'gallowdark' | 'fenris_rig';
+
+export type TerrainTrait = 'light' | 'heavy' | 'vantage' | 'wall' | 'door' | 'obscuring' | 'hazardous';
+
+export interface TerrainFeature {
+  id: string;
+  name: string;
+  trait: TerrainTrait;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation?: number;
+  isOpen?: boolean;
+  visualStyle:
+    | 'ruin_l_wall'
+    | 'vantage_deck'
+    | 'barricade'
+    | 'ammo_crate'
+    | 'vox_mast'
+    | 'bulkhead_wall'
+    | 'hatch_door'
+    | 'plasma_pillar'
+    | 'rig_gantry'
+    | 'steam_vent'
+    | 'ice_fissure'
+    | 'fuel_drums';
+}
+
+export interface ObjectiveMarker {
+  id: 'A' | 'B' | 'C';
+  label: string;
+  x: number;
+  y: number;
+  securedBy?: TeamSide | null;
+  lootedThisTurnPlayer?: boolean;
+  lootedThisTurnEnemy?: boolean;
+  transmittedThisTurnPlayer?: boolean;
+  transmittedThisTurnEnemy?: boolean;
+}
+
+export interface KillzoneMap {
+  id: KillzoneId;
+  name: string;
+  nameEn: string;
+  subtitle: string;
+  boardWidth: number;
+  boardHeight: number;
+  groundPalette: {
+    bg: string;
+    mid: string;
+    road: string;
+    accent: string;
+  };
+  specialRuleSummary: string;
+  tabletopNote: string;
+  terrains: TerrainFeature[];
+  objectives: ObjectiveMarker[];
+}
+
+// Approved Ops Cards
+export type CritOpId = 'secure' | 'transmission' | 'loot' | 'extraction';
+
+export interface CritOpCard {
+  id: CritOpId;
+  name: string;
+  nameEn: string;
+  missionActionName?: string;
+  missionActionAp?: number;
+  shortRule: string;
+  scoringRule: string;
+  tabletopNote: string;
+}
+
+export type TacOpId =
+  | 'stalk_target'
+  | 'implant'
+  | 'champion'
+  | 'rout'
+  | 'flank'
+  | 'surge_forward'
+  | 'central_control'
+  | 'contain';
+
+export interface TacOpCard {
+  id: TacOpId;
+  archetype: ArchetypeId;
+  archetypeName: string;
+  name: string;
+  nameEn: string;
+  revealCondition: string;
+  scoringDesc: string;
+  maxVp: number;
+}
+
+export type PrimaryOpChoice = 'crit' | 'tac' | 'kill';
+
+// Live Operative Instance in Battle
+export interface OperativeInstance {
+  uid: string;
+  side: TeamSide;
+  template: OperativeTemplate;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  ap: number;
+  maxAp: number;
+  aplModifier: number;
+  order: OrderState;
+  activatedThisTurn: boolean;
+  counteractedThisTurn: boolean;
+  isCounteracting?: boolean; // True when acting in 1AP Counteract window (Move capped at 2")
+  hasMovedThisActivation: boolean;
+  hasDashedThisActivation: boolean;
+  hasChargedThisTurn: boolean;
+  shootCountThisActivation: number;
+  fightCountThisActivation: number;
+  ironHaloUsed: boolean;
+  fangSaveUsed: boolean;
+  onGuard: boolean;
+  obscuredBuff: boolean;
+  omnispexScanned: boolean;
+  markerlights: number;
+  implanted: boolean;
+  isChampionTarget?: boolean;
+  usedOnceBattleActions: string[];
+  usedOnceTurnActions: string[];
+  facing: 'left' | 'right';
+  hitFlashUntil?: number;
+}
+
+export interface BattlefieldZoneToken {
+  id: string;
+  type: 'storm' | 'contagion' | 'haywire_mine' | 'smoke';
+  owner: TeamSide;
+  x: number;
+  y: number;
+  radius: number;
+  label: string;
+}
+
+export interface TargetingPreview {
+  valid: boolean;
+  distanceInches: number;
+  inCover: boolean;
+  coverType: 'none' | 'light' | 'heavy';
+  obscured: boolean;
+  vantageBonus: boolean;
+  vantageBreaksConceal: boolean;
+  blockedReason?: string;
+  coachTip: string;
+}
+
+export interface MovePreview {
+  valid: boolean;
+  destX: number;
+  destY: number;
+  waypoints: Array<{ x: number; y: number }>;
+  totalInches: number;
+  climbPenaltyInches: number;
+  maxInches: number;
+  inCoverFromEnemies: number;
+  onVantage: boolean;
+  inStorm: boolean;
+  contestedObjectives: string[];
+  reasonIfInvalid?: string;
+}
+
+export interface RolledDie {
+  id: string;
+  value: number;
+  status: 'crit' | 'normal' | 'fail' | 'auto_cover' | 'discarded';
+  rerolled?: boolean;
+}
+
+export type ShootingStage =
+  | 'confirm_target'
+  | 'roll_attack'
+  | 'roll_defense'
+  | 'settled';
+
+export interface ShootingResolutionState {
+  stage: ShootingStage;
+  apCost: number;
+  attackerId: string;
+  defenderId: string;
+  weapon: WeaponProfile;
+  targeting: TargetingPreview;
+  expectedAttackDice: number;
+  expectedHit: number;
+  expectedCrit: number;
+  expectedDefenseDice: number;
+  expectedSave: number;
+  expectedAutoCover: number;
+  previewModifiers: string[];
+  attackDice: RolledDie[];
+  defenseDice: RolledDie[];
+  piercingApplied: number;
+  attackerRerolled: boolean;
+  defenderRerolled: boolean;
+  phase: 'rolling' | 'resolved';
+  finalNormalHits: number;
+  finalCritHits: number;
+  totalDamage: number;
+  drSavedDamage: number;
+  drRolls?: Array<{ val: number; saved: boolean }>;
+  ironHaloSaved: number;
+  isGuardOverwatch?: boolean;
+  resumeAiActorId?: string;
+  summaryLines: string[];
+}
+
+export type MeleeStage =
+  | 'confirm_target'
+  | 'roll_attacker'
+  | 'roll_defender'
+  | 'duel';
+
+export interface MeleeDuelState {
+  stage: MeleeStage;
+  attackerId: string;
+  defenderId: string;
+  attackerWeapon: WeaponProfile;
+  defenderWeapon: WeaponProfile;
+  atkExpectedDice: number;
+  atkExpectedHit: number;
+  atkExpectedCrit: number;
+  defExpectedDice: number;
+  defExpectedHit: number;
+  defExpectedCrit: number;
+  previewModifiers: string[];
+  attackerPool: RolledDie[];
+  defenderPool: RolledDie[];
+  attackerRawRolls: RolledDie[];
+  defenderRawRolls: RolledDie[];
+  activeTurn: 'attacker' | 'defender';
+  attackerHp: number;
+  defenderHp: number;
+  log: string[];
+  finished: boolean;
+  resumeAiActorId?: string;
+  coachRecommendation?: {
+    action: 'strike' | 'parry';
+    dieId: string;
+    reason: string;
+  };
+}
+
+export type ActiveActionMode =
+  | 'idle'
+  | 'move'
+  | 'dash'
+  | 'fall_back'
+  | 'charge'
+  | 'shoot'
+  | 'fight'
+  | 'unique_action'
+  | 'throw_smoke'
+  | 'throw_eq_frag'
+  | 'place_eq_barricade'
+  | 'strategy_place_storm';
+
+export interface FloatingEffect {
+  id: string;
+  type: 'damage' | 'heal' | 'beam' | 'slash' | 'explosion' | 'callout';
+  x: number;
+  y: number;
+  targetX?: number;
+  targetY?: number;
+  text?: string;
+  color: string;
+  createdAt: number;
+}
+
+export interface ScoreBreakdown {
+  critVp: number;
+  tacVp: number;
+  killVp: number;
+  primaryBonusVp: number;
+}
+
+export type GameMode = 'pve' | 'pvp' | 'online_pvp';
+export type AiDifficulty = 'recruit' | 'veteran';
+
+export interface TeamRuntimeState {
+  side: TeamSide;
+  roster: RosterDefinition;
+  cp: number;
+  activePloys: string[];
+  selectedSubOptionId: string;
+  equipment: EquipmentId[];
+  usedEquipmentIds: EquipmentId[];
+  tacOp: TacOpCard;
+  tacOpRevealed: boolean;
+  tacOpProgress: number;
+  primaryOp: PrimaryOpChoice;
+  startingOperatives: number;
+  score: ScoreBreakdown;
+  freeRerollAvailable: boolean;
+  usedWolfteethThisTurn: boolean;
+}
+
+export interface StrategyPhaseInfo {
+  rolled: boolean;
+  decided: boolean;
+  playerRoll: number;
+  enemyRoll: number;
+  winnerSide: TeamSide | null;
+  rerollUsed: boolean;
+  tieBreakNote?: string;
+  prevInitiativeSide?: TeamSide | null;
+  stormRepositionedPlayer: boolean;
+  stormRepositionedEnemy: boolean;
+}
+
+export interface TutorialState {
+  active: boolean;
+  step: number; // 1..4
+  completedSteps: number[];
+}
+
+export interface GameState {
+  screen: 'setup' | 'battle' | 'gameover';
+  mode: GameMode;
+  onlineRole?: TeamSide; // 'player' (Host Blue) or 'enemy' (Guest Red) when mode === 'online_pvp'
+  roomCode?: string;
+  stateVersion: number;
+  aiDifficulty: AiDifficulty;
+  coachMode: boolean;
+  tutorial?: TutorialState;
+  turningPoint: number;
+  phase: 'strategy' | 'firefight' | 'battle_end';
+  strategyInfo: StrategyPhaseInfo;
+  initiativeSide: TeamSide;
+  activeTurnSide: TeamSide;
+  isCounteractWindow: boolean;
+  selectedOperativeId: string | null;
+  actionMode: ActiveActionMode;
+  selectedWeaponId: string | null;
+  selectedUniqueActionId: string | null;
+  killzone: KillzoneMap;
+  critOp: CritOpCard;
+  player: TeamRuntimeState;
+  enemy: TeamRuntimeState;
+  operatives: OperativeInstance[];
+  zoneTokens: BattlefieldZoneToken[];
+  shootingModal: ShootingResolutionState | null;
+  meleeModal: MeleeDuelState | null;
+  inspectOperativeId: string | null;
+  battleLog: string[];
+  aiBanner: string | null;
+  effects: FloatingEffect[];
+}

@@ -1,0 +1,2427 @@
+import type {
+  AiDifficulty,
+  BattlefieldZoneToken,
+  CritOpCard,
+  EquipmentId,
+  FloatingEffect,
+  GameMode,
+  GameState,
+  KillzoneMap,
+  OperativeInstance,
+  OrderState,
+  PrimaryOpChoice,
+  RosterDefinition,
+  TacOpCard,
+  TeamRuntimeState,
+  TeamSide,
+} from '../types/game';
+import {
+  applyPostDefenseMitigation,
+  autoCompleteMeleeDuel,
+  createMeleeDuel,
+  createMeleePreview,
+  createShootingPreview,
+  createShootingSequence,
+  executeMeleeAttackerRoll,
+  executeShootingAttackRoll,
+  getBestMeleeWeapon,
+  rollD6,
+} from './combat';
+import {
+  computeFreeMovePreview,
+  distPoints,
+  edgeDistance,
+  evaluateShootingTarget,
+  getBaseRadiusInches,
+  getEnemiesInControlRange,
+  getNearbyClosedOrOpenDoor,
+  getObjectiveControlInfo,
+  isPointInStorm,
+  isValidStandingSpot,
+} from './geometry';
+
+let effectSeq = 1;
+export function makeEffect(
+  partial: Omit<FloatingEffect, 'id' | 'createdAt'>
+): FloatingEffect {
+  return {
+    ...partial,
+    id: `fx_${effectSeq++}`,
+    createdAt: Date.now(),
+  };
+}
+
+export function createInitialGameState(params: {
+  mode: GameMode;
+  onlineRole?: TeamSide;
+  roomCode?: string;
+  aiDifficulty: AiDifficulty;
+  coachMode: boolean;
+  isTutorial?: boolean;
+  playerRoster: RosterDefinition;
+  enemyRoster: RosterDefinition;
+  killzone: KillzoneMap;
+  critOp: CritOpCard;
+  playerTacOp: TacOpCard;
+  enemyTacOp: TacOpCard;
+  playerPrimaryOp: PrimaryOpChoice;
+  enemyPrimaryOp: PrimaryOpChoice;
+  playerEquipment?: EquipmentId[];
+  enemyEquipment?: EquipmentId[];
+}): GameState {
+  const {
+    mode,
+    onlineRole,
+    roomCode,
+    aiDifficulty,
+    coachMode,
+    isTutorial = false,
+    playerRoster,
+    enemyRoster,
+    killzone,
+    critOp,
+    playerTacOp,
+    enemyTacOp,
+    playerPrimaryOp,
+    enemyPrimaryOp,
+    playerEquipment = ['eq_smoke_grenade', 'eq_purity_talisman'],
+    enemyEquipment = ['eq_frag_pack', 'eq_climbing_rope'],
+  } = params;
+
+  const clonedKillzone: KillzoneMap = {
+    ...killzone,
+    terrains: killzone.terrains.map((t) => ({ ...t })),
+    objectives: killzone.objectives.map((o) => ({ ...o })),
+  };
+
+  const deploySide = (
+    roster: RosterDefinition,
+    side: TeamSide,
+    eq: EquipmentId[]
+  ): OperativeInstance[] => {
+    const count = roster.operatives.length;
+    const baseY = side === 'player' ? 27.4 : 2.6;
+    const minX = 2.4;
+    const maxX = clonedKillzone.boardWidth - 2.4;
+    const step = count > 1 ? (maxX - minX) / (count - 1) : 0;
+    const bonusHp = eq.includes('eq_med_stimms') ? 1 : 0;
+
+    return roster.operatives.map((tmpl, idx) => {
+      const x = Math.round((minX + step * idx) * 10) / 10;
+      const y = baseY + (idx % 2 === 0 ? 0 : side === 'player' ? -0.7 : 0.7);
+      const defaultConceal =
+        tmpl.weapons.some((w) => w.rules.includes('silent')) ||
+        tmpl.weapons.every((w) => w.type === 'melee') ||
+        roster.id === 'sw_wolf_scouts' ||
+        roster.id === 'ork_kommandos';
+
+      return {
+        uid: `${side}_${idx}_${tmpl.templateId}`,
+        side,
+        template: tmpl,
+        x,
+        y,
+        hp: tmpl.wounds + bonusHp,
+        maxHp: tmpl.wounds + bonusHp,
+        ap: tmpl.apl,
+        maxAp: tmpl.apl,
+        aplModifier: 0,
+        order: defaultConceal ? 'conceal' : 'engage',
+        activatedThisTurn: false,
+        counteractedThisTurn: false,
+        isCounteracting: false,
+        hasMovedThisActivation: false,
+        hasDashedThisActivation: false,
+        hasChargedThisTurn: false,
+        shootCountThisActivation: 0,
+        fightCountThisActivation: 0,
+        ironHaloUsed: false,
+        fangSaveUsed: false,
+        onGuard: false,
+        obscuredBuff: false,
+        omnispexScanned: false,
+        markerlights: 0,
+        implanted: false,
+        isChampionTarget: idx === 0,
+        usedOnceBattleActions: [],
+        usedOnceTurnActions: [],
+        facing: side === 'player' ? 'right' : 'left',
+      };
+    });
+  };
+
+  const playerOps = deploySide(playerRoster, 'player', playerEquipment);
+  const enemyOps = deploySide(enemyRoster, 'enemy', enemyEquipment);
+
+  const zoneTokens: BattlefieldZoneToken[] = [];
+  if (playerRoster.id === 'sw_wolf_scouts') {
+    zoneTokens.push({
+      id: 'storm_player',
+      type: 'storm',
+      owner: 'player',
+      x: 11.0,
+      y: 18.5,
+      radius: 6.0,
+      label: '我方元素风暴 (6")',
+    });
+  }
+  if (enemyRoster.id === 'sw_wolf_scouts') {
+    zoneTokens.push({
+      id: 'storm_enemy',
+      type: 'storm',
+      owner: 'enemy',
+      x: 11.0,
+      y: 11.5,
+      radius: 6.0,
+      label: '敌方元素风暴 (6")',
+    });
+  }
+
+  const pBonusCp =
+    playerRoster.operatives.some((o) =>
+      o.passives.some(
+        (p) =>
+          p.id === 'rune_prophecy' ||
+          p.id === 'control_edict' ||
+          p.id === 'art_of_kauyon'
+      )
+    )
+      ? 1
+      : 0;
+
+  const eBonusCp =
+    enemyRoster.operatives.some((o) =>
+      o.passives.some(
+        (p) =>
+          p.id === 'rune_prophecy' ||
+          p.id === 'control_edict' ||
+          p.id === 'art_of_kauyon'
+      )
+    )
+      ? 1
+      : 0;
+
+  const playerState: TeamRuntimeState = {
+    side: 'player',
+    roster: playerRoster,
+    cp: 2 + pBonusCp,
+    activePloys: [],
+    selectedSubOptionId: playerRoster.subOptions?.[0]?.id ?? '',
+    equipment: playerEquipment,
+    usedEquipmentIds: [],
+    tacOp: playerTacOp,
+    tacOpRevealed: false,
+    tacOpProgress: 0,
+    primaryOp: playerPrimaryOp,
+    startingOperatives: playerOps.length,
+    score: { critVp: 0, tacVp: 0, killVp: 0, primaryBonusVp: 0 },
+    freeRerollAvailable:
+      playerRoster.id === 'sw_wolf_scouts' ||
+      playerEquipment.includes('eq_purity_talisman'),
+    usedWolfteethThisTurn: false,
+  };
+
+  const enemyState: TeamRuntimeState = {
+    side: 'enemy',
+    roster: enemyRoster,
+    cp: 2 + eBonusCp,
+    activePloys: [],
+    selectedSubOptionId: enemyRoster.subOptions?.[0]?.id ?? '',
+    equipment: enemyEquipment,
+    usedEquipmentIds: [],
+    tacOp: enemyTacOp,
+    tacOpRevealed: false,
+    tacOpProgress: 0,
+    primaryOp: enemyPrimaryOp,
+    startingOperatives: enemyOps.length,
+    score: { critVp: 0, tacVp: 0, killVp: 0, primaryBonusVp: 0 },
+    freeRerollAvailable:
+      enemyRoster.id === 'sw_wolf_scouts' ||
+      enemyEquipment.includes('eq_purity_talisman'),
+    usedWolfteethThisTurn: false,
+  };
+
+  return {
+    screen: 'battle',
+    mode,
+    onlineRole,
+    roomCode,
+    stateVersion: 1,
+    aiDifficulty,
+    coachMode,
+    tutorial: isTutorial
+      ? { active: true, step: 1, completedSteps: [] }
+      : undefined,
+    turningPoint: 1,
+    phase: 'strategy',
+    strategyInfo: {
+      rolled: false,
+      decided: false,
+      playerRoll: 0,
+      enemyRoll: 0,
+      winnerSide: null,
+      rerollUsed: false,
+      prevInitiativeSide: null,
+      stormRepositionedPlayer: false,
+      stormRepositionedEnemy: false,
+    },
+    initiativeSide: 'player',
+    activeTurnSide: 'player',
+    isCounteractWindow: false,
+    selectedOperativeId: playerOps[0]?.uid ?? null,
+    actionMode: 'idle',
+    selectedWeaponId: null,
+    selectedUniqueActionId: null,
+    killzone: clonedKillzone,
+    critOp,
+    player: playerState,
+    enemy: enemyState,
+    operatives: [...playerOps, ...enemyOps],
+    zoneTokens,
+    shootingModal: null,
+    meleeModal: null,
+    inspectOperativeId: null,
+    battleLog: [
+      `📜 第 1 / 4 转折点开启！杀戮区：${clonedKillzone.name}｜主任务：${critOp.name}`,
+      `🎲 请投掷开局先攻骰决定本轮先后手顺序！`,
+    ],
+    aiBanner: null,
+    effects: [],
+  };
+}
+
+export function rollInitiativeDice(
+  state: GameState,
+  isPlayerReroll = false
+): GameState {
+  let pRoll = rollD6();
+  let eRoll = isPlayerReroll ? state.strategyInfo.enemyRoll : rollD6();
+  let tieBreakNote: string | undefined;
+
+  let winnerSide: TeamSide;
+  if (pRoll > eRoll) {
+    winnerSide = 'player';
+  } else if (eRoll > pRoll) {
+    winnerSide = 'enemy';
+  } else {
+    // Tie!
+    if (state.turningPoint === 1 || !state.strategyInfo.prevInitiativeSide) {
+      const firstTie = pRoll;
+      let guard = 0;
+      while (pRoll === eRoll && guard < 12) {
+        guard++;
+        pRoll = rollD6();
+        eRoll = rollD6();
+      }
+      if (pRoll === eRoll) pRoll = Math.min(6, pRoll + 1);
+      winnerSide = pRoll > eRoll ? 'player' : 'enemy';
+      tieBreakNote = `首轮投出同点 (${firstTie}:${firstTie})，已按规则自动加赛决出胜负！`;
+    } else {
+      // KT3E Turns 2..4 tie rule: player who did NOT have initiative last TP wins ties!
+      winnerSide =
+        state.strategyInfo.prevInitiativeSide === 'player' ? 'enemy' : 'player';
+      tieBreakNote = `双方同点 (${pRoll}:${eRoll}) —— 按桌面规则由上轮后手方（${
+        winnerSide === 'player' ? '蓝方' : '红方'
+      }）赢得先攻权！`;
+    }
+  }
+
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    strategyInfo: {
+      ...state.strategyInfo,
+      rolled: true,
+      decided: false,
+      playerRoll: pRoll,
+      enemyRoll: eRoll,
+      winnerSide,
+      rerollUsed: isPlayerReroll ? true : state.strategyInfo.rerollUsed,
+      tieBreakNote,
+    },
+  };
+}
+
+export function confirmInitiativeChoice(
+  state: GameState,
+  chosenFirstSide: TeamSide
+): GameState {
+  const { playerRoll, enemyRoll, winnerSide, tieBreakNote } = state.strategyInfo;
+  const logs = [...state.battleLog];
+  logs.push(
+    `🎲 第 ${state.turningPoint} 轮先攻投骰：蓝方(${playerRoll}) vs 红方(${enemyRoll})${
+      tieBreakNote ? ` [${tieBreakNote}]` : ''
+    } → ${winnerSide === 'player' ? '蓝方胜出' : '红方胜出'}，决定由【${
+      chosenFirstSide === 'player' ? '蓝方先手激活' : '红方先手激活'
+    }】！`
+  );
+
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    initiativeSide: chosenFirstSide,
+    activeTurnSide: chosenFirstSide,
+    strategyInfo: {
+      ...state.strategyInfo,
+      decided: true,
+    },
+    battleLog: logs.slice(-40),
+  };
+}
+
+export function commitStrategyPhaseToFirefight(state: GameState): GameState {
+  if (state.phase !== 'strategy') return state;
+
+  let workingState = state;
+  if (!workingState.strategyInfo.rolled) {
+    workingState = rollInitiativeDice(workingState, false);
+  }
+  if (!workingState.strategyInfo.decided) {
+    workingState = confirmInitiativeChoice(
+      workingState,
+      workingState.strategyInfo.winnerSide || 'player'
+    );
+  }
+
+  let enemy = { ...workingState.enemy };
+  let zoneTokens = [...workingState.zoneTokens];
+  const logs = [...workingState.battleLog];
+
+  // In PVE, AI executes its Strategic Gambits (Storm placement + 1 Strategy Ploy) upon entering Firefight!
+  if (workingState.mode === 'pve') {
+    if (enemy.roster.id === 'sw_wolf_scouts') {
+      const existingStorm = zoneTokens.find(
+        (z) => z.type === 'storm' && z.owner === 'enemy'
+      );
+      if (existingStorm) {
+        zoneTokens = zoneTokens.map((z) =>
+          z.id === existingStorm.id ? { ...z, x: 11.0, y: 14.0 } : z
+        );
+        logs.push('❄️ 敌方狼群侦察兵发动战略弈策：将 6" 元素风暴推进至中场 B 点！');
+      }
+    }
+    if (enemy.cp >= 1 && enemy.activePloys.length === 0) {
+      const strat = enemy.roster.ploys.find((p) => p.type === 'strategy');
+      if (strat) {
+        enemy = {
+          ...enemy,
+          cp: enemy.cp - strat.cpCost,
+          activePloys: [...enemy.activePloys, strat.id],
+        };
+        logs.push(`🏴 敌方发动战略团策：【${strat.name}】(-${strat.cpCost} CP)！`);
+      }
+    }
+  }
+
+  const firstSide = workingState.initiativeSide;
+  const firstCandidate =
+    workingState.operatives.find(
+      (o) => o.side === firstSide && o.hp > 0 && !o.activatedThisTurn
+    )?.uid ?? null;
+
+  logs.push(
+    `⚔️ 第 ${workingState.turningPoint} 轮【交火阶段】开始！由${
+      firstSide === 'player' ? '我方' : '敌方'
+    }率先激活一名特工。`
+  );
+
+  return {
+    ...workingState,
+    phase: 'firefight',
+    activeTurnSide: firstSide,
+    selectedOperativeId: firstCandidate,
+    actionMode: 'idle',
+    enemy,
+    zoneTokens,
+    battleLog: logs.slice(-40),
+    stateVersion: workingState.stateVersion + 1,
+  };
+}
+
+export function calculateKillOpVp(deadEnemies: number, startingEnemies: number): number {
+  if (startingEnemies <= 0 || deadEnemies <= 0) return 0;
+  const ratio = deadEnemies / startingEnemies;
+  if (deadEnemies >= startingEnemies) return 6;
+  if (ratio >= 0.8) return 5;
+  if (ratio >= 0.64) return 4;
+  if (ratio >= 0.48) return 3;
+  if (ratio >= 0.32) return 2;
+  return 1;
+}
+
+export function getTotalVp(team: TeamRuntimeState): number {
+  return (
+    team.score.critVp +
+    team.score.tacVp +
+    team.score.killVp +
+    team.score.primaryBonusVp
+  );
+}
+
+export function getEligibleCounteractOperatives(
+  state: GameState,
+  side: TeamSide
+): OperativeInstance[] {
+  const team = side === 'player' ? state.player : state.enemy;
+  const isWolfScouts = team.roster.id === 'sw_wolf_scouts';
+  return state.operatives.filter(
+    (o) =>
+      o.side === side &&
+      o.hp > 0 &&
+      o.activatedThisTurn &&
+      !o.counteractedThisTurn &&
+      (o.order === 'engage' || isWolfScouts)
+  );
+}
+
+export function applyDamageToOperative(
+  state: GameState,
+  targetId: string,
+  damage: number,
+  attackerId?: string,
+  stunApplied = false
+): { nextState: GameState; killed: boolean; savedByFang: boolean } {
+  if (damage <= 0 && !stunApplied) {
+    return { nextState: state, killed: false, savedByFang: false };
+  }
+
+  let savedByFang = false;
+  let killed = false;
+  let fangUidUsed: string | null = null;
+
+  const targetBefore = state.operatives.find((o) => o.uid === targetId);
+  if (!targetBefore || targetBefore.hp <= 0) {
+    return { nextState: state, killed: false, savedByFang: false };
+  }
+
+  let newHp = Math.max(0, targetBefore.hp - damage);
+
+  if (newHp === 0 && targetBefore.template.sprite.startsWith('sw_')) {
+    const fang = state.operatives.find(
+      (ally) =>
+        ally.hp > 0 &&
+        ally.side === targetBefore.side &&
+        !ally.fangSaveUsed &&
+        ally.template.passives.some((p) => p.id === 'morkai_vigil') &&
+        edgeDistance(ally, targetBefore) <= 3.05
+    );
+    if (fang) {
+      newHp = 1;
+      savedByFang = true;
+      fangUidUsed = fang.uid;
+    }
+  }
+
+  if (newHp === 0) {
+    killed = true;
+  }
+
+  const attacker = attackerId ? state.operatives.find((o) => o.uid === attackerId) : undefined;
+  let implantScoredSide: TeamSide | null = null;
+
+  const updatedOps = state.operatives.map((op) => {
+    if (fangUidUsed && op.uid === fangUidUsed) {
+      return { ...op, fangSaveUsed: true };
+    }
+    if (op.uid !== targetId) return op;
+
+    const nextImplanted =
+      op.implanted ||
+      Boolean(
+        attacker &&
+          damage > 0 &&
+          (attacker.side === 'player' ? state.player.tacOp.id : state.enemy.tacOp.id) ===
+            'implant'
+      );
+
+    if (!op.implanted && nextImplanted && attacker) {
+      implantScoredSide = attacker.side;
+    }
+
+    return {
+      ...op,
+      hp: newHp,
+      implanted: nextImplanted,
+      aplModifier: stunApplied ? Math.max(-1, op.aplModifier - 1) : op.aplModifier,
+      ap: stunApplied ? Math.max(0, op.ap - 1) : op.ap,
+      hitFlashUntil: Date.now() + 450,
+    };
+  });
+
+  let nextPlayer = { ...state.player, score: { ...state.player.score } };
+  let nextEnemy = { ...state.enemy, score: { ...state.enemy.score } };
+  const logs = [...state.battleLog];
+  const fx = [...state.effects];
+
+  if (damage > 0) {
+    fx.push(
+      makeEffect({
+        type: 'damage',
+        x: targetBefore.x,
+        y: targetBefore.y,
+        text: savedByFang ? `-${damage} (狼医免死!)` : `-${damage}`,
+        color: '#ff5252',
+      })
+    );
+  }
+
+  if (savedByFang) {
+    logs.push(
+      `🐺【持牙者·生死守望】触发！【${targetBefore.template.shortName}】保留 1 点生命死战不退！`
+    );
+  }
+
+  if (implantScoredSide) {
+    if (implantScoredSide === 'player' && nextPlayer.score.tacVp < 6) {
+      nextPlayer.tacOpRevealed = true;
+      nextPlayer.score.tacVp = Math.min(6, nextPlayer.score.tacVp + 1);
+      logs.push(`🃏 战术卡【植入追踪信标】触发：我方获得 +1 VP！`);
+    } else if (implantScoredSide === 'enemy' && nextEnemy.score.tacVp < 6) {
+      nextEnemy.tacOpRevealed = true;
+      nextEnemy.score.tacVp = Math.min(6, nextEnemy.score.tacVp + 1);
+      logs.push(`🃏 敌方战术卡【植入追踪信标】得分 +1 VP`);
+    }
+  }
+
+  if (killed) {
+    const deadEnemyCount = updatedOps.filter((o) => o.side === 'enemy' && o.hp <= 0).length;
+    const deadPlayerCount = updatedOps.filter((o) => o.side === 'player' && o.hp <= 0).length;
+    nextPlayer.score.killVp = calculateKillOpVp(deadEnemyCount, nextEnemy.startingOperatives);
+    nextEnemy.score.killVp = calculateKillOpVp(deadPlayerCount, nextPlayer.startingOperatives);
+
+    if (targetBefore.side === 'enemy' && attacker?.side === 'player') {
+      if (nextPlayer.tacOp.id === 'champion' && nextPlayer.score.tacVp < 6) {
+        const bonus =
+          attacker.isChampionTarget ||
+          attacker.template.roleTag.includes('近战') ||
+          attacker.template.roleTag.includes('处决')
+            ? 2
+            : 1;
+        nextPlayer.tacOpRevealed = true;
+        nextPlayer.score.tacVp = Math.min(6, nextPlayer.score.tacVp + bonus);
+        logs.push(`🏆 战术卡【烈士之志·冠军猎杀】达成：+${bonus} VP！`);
+      } else if (nextPlayer.tacOp.id === 'rout' && nextPlayer.score.tacVp < 6) {
+        const nearMidOrNorth =
+          targetBefore.y <= 16.5 ||
+          state.killzone.objectives.some(
+            (o) => distPoints(targetBefore.x, targetBefore.y, o.x, o.y) <= 3.2
+          );
+        if (nearMidOrNorth) {
+          nextPlayer.tacOpRevealed = true;
+          nextPlayer.score.tacVp = Math.min(6, nextPlayer.score.tacVp + 2);
+          logs.push(`🏆 战术卡【摧枯拉朽清剿】达成：+2 VP！`);
+        }
+      }
+    } else if (targetBefore.side === 'player' && attacker?.side === 'enemy') {
+      if (nextEnemy.tacOp.id === 'champion' && nextEnemy.score.tacVp < 6) {
+        const bonus = attacker.isChampionTarget ? 2 : 1;
+        nextEnemy.tacOpRevealed = true;
+        nextEnemy.score.tacVp = Math.min(6, nextEnemy.score.tacVp + bonus);
+      } else if (
+        nextEnemy.tacOp.id === 'rout' &&
+        nextEnemy.score.tacVp < 6 &&
+        targetBefore.y >= 13.5
+      ) {
+        nextEnemy.tacOpRevealed = true;
+        nextEnemy.score.tacVp = Math.min(6, nextEnemy.score.tacVp + 2);
+      }
+    }
+  }
+
+  return {
+    nextState: {
+      ...state,
+      operatives: updatedOps,
+      player: nextPlayer,
+      enemy: nextEnemy,
+      battleLog: logs.slice(-40),
+      effects: fx.slice(-18),
+      stateVersion: state.stateVersion + 1,
+    },
+    killed,
+    savedByFang,
+  };
+}
+
+// Check Haywire Mine AND Enemy Guard Overwatch after an operative moves or opens a door!
+export function checkTriggersAfterMoveOrDoor(
+  state: GameState,
+  movedOpId: string
+): GameState {
+  let curState = state;
+  const mover = curState.operatives.find((o) => o.uid === movedOpId);
+  if (!mover || mover.hp <= 0) return curState;
+
+  // 1. Haywire Mine proximity check
+  const triggeredMine = curState.zoneTokens.find(
+    (z) =>
+      z.type === 'haywire_mine' &&
+      z.owner !== mover.side &&
+      distPoints(mover.x, mover.y, z.x, z.y) <=
+        z.radius + getBaseRadiusInches(mover.template.baseSize)
+  );
+
+  if (triggeredMine) {
+    const dmg = 4 + Math.floor(Math.random() * 3);
+    const remainingTokens = curState.zoneTokens.filter((z) => z.id !== triggeredMine.id);
+    curState = {
+      ...curState,
+      zoneTokens: remainingTokens,
+      battleLog: [
+        ...curState.battleLog,
+        `💥 轰！【${mover.template.shortName}】踩中电磁脉冲地雷，受 ${dmg} 点电击伤害且行动点 -1！`,
+      ],
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'explosion',
+          x: mover.x,
+          y: mover.y,
+          text: `⚡电磁雷 -${dmg}`,
+          color: '#ffb74d',
+        }),
+      ],
+    };
+    curState = applyDamageToOperative(curState, mover.uid, dmg, undefined, true).nextState;
+  }
+
+  // 2. Guard Overwatch Reaction Shot check!
+  const afterMineMover = curState.operatives.find((o) => o.uid === movedOpId);
+  if (afterMineMover && afterMineMover.hp > 0) {
+    const guardWatcher = curState.operatives.find((watcher) => {
+      if (watcher.hp <= 0 || watcher.side === afterMineMover.side || !watcher.onGuard) {
+        return false;
+      }
+      if (getEnemiesInControlRange(watcher, curState.operatives).length > 0) return false;
+      const wep = watcher.template.weapons.find((w) => w.type === 'ranged');
+      if (!wep) return false;
+      const tp = evaluateShootingTarget(
+        watcher,
+        afterMineMover,
+        wep,
+        curState.killzone,
+        curState.operatives,
+        curState.zoneTokens
+      );
+      return tp.valid && tp.distanceInches <= 12.0;
+    });
+
+    if (guardWatcher) {
+      const wep = guardWatcher.template.weapons.find((w) => w.type === 'ranged')!;
+      // Guard Overwatch fires at worsened +1 hit threshold
+      const overwatchWep = { ...wep, hit: Math.min(6, wep.hit + 1) };
+      const tp = evaluateShootingTarget(
+        guardWatcher,
+        afterMineMover,
+        overwatchWep,
+        curState.killzone,
+        curState.operatives,
+        curState.zoneTokens
+      );
+      const atkTeam = guardWatcher.side === 'player' ? curState.player : curState.enemy;
+      const defTeam = afterMineMover.side === 'player' ? curState.player : curState.enemy;
+
+      const seq = createShootingSequence(
+        guardWatcher,
+        afterMineMover,
+        overwatchWep,
+        tp,
+        atkTeam,
+        defTeam,
+        curState.operatives,
+        curState.zoneTokens
+      );
+      const mit = applyPostDefenseMitigation(seq.totalDamage, afterMineMover, defTeam);
+      const finalDmg = mit.finalDmg;
+
+      curState = {
+        ...curState,
+        operatives: curState.operatives.map((o) =>
+          o.uid === guardWatcher.uid ? { ...o, onGuard: false } : o
+        ),
+        effects: [
+          ...curState.effects,
+          makeEffect({
+            type: 'beam',
+            x: guardWatcher.x,
+            y: guardWatcher.y,
+            targetX: afterMineMover.x,
+            targetY: afterMineMover.y,
+            text: `👁️警戒射击 -${finalDmg}`,
+            color: '#ff9800',
+          }),
+        ],
+        battleLog: [
+          ...curState.battleLog,
+          `👁️【${guardWatcher.template.shortName}】触发【警戒架枪 Guard】反应射击，命中移动中的【${afterMineMover.template.shortName}】造成 ${finalDmg} 点伤害！`,
+        ],
+      };
+      curState = applyDamageToOperative(
+        curState,
+        afterMineMover.uid,
+        finalDmg,
+        guardWatcher.uid
+      ).nextState;
+    }
+  }
+
+  return curState;
+}
+
+export function advanceTurnAfterActivation(
+  state: GameState,
+  finishedOpId: string,
+  wasCounteract = false
+): GameState {
+  const ops = state.operatives.map((o) =>
+    o.uid === finishedOpId
+      ? {
+          ...o,
+          activatedThisTurn: true,
+          counteractedThisTurn: wasCounteract || Boolean(o.isCounteracting) ? true : o.counteractedThisTurn,
+          isCounteracting: false,
+          ap: 0,
+        }
+      : { ...o, isCounteracting: false }
+  );
+
+  const totalAlivePlayer = ops.filter((o) => o.side === 'player' && o.hp > 0).length;
+  const totalAliveEnemy = ops.filter((o) => o.side === 'enemy' && o.hp > 0).length;
+
+  if (totalAlivePlayer === 0 || totalAliveEnemy === 0) {
+    return finalizeBattle({ ...state, operatives: ops });
+  }
+
+  const alivePlayerLeft = ops.filter(
+    (o) => o.side === 'player' && o.hp > 0 && !o.activatedThisTurn
+  );
+  const aliveEnemyLeft = ops.filter(
+    (o) => o.side === 'enemy' && o.hp > 0 && !o.activatedThisTurn
+  );
+
+  if (alivePlayerLeft.length === 0 && aliveEnemyLeft.length === 0) {
+    return scoreEndOfTurningPointAndAdvance({ ...state, operatives: ops });
+  }
+
+  const justActedSide = state.activeTurnSide;
+  const nextSide: TeamSide = justActedSide === 'player' ? 'enemy' : 'player';
+  const nextUnactivated = nextSide === 'player' ? alivePlayerLeft : aliveEnemyLeft;
+
+  const tempState: GameState = {
+    ...state,
+    operatives: ops,
+    isCounteractWindow: false,
+    stateVersion: state.stateVersion + 1,
+  };
+
+  if (nextUnactivated.length > 0) {
+    return {
+      ...tempState,
+      activeTurnSide: nextSide,
+      selectedOperativeId: nextUnactivated[0].uid,
+      actionMode: 'idle',
+      selectedWeaponId: null,
+      selectedUniqueActionId: null,
+    };
+  }
+
+  // Next side has 0 unactivated operatives, while justActedSide STILL has unactivated operatives -> Check KT3E Counteract!
+  const counteractCandidates = getEligibleCounteractOperatives(tempState, nextSide);
+  if (counteractCandidates.length > 0) {
+    const firstCounter = counteractCandidates[0];
+    const primedOps = ops.map((o) =>
+      o.uid === firstCounter.uid
+        ? {
+            ...o,
+            ap: 1,
+            maxAp: 1,
+            isCounteracting: true,
+            hasMovedThisActivation: false,
+            hasDashedThisActivation: false,
+            shootCountThisActivation: 0,
+            fightCountThisActivation: 0,
+          }
+        : o
+    );
+    return {
+      ...tempState,
+      operatives: primedOps,
+      activeTurnSide: nextSide,
+      isCounteractWindow: true,
+      selectedOperativeId: firstCounter.uid,
+      actionMode: 'idle',
+      selectedWeaponId: null,
+      selectedUniqueActionId: null,
+      battleLog: [
+        ...tempState.battleLog,
+        `⚡【反制行动 Counteract】触发！${
+          nextSide === 'player' ? '我方' : '敌方'
+        }全部特工已行动完毕，可选择 1 名待命特工免费执行 1AP 反制行动（移动限 2" / 射击 / 近战）或跳过！`,
+      ].slice(-40),
+    };
+  }
+
+  // No counteract available -> stay on the side that still has unactivated operatives
+  const fallbackList = justActedSide === 'player' ? alivePlayerLeft : aliveEnemyLeft;
+  return {
+    ...tempState,
+    activeTurnSide: justActedSide,
+    selectedOperativeId: fallbackList[0]?.uid ?? null,
+    actionMode: 'idle',
+    selectedWeaponId: null,
+    selectedUniqueActionId: null,
+  };
+}
+
+export function passCounteractWindow(state: GameState): GameState {
+  if (!state.isCounteractWindow) return state;
+  const otherSide: TeamSide = state.activeTurnSide === 'player' ? 'enemy' : 'player';
+  const cleanedOps = state.operatives.map((o) =>
+    o.side === state.activeTurnSide
+      ? { ...o, isCounteracting: false, counteractedThisTurn: true, ap: 0 }
+      : o
+  );
+  const remaining = cleanedOps.filter(
+    (o) => o.side === otherSide && o.hp > 0 && !o.activatedThisTurn
+  );
+  if (remaining.length === 0) {
+    return scoreEndOfTurningPointAndAdvance({ ...state, operatives: cleanedOps });
+  }
+  return {
+    ...state,
+    operatives: cleanedOps,
+    isCounteractWindow: false,
+    activeTurnSide: otherSide,
+    selectedOperativeId: remaining[0].uid,
+    actionMode: 'idle',
+    stateVersion: state.stateVersion + 1,
+  };
+}
+
+export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
+  const tp = state.turningPoint;
+  let player = { ...state.player, score: { ...state.player.score } };
+  let enemy = { ...state.enemy, score: { ...state.enemy.score } };
+  const logs = [...state.battleLog];
+
+  let pControlled = 0;
+  let eControlled = 0;
+  for (const obj of state.killzone.objectives) {
+    const info = getObjectiveControlInfo(obj, state.operatives, state.critOp.id);
+    if (info.controlledBy === 'player') pControlled++;
+    else if (info.controlledBy === 'enemy') eControlled++;
+  }
+
+  if (tp >= 2 && state.critOp.id !== 'loot') {
+    let pGain = 0;
+    let eGain = 0;
+    if (state.critOp.id === 'extraction') {
+      pGain = Math.min(2, pControlled);
+      eGain = Math.min(2, eControlled);
+    } else {
+      if (pControlled >= 1) pGain += 1;
+      if (pControlled > eControlled) pGain += 1;
+      if (eControlled >= 1) eGain += 1;
+      if (eControlled > pControlled) eGain += 1;
+    }
+    if (pGain > 0 && player.score.critVp < 6) {
+      const actual = Math.min(6 - player.score.critVp, pGain);
+      player.score.critVp += actual;
+      logs.push(
+        `🚩 第 ${tp} 轮主任务【${state.critOp.name}】结算：我方占领 ${pControlled} 点，获 +${actual} VP！`
+      );
+    }
+    if (eGain > 0 && enemy.score.critVp < 6) {
+      const actual = Math.min(6 - enemy.score.critVp, eGain);
+      enemy.score.critVp += actual;
+      logs.push(`🚩 第 ${tp} 轮主任务结算：敌方占领 ${eControlled} 点，获 +${actual} VP。`);
+    }
+  }
+
+  const evalEndTpTacOp = (team: TeamRuntimeState, side: TeamSide): number => {
+    if (team.score.tacVp >= 6) return 0;
+    const myOps = state.operatives.filter((o) => o.side === side && o.hp > 0);
+    const oppOps = state.operatives.filter((o) => o.side !== side && o.hp > 0);
+
+    switch (team.tacOp.id) {
+      case 'stalk_target': {
+        const stalkers = myOps.filter(
+          (o) =>
+            o.order === 'conceal' &&
+            getEnemiesInControlRange(o, state.operatives).length === 0 &&
+            ((side === 'player' ? o.y < 15.0 : o.y > 15.0) ||
+              oppOps.some((e) => edgeDistance(o, e) <= 6.0))
+        );
+        return stalkers.length > 0 ? Math.min(2, stalkers.length * 2) : 0;
+      }
+      case 'implant':
+        return oppOps.some((e) => e.implanted) ? 1 : 0;
+      case 'surge_forward': {
+        if (tp < 2) return 0;
+        const deep = myOps.filter((o) => (side === 'player' ? o.y < 13.5 : o.y > 16.5));
+        return deep.length > 0 ? 2 : 0;
+      }
+      case 'flank': {
+        const leftOk = myOps.some(
+          (o) => o.x < 7.2 && getEnemiesInControlRange(o, state.operatives).length === 0
+        );
+        const rightOk = myOps.some(
+          (o) => o.x > 14.8 && getEnemiesInControlRange(o, state.operatives).length === 0
+        );
+        return leftOk && rightOk ? 2 : 0;
+      }
+      case 'central_control': {
+        const centerObj = state.killzone.objectives.find((o) => o.id === 'B');
+        if (!centerObj) return 0;
+        const ctrl = getObjectiveControlInfo(centerObj, state.operatives, state.critOp.id);
+        return ctrl.controlledBy === side ? 2 : 0;
+      }
+      case 'contain': {
+        if (tp < 2) return 0;
+        const breached = oppOps.some((e) => (side === 'player' ? e.y > 20.5 : e.y < 9.5));
+        return !breached ? 2 : 0;
+      }
+      default:
+        return 0;
+    }
+  };
+
+  const pTacGain = evalEndTpTacOp(player, 'player');
+  if (pTacGain > 0) {
+    const add = Math.min(6 - player.score.tacVp, pTacGain);
+    player.tacOpRevealed = true;
+    player.score.tacVp += add;
+    logs.push(`🃏 我方战术卡【${player.tacOp.name}】回合末达成：+${add} VP！`);
+  }
+
+  const eTacGain = evalEndTpTacOp(enemy, 'enemy');
+  if (eTacGain > 0) {
+    const add = Math.min(6 - enemy.score.tacVp, eTacGain);
+    enemy.tacOpRevealed = true;
+    enemy.score.tacVp += add;
+    logs.push(`🃏 敌方战术卡【${enemy.tacOp.name}】达成：+${add} VP。`);
+  }
+
+  if (tp >= 4) {
+    return finalizeBattle({
+      ...state,
+      player,
+      enemy,
+      battleLog: logs.slice(-40),
+    });
+  }
+
+  // Advance to Next Turning Point Strategy Phase (awaiting player Initiative Roll-Off!)
+  const nextTp = tp + 1;
+  const prevInit = state.initiativeSide;
+
+  const resetOps = state.operatives.map((o) => {
+    const cleanApl = Math.max(1, o.template.apl);
+    return {
+      ...o,
+      ap: cleanApl,
+      maxAp: cleanApl,
+      aplModifier: 0,
+      activatedThisTurn: false,
+      counteractedThisTurn: false,
+      isCounteracting: false,
+      hasMovedThisActivation: false,
+      hasDashedThisActivation: false,
+      hasChargedThisTurn: false,
+      shootCountThisActivation: 0,
+      fightCountThisActivation: 0,
+      onGuard: false,
+      obscuredBuff: false,
+      omnispexScanned: false,
+      markerlights: Math.max(0, o.markerlights - 1),
+      usedOnceTurnActions: [],
+    };
+  });
+
+  const persistentZones = state.zoneTokens.filter((z) => z.type !== 'smoke');
+
+  const resetObjs = state.killzone.objectives.map((obj) => ({
+    ...obj,
+    lootedThisTurnPlayer: false,
+    lootedThisTurnEnemy: false,
+    transmittedThisTurnPlayer: false,
+    transmittedThisTurnEnemy: false,
+  }));
+
+  player = {
+    ...player,
+    cp: player.cp + 1,
+    activePloys: [],
+    freeRerollAvailable:
+      player.roster.id === 'sw_wolf_scouts' ||
+      player.equipment.includes('eq_purity_talisman'),
+    usedWolfteethThisTurn: false,
+  };
+
+  enemy = {
+    ...enemy,
+    cp: enemy.cp + 1,
+    activePloys: [],
+    freeRerollAvailable:
+      enemy.roster.id === 'sw_wolf_scouts' ||
+      enemy.equipment.includes('eq_purity_talisman'),
+    usedWolfteethThisTurn: false,
+  };
+
+  logs.push(
+    `🔔 第 ${nextTp} / 4 转折点开启！双方各获 +1 CP —— 请投掷先攻骰决定本轮先后手！`
+  );
+
+  return {
+    ...state,
+    turningPoint: nextTp,
+    phase: 'strategy',
+    strategyInfo: {
+      rolled: false,
+      decided: false,
+      playerRoll: 0,
+      enemyRoll: 0,
+      winnerSide: null,
+      rerollUsed: false,
+      prevInitiativeSide: prevInit,
+      stormRepositionedPlayer: false,
+      stormRepositionedEnemy: false,
+    },
+    isCounteractWindow: false,
+    selectedOperativeId:
+      resetOps.find((o) => o.side === 'player' && o.hp > 0)?.uid ?? null,
+    actionMode: 'idle',
+    killzone: {
+      ...state.killzone,
+      objectives: resetObjs,
+    },
+    zoneTokens: persistentZones,
+    player,
+    enemy,
+    operatives: resetOps,
+    battleLog: logs.slice(-40),
+    stateVersion: state.stateVersion + 1,
+  };
+}
+
+export function finalizeBattle(state: GameState): GameState {
+  const calcPrimaryBonus = (team: TeamRuntimeState): number => {
+    const base =
+      team.primaryOp === 'crit'
+        ? team.score.critVp
+        : team.primaryOp === 'tac'
+        ? team.score.tacVp
+        : team.score.killVp;
+    return Math.min(3, Math.ceil(base / 2));
+  };
+
+  const pBonus = calcPrimaryBonus(state.player);
+  const eBonus = calcPrimaryBonus(state.enemy);
+
+  const finalPlayer: TeamRuntimeState = {
+    ...state.player,
+    tacOpRevealed: true,
+    score: {
+      ...state.player.score,
+      primaryBonusVp: pBonus,
+    },
+  };
+
+  const finalEnemy: TeamRuntimeState = {
+    ...state.enemy,
+    tacOpRevealed: true,
+    score: {
+      ...state.enemy.score,
+      primaryBonusVp: eBonus,
+    },
+  };
+
+  const pTotal = getTotalVp(finalPlayer);
+  const eTotal = getTotalVp(finalEnemy);
+  const verdict =
+    pTotal > eTotal
+      ? '🏆 我方杀戮小队大获全胜！'
+      : pTotal < eTotal
+      ? '💀 惜败——重整军备再战！'
+      : '⚖️ 浴血平局！';
+
+  return {
+    ...state,
+    screen: 'gameover',
+    phase: 'battle_end',
+    isCounteractWindow: false,
+    player: finalPlayer,
+    enemy: finalEnemy,
+    aiBanner: null,
+    battleLog: [
+      ...state.battleLog,
+      `🏁 战役终局结算！主要行动暗牌揭晓：我方额外 +${pBonus} VP，敌方额外 +${eBonus} VP。最终比分 ${pTotal} : ${eTotal} —— ${verdict}`,
+    ],
+    stateVersion: state.stateVersion + 1,
+  };
+}
+
+// ==================== SMART TACTICAL PVE AI ====================
+
+export function executeSingleAiActivation(
+  state: GameState,
+  interactiveCombat = false
+): GameState {
+  // Handle AI Counteract window cleanly!
+  if (state.isCounteractWindow && state.activeTurnSide === 'enemy') {
+    const counterActor = state.operatives.find(
+      (o) => o.side === 'enemy' && o.isCounteracting && o.hp > 0
+    );
+    if (!counterActor) {
+      return passCounteractWindow(state);
+    }
+    let cur = state;
+    const playerOps = cur.operatives.filter((o) => o.side === 'player' && o.hp > 0);
+    const wep = counterActor.template.weapons.find((w) => w.type === 'ranged');
+    if (wep && playerOps.length > 0) {
+      const shooterReady: OperativeInstance = { ...counterActor, order: 'engage' };
+      const validShot = playerOps
+        .map((t) => ({
+          t,
+          p: evaluateShootingTarget(
+            shooterReady,
+            t,
+            wep,
+            cur.killzone,
+            cur.operatives,
+            cur.zoneTokens
+          ),
+        }))
+        .find((x) => x.p.valid);
+      if (validShot) {
+        if (interactiveCombat) {
+          const prevSeq = createShootingPreview(
+            shooterReady,
+            validShot.t,
+            wep,
+            validShot.p,
+            1,
+            cur.enemy,
+            cur.player,
+            cur.operatives,
+            cur.zoneTokens,
+            counterActor.uid
+          );
+          const rolledAtk = executeShootingAttackRoll(
+            prevSeq,
+            shooterReady,
+            validShot.t,
+            cur.enemy,
+            cur.player,
+            cur.operatives,
+            cur.zoneTokens
+          );
+          return {
+            ...cur,
+            operatives: cur.operatives.map((o) =>
+              o.uid === counterActor.uid ? { ...o, ap: 0, order: 'engage' } : o
+            ),
+            shootingModal: rolledAtk,
+            aiBanner: `⚡敌方【${counterActor.template.shortName}】反制射击【${validShot.t.template.shortName}】—— 请投掷我方护甲骰！`,
+          };
+        }
+        const seq = createShootingSequence(
+          shooterReady,
+          validShot.t,
+          wep,
+          validShot.p,
+          cur.enemy,
+          cur.player,
+          cur.operatives,
+          cur.zoneTokens
+        );
+        const mit = applyPostDefenseMitigation(seq.totalDamage, validShot.t, cur.player);
+        cur = applyDamageToOperative(cur, validShot.t.uid, mit.finalDmg, counterActor.uid).nextState;
+        const done = advanceTurnAfterActivation(cur, counterActor.uid, true);
+        return {
+          ...done,
+          aiBanner: `⚡敌方【${counterActor.template.shortName}】发动反制射击 (-${mit.finalDmg}血)`,
+        };
+      }
+    }
+    const done = advanceTurnAfterActivation(cur, counterActor.uid, true);
+    return {
+      ...done,
+      aiBanner: `⚡敌方【${counterActor.template.shortName}】完成反制待命`,
+    };
+  }
+
+  // Resume an already mid-activation AI operative first if present!
+  const midActiveAi = state.operatives.find(
+    (o) =>
+      o.uid === state.selectedOperativeId &&
+      o.side === 'enemy' &&
+      o.hp > 0 &&
+      !o.activatedThisTurn &&
+      o.ap < o.maxAp
+  );
+
+  const candidates = state.operatives.filter(
+    (o) => o.side === 'enemy' && o.hp > 0 && !o.activatedThisTurn
+  );
+  if (candidates.length === 0) {
+    return passCounteractWindow(state);
+  }
+
+  const sorted = [...candidates].sort((a, b) => {
+    const aEng = getEnemiesInControlRange(a, state.operatives).length > 0 ? 10 : 0;
+    const bEng = getEnemiesInControlRange(b, state.operatives).length > 0 ? 10 : 0;
+    if (aEng !== bEng) return bEng - aEng;
+    return b.ap - a.ap;
+  });
+
+  const actor = midActiveAi || sorted[0];
+  let curState: GameState = {
+    ...state,
+    selectedOperativeId: actor.uid,
+  };
+
+  const actionSummaries: string[] = [];
+
+  let safety = 0;
+  while (safety < 5) {
+    safety++;
+    const liveActor = curState.operatives.find((o) => o.uid === actor.uid);
+    if (!liveActor || liveActor.hp <= 0 || liveActor.ap <= 0) break;
+
+    const playerOps = curState.operatives.filter((o) => o.side === 'player' && o.hp > 0);
+    if (playerOps.length === 0) break;
+
+    const engagedTargets = getEnemiesInControlRange(liveActor, curState.operatives);
+    if (engagedTargets.length > 0) {
+      if (liveActor.template.uniqueActions.some((u) => u.effectType === 'squig_boom')) {
+        curState = performUniqueActionImmediate(
+          curState,
+          liveActor.uid,
+          'squig_detonate',
+          liveActor.x,
+          liveActor.y
+        );
+        actionSummaries.push('引爆全身炸药');
+        break;
+      }
+
+      const maxFights = liveActor.template.doubleShootOrFight ? 2 : 1;
+      if (liveActor.fightCountThisActivation < maxFights) {
+        const target = engagedTargets.sort((a, b) => a.hp - b.hp)[0];
+        const weapon = getBestMeleeWeapon(liveActor);
+
+        if (interactiveCombat) {
+          const mPrev = createMeleePreview(
+            liveActor,
+            target,
+            weapon,
+            curState.enemy,
+            curState.player,
+            curState.operatives,
+            curState.zoneTokens,
+            liveActor.uid
+          );
+          const mRolled = executeMeleeAttackerRoll(
+            mPrev,
+            liveActor,
+            target,
+            curState.enemy,
+            curState.player,
+            curState.operatives,
+            curState.zoneTokens
+          );
+          return {
+            ...curState,
+            operatives: curState.operatives.map((o) =>
+              o.uid === liveActor.uid
+                ? {
+                    ...o,
+                    ap: o.ap - 1,
+                    order: 'engage',
+                    fightCountThisActivation: o.fightCountThisActivation + 1,
+                  }
+                : o
+            ),
+            meleeModal: mRolled,
+            aiBanner: `⚔️ 敌方【${liveActor.template.shortName}】向【${target.template.shortName}】发起近战 —— 请投掷我方迎战骰！`,
+          };
+        }
+
+        const duel = autoCompleteMeleeDuel(
+          createMeleeDuel(
+            liveActor,
+            target,
+            weapon,
+            curState.enemy,
+            curState.player,
+            curState.operatives,
+            curState.zoneTokens
+          ),
+          liveActor,
+          target,
+          curState.enemy,
+          curState.player
+        );
+        const atkDmg = liveActor.hp - duel.attackerHp;
+        const defDmg = target.hp - duel.defenderHp;
+
+        curState = {
+          ...curState,
+          operatives: curState.operatives.map((o) =>
+            o.uid === liveActor.uid
+              ? {
+                  ...o,
+                  ap: o.ap - 1,
+                  order: 'engage',
+                  fightCountThisActivation: o.fightCountThisActivation + 1,
+                }
+              : o
+          ),
+          effects: [
+            ...curState.effects,
+            makeEffect({
+              type: 'slash',
+              x: target.x,
+              y: target.y,
+              color: '#ffab40',
+            }),
+          ],
+        };
+        if (defDmg > 0) {
+          curState = applyDamageToOperative(curState, target.uid, defDmg, liveActor.uid).nextState;
+        }
+        if (atkDmg > 0) {
+          curState = applyDamageToOperative(curState, liveActor.uid, atkDmg, target.uid).nextState;
+        }
+        actionSummaries.push(`近战劈砍【${target.template.shortName}】(-${defDmg}血)`);
+        continue;
+      }
+      break;
+    }
+
+    const nearObj = curState.killzone.objectives.find((obj) => {
+      const d =
+        distPoints(liveActor.x, liveActor.y, obj.x, obj.y) -
+        getBaseRadiusInches(liveActor.template.baseSize);
+      if (d > 1.5) return false;
+      const ctrl = getObjectiveControlInfo(obj, curState.operatives, curState.critOp.id);
+      if (ctrl.controlledBy !== 'enemy') return false;
+      if (curState.critOp.id === 'loot' && !obj.lootedThisTurnEnemy) return true;
+      if (curState.critOp.id === 'secure' && obj.securedBy !== 'enemy') return true;
+      if (
+        curState.turningPoint >= 2 &&
+        curState.critOp.id === 'transmission' &&
+        !obj.transmittedThisTurnEnemy
+      )
+        return true;
+      if (
+        curState.turningPoint >= 2 &&
+        curState.critOp.id === 'extraction' &&
+        obj.id === 'B' &&
+        !obj.transmittedThisTurnEnemy
+      )
+        return true;
+      return false;
+    });
+
+    if (nearObj && !liveActor.template.isBeastOrDrone) {
+      curState = performObjectiveMissionAction(curState, liveActor.uid, nearObj.id);
+      actionSummaries.push(`在目标 ${nearObj.id} 执行任务交互`);
+      continue;
+    }
+
+    const unusedUnique = liveActor.template.uniqueActions.find(
+      (ua) =>
+        !liveActor.usedOnceTurnActions.includes(ua.id) &&
+        !liveActor.usedOnceBattleActions.includes(ua.id)
+    );
+    if (unusedUnique) {
+      if (unusedUnique.effectType === 'move_storm') {
+        const targetSpot = playerOps[0];
+        curState = performUniqueActionImmediate(
+          curState,
+          liveActor.uid,
+          unusedUnique.id,
+          (liveActor.x + targetSpot.x) / 2,
+          Math.min(20, (liveActor.y + targetSpot.y) / 2)
+        );
+        actionSummaries.push('呼唤移动元素风暴');
+        continue;
+      }
+      if (
+        unusedUnique.effectType === 'place_contagion' &&
+        curState.zoneTokens.filter((z) => z.owner === 'enemy').length === 0
+      ) {
+        curState = performUniqueActionImmediate(
+          curState,
+          liveActor.uid,
+          unusedUnique.id,
+          11.0,
+          14.2
+        );
+        actionSummaries.push('播撒腐蝇毒云');
+        continue;
+      }
+      if (unusedUnique.effectType === 'markerlight' || unusedUnique.effectType === 'scan_enemy') {
+        const targetEnemy = playerOps.find(
+          (p) => distPoints(liveActor.x, liveActor.y, p.x, p.y) <= (unusedUnique.range ?? 18)
+        );
+        if (targetEnemy) {
+          curState = performUniqueActionImmediate(
+            curState,
+            liveActor.uid,
+            unusedUnique.id,
+            targetEnemy.x,
+            targetEnemy.y,
+            targetEnemy.uid
+          );
+          actionSummaries.push(`${unusedUnique.name}锁定【${targetEnemy.template.shortName}】`);
+          continue;
+        }
+      }
+      if (unusedUnique.effectType === 'heal_ally') {
+        const woundedAlly = curState.operatives.find(
+          (a) =>
+            a.side === 'enemy' &&
+            a.hp > 0 &&
+            a.hp <= a.maxHp - 3 &&
+            edgeDistance(liveActor, a) <= 3.0
+        );
+        if (woundedAlly) {
+          curState = performUniqueActionImmediate(
+            curState,
+            liveActor.uid,
+            unusedUnique.id,
+            woundedAlly.x,
+            woundedAlly.y,
+            woundedAlly.uid
+          );
+          actionSummaries.push(`急救恢复【${woundedAlly.template.shortName}】`);
+          continue;
+        }
+      }
+    }
+
+    const nearClosedDoor = getNearbyClosedOrOpenDoor(liveActor, curState.killzone);
+    if (nearClosedDoor && !nearClosedDoor.isOpen) {
+      curState = toggleHatchwayDoor(curState, liveActor.uid, nearClosedDoor.id);
+      actionSummaries.push(`开启【${nearClosedDoor.name}】`);
+      continue;
+    }
+
+    const maxShoots = liveActor.template.doubleShootOrFight ? 2 : 1;
+    const rangedWeapons = liveActor.template.weapons.filter((w) => w.type === 'ranged');
+    if (rangedWeapons.length > 0 && liveActor.shootCountThisActivation < maxShoots) {
+      const bestWeapon = rangedWeapons[0];
+      const testShooter: OperativeInstance = { ...liveActor, order: 'engage' };
+      const validTargets = playerOps
+        .map((t) => ({
+          target: t,
+          preview: evaluateShootingTarget(
+            testShooter,
+            t,
+            bestWeapon,
+            curState.killzone,
+            curState.operatives,
+            curState.zoneTokens
+          ),
+        }))
+        .filter((x) => x.preview.valid)
+        .sort((a, b) => a.target.hp - b.target.hp);
+
+      if (validTargets.length > 0) {
+        const chosen = validTargets[0];
+        const newOrder: OrderState = bestWeapon.rules.includes('silent')
+          ? liveActor.order
+          : 'engage';
+        const shooterReady: OperativeInstance = { ...liveActor, order: newOrder };
+
+        if (interactiveCombat) {
+          const sPrev = createShootingPreview(
+            shooterReady,
+            chosen.target,
+            bestWeapon,
+            chosen.preview,
+            1,
+            curState.enemy,
+            curState.player,
+            curState.operatives,
+            curState.zoneTokens,
+            liveActor.uid
+          );
+          const sRolled = executeShootingAttackRoll(
+            sPrev,
+            shooterReady,
+            chosen.target,
+            curState.enemy,
+            curState.player,
+            curState.operatives,
+            curState.zoneTokens
+          );
+          return {
+            ...curState,
+            operatives: curState.operatives.map((o) =>
+              o.uid === liveActor.uid
+                ? {
+                    ...o,
+                    ap: o.ap - 1,
+                    order: newOrder,
+                    shootCountThisActivation: o.shootCountThisActivation + 1,
+                  }
+                : o
+            ),
+            shootingModal: sRolled,
+            aiBanner: `🔫 敌方【${liveActor.template.shortName}】向【${chosen.target.template.shortName}】开火 —— 请投掷我方护甲骰！`,
+          };
+        }
+
+        const seq = createShootingSequence(
+          shooterReady,
+          chosen.target,
+          bestWeapon,
+          chosen.preview,
+          curState.enemy,
+          curState.player,
+          curState.operatives,
+          curState.zoneTokens
+        );
+        const mit = applyPostDefenseMitigation(seq.totalDamage, chosen.target, curState.player);
+        const finalDmg = mit.finalDmg;
+        const stunHit = bestWeapon.rules.includes('stun') && seq.finalCritHits > 0;
+
+        curState = {
+          ...curState,
+          operatives: curState.operatives.map((o) =>
+            o.uid === liveActor.uid
+              ? {
+                  ...o,
+                  ap: o.ap - 1,
+                  order: newOrder,
+                  shootCountThisActivation: o.shootCountThisActivation + 1,
+                }
+              : o.uid === chosen.target.uid && seq.ironHaloSaved > 0
+              ? { ...o, ironHaloUsed: true }
+              : o
+          ),
+          effects: [
+            ...curState.effects,
+            makeEffect({
+              type: 'beam',
+              x: liveActor.x,
+              y: liveActor.y,
+              targetX: chosen.target.x,
+              targetY: chosen.target.y,
+              color: bestWeapon.isPlasma ? '#4be8ff' : '#ffcf4b',
+            }),
+          ],
+          battleLog: [
+            ...curState.battleLog,
+            `🔫 敌方【${liveActor.template.shortName}】使用【${bestWeapon.name}】射击【${chosen.target.template.shortName}】，造成 ${finalDmg} 点伤害！`,
+          ],
+        };
+        curState = applyDamageToOperative(
+          curState,
+          chosen.target.uid,
+          finalDmg,
+          liveActor.uid,
+          stunHit
+        ).nextState;
+        actionSummaries.push(`射击【${chosen.target.template.shortName}】(-${finalDmg}血)`);
+        continue;
+      }
+    }
+
+    if (
+      !liveActor.hasMovedThisActivation &&
+      !liveActor.hasDashedThisActivation &&
+      !liveActor.hasChargedThisTurn
+    ) {
+      const meleeWep = getBestMeleeWeapon(liveActor);
+      const isMeleeSpecialist =
+        liveActor.template.weapons.every((w) => w.type === 'melee') ||
+        meleeWep.dmgCrit >= 5 ||
+        curState.aiDifficulty === 'veteran';
+
+      if (isMeleeSpecialist) {
+        let charged = false;
+        for (const pTarget of playerOps.sort(
+          (a, b) =>
+            distPoints(liveActor.x, liveActor.y, a.x, a.y) -
+            distPoints(liveActor.x, liveActor.y, b.x, b.y)
+        )) {
+          const angle = Math.atan2(liveActor.y - pTarget.y, liveActor.x - pTarget.x);
+          const stopDist =
+            getBaseRadiusInches(liveActor.template.baseSize) +
+            getBaseRadiusInches(pTarget.template.baseSize) +
+            0.55;
+          const cx = pTarget.x + Math.cos(angle) * stopDist;
+          const cy = pTarget.y + Math.sin(angle) * stopDist;
+
+          const chargeOrder: OrderState =
+            liveActor.template.concealChargeAlways ||
+            isPointInStorm(cx, cy, 'enemy', curState.zoneTokens)
+              ? liveActor.order
+              : 'engage';
+
+          const testCharger: OperativeInstance = { ...liveActor, order: chargeOrder };
+          const prev = computeFreeMovePreview(
+            testCharger,
+            cx,
+            cy,
+            'charge',
+            curState.killzone,
+            curState.operatives,
+            curState.zoneTokens,
+            0,
+            curState.enemy.equipment
+          );
+          if (prev.valid) {
+            curState = {
+              ...curState,
+              operatives: curState.operatives.map((o) =>
+                o.uid === liveActor.uid
+                  ? {
+                      ...o,
+                      x: prev.destX,
+                      y: prev.destY,
+                      ap: o.ap - 1,
+                      order: chargeOrder,
+                      hasChargedThisTurn: true,
+                    }
+                  : o
+              ),
+              battleLog: [
+                ...curState.battleLog,
+                `⚔️ 敌方【${liveActor.template.shortName}】咆哮冲锋至【${pTarget.template.shortName}】面前 (${prev.totalInches}")！`,
+              ],
+            };
+            curState = checkTriggersAfterMoveOrDoor(curState, liveActor.uid);
+            actionSummaries.push(`冲锋逼近【${pTarget.template.shortName}】`);
+            charged = true;
+            break;
+          }
+        }
+        if (charged) continue;
+      }
+    }
+
+    if (!liveActor.hasMovedThisActivation && !liveActor.hasChargedThisTurn) {
+      let goalX = 11.0;
+      let goalY = 15.0;
+
+      const closedDoor = curState.killzone.terrains.find(
+        (t) => t.trait === 'door' && !t.isOpen && t.y < 14
+      );
+      if (closedDoor && liveActor.y < 9.5 && !liveActor.template.canBreachWalls) {
+        goalX = closedDoor.x + closedDoor.width / 2;
+        goalY = closedDoor.y - 0.9;
+      } else {
+        const sortedObjs = [...curState.killzone.objectives].sort((a, b) => {
+          const ctrlA =
+            getObjectiveControlInfo(a, curState.operatives, curState.critOp.id)
+              .controlledBy === 'enemy'
+              ? 4
+              : 0;
+          const ctrlB =
+            getObjectiveControlInfo(b, curState.operatives, curState.critOp.id)
+              .controlledBy === 'enemy'
+              ? 4
+              : 0;
+          return (
+            distPoints(liveActor.x, liveActor.y, a.x, a.y) +
+            ctrlA -
+            (distPoints(liveActor.x, liveActor.y, b.x, b.y) + ctrlB)
+          );
+        });
+        if (sortedObjs[0]) {
+          goalX = sortedObjs[0].x;
+          goalY = sortedObjs[0].y - 0.8;
+        }
+      }
+
+      const dx = goalX - liveActor.x;
+      const dy = goalY - liveActor.y;
+      const totalD = Math.hypot(dx, dy);
+      if (totalD > 0.6) {
+        let moved = false;
+        const ratios = [1.0, 0.82, 0.65, 0.45];
+        const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7];
+
+        for (const rat of ratios) {
+          if (moved) break;
+          const stepLen = Math.min(liveActor.template.move - 0.2, totalD) * rat;
+          const baseAng = Math.atan2(dy, dx);
+          for (const ao of angleOffsets) {
+            const tx = liveActor.x + Math.cos(baseAng + ao) * stepLen;
+            const ty = liveActor.y + Math.sin(baseAng + ao) * stepLen;
+            const prev = computeFreeMovePreview(
+              liveActor,
+              tx,
+              ty,
+              'move',
+              curState.killzone,
+              curState.operatives,
+              curState.zoneTokens,
+              0,
+              curState.enemy.equipment
+            );
+            if (prev.valid) {
+              const smartOrder: OrderState =
+                curState.turningPoint === 1 && liveActor.ap <= 1 && prev.inCoverFromEnemies > 0
+                  ? 'conceal'
+                  : liveActor.template.weapons.some(
+                      (w) => w.type === 'ranged' && !w.rules.includes('silent')
+                    ) && liveActor.ap >= 2
+                  ? 'engage'
+                  : liveActor.order;
+
+              curState = {
+                ...curState,
+                operatives: curState.operatives.map((o) =>
+                  o.uid === liveActor.uid
+                    ? {
+                        ...o,
+                        x: prev.destX,
+                        y: prev.destY,
+                        ap: o.ap - 1,
+                        order: smartOrder,
+                        hasMovedThisActivation: true,
+                      }
+                    : o
+                ),
+              };
+              curState = checkTriggersAfterMoveOrDoor(curState, liveActor.uid);
+              actionSummaries.push(`推进 ${prev.totalInches}"`);
+              moved = true;
+              break;
+            }
+          }
+        }
+        if (moved) continue;
+      }
+    }
+
+    if (!liveActor.hasDashedThisActivation && !liveActor.hasChargedThisTurn) {
+      const targetObj = curState.killzone.objectives[1] || curState.killzone.objectives[0];
+      const ang = Math.atan2(targetObj.y - liveActor.y, targetObj.x - liveActor.x);
+      const tx = liveActor.x + Math.cos(ang) * 2.5;
+      const ty = liveActor.y + Math.sin(ang) * 2.5;
+      if (isValidStandingSpot(tx, ty, liveActor, curState.killzone, curState.operatives, false).ok) {
+        const prev = computeFreeMovePreview(
+          liveActor,
+          tx,
+          ty,
+          'dash',
+          curState.killzone,
+          curState.operatives,
+          curState.zoneTokens,
+          0,
+          curState.enemy.equipment
+        );
+        if (prev.valid) {
+          curState = {
+            ...curState,
+            operatives: curState.operatives.map((o) =>
+              o.uid === liveActor.uid
+                ? {
+                    ...o,
+                    x: prev.destX,
+                    y: prev.destY,
+                    ap: o.ap - 1,
+                    hasDashedThisActivation: true,
+                  }
+                : o
+            ),
+          };
+          curState = checkTriggersAfterMoveOrDoor(curState, liveActor.uid);
+          actionSummaries.push(`冲刺 ${prev.totalInches}"`);
+          continue;
+        }
+      }
+    }
+
+    break;
+  }
+
+  const bannerText =
+    actionSummaries.length > 0
+      ? `敌方【${actor.template.shortName}】：${actionSummaries.join(' → ')}`
+      : `敌方【${actor.template.shortName}】隐蔽待命`;
+
+  const advanced = advanceTurnAfterActivation(curState, actor.uid);
+  return {
+    ...advanced,
+    aiBanner: bannerText,
+  };
+}
+
+export function toggleHatchwayDoor(
+  state: GameState,
+  actorUid: string,
+  doorId: string
+): GameState {
+  const actor = state.operatives.find((o) => o.uid === actorUid);
+  if (!actor || actor.ap < 1) return state;
+
+  let doorName = '舱门';
+  let opened = true;
+  const nextTerrains = state.killzone.terrains.map((t) => {
+    if (t.id === doorId) {
+      doorName = t.name;
+      opened = !t.isOpen;
+      return { ...t, isOpen: opened };
+    }
+    return t;
+  });
+
+  const nextState: GameState = {
+    ...state,
+    killzone: {
+      ...state.killzone,
+      terrains: nextTerrains,
+    },
+    operatives: state.operatives.map((o) =>
+      o.uid === actorUid ? { ...o, ap: o.ap - 1 } : o
+    ),
+    battleLog: [
+      ...state.battleLog,
+      `🚪【${actor.template.shortName}】消耗 1AP ${opened ? '打开' : '关闭'}了【${doorName}】！`,
+    ],
+    stateVersion: state.stateVersion + 1,
+  };
+
+  return opened ? checkTriggersAfterMoveOrDoor(nextState, actorUid) : nextState;
+}
+
+export function performObjectiveMissionAction(
+  state: GameState,
+  actorUid: string,
+  objId: 'A' | 'B' | 'C'
+): GameState {
+  const actor = state.operatives.find((o) => o.uid === actorUid);
+  if (!actor || actor.ap < 1 || actor.template.isBeastOrDrone) return state;
+
+  const isPlayer = actor.side === 'player';
+  let nextPlayer = { ...state.player, score: { ...state.player.score } };
+  let nextEnemy = { ...state.enemy, score: { ...state.enemy.score } };
+  const logs = [...state.battleLog];
+
+  const nextObjs = state.killzone.objectives.map((obj) => {
+    if (obj.id !== objId) return obj;
+    if (state.critOp.id === 'secure') {
+      logs.push(`🚩【${actor.template.shortName}】稳固宣称了目标点 ${objId}！`);
+      return { ...obj, securedBy: actor.side };
+    }
+    if (state.critOp.id === 'loot') {
+      if (isPlayer && !obj.lootedThisTurnPlayer && nextPlayer.score.critVp < 6) {
+        nextPlayer.score.critVp += 1;
+        logs.push(`📦【${actor.template.shortName}】搜刮目标点 ${objId} 军火箱，立即获得 +1 VP！`);
+        return { ...obj, lootedThisTurnPlayer: true };
+      }
+      if (!isPlayer && !obj.lootedThisTurnEnemy && nextEnemy.score.critVp < 6) {
+        nextEnemy.score.critVp += 1;
+        logs.push(`📦 敌方【${actor.template.shortName}】搜刮目标点 ${objId}，敌方 +1 VP。`);
+        return { ...obj, lootedThisTurnEnemy: true };
+      }
+    }
+    if (state.critOp.id === 'transmission' || state.critOp.id === 'extraction') {
+      if (isPlayer && !obj.transmittedThisTurnPlayer && nextPlayer.score.critVp < 6) {
+        nextPlayer.score.critVp += 1;
+        logs.push(`📡【${actor.template.shortName}】完成目标点 ${objId} 信号/数据上传，立即获得 +1 VP！`);
+        return { ...obj, transmittedThisTurnPlayer: true };
+      }
+      if (!isPlayer && !obj.transmittedThisTurnEnemy && nextEnemy.score.critVp < 6) {
+        nextEnemy.score.critVp += 1;
+        logs.push(`📡 敌方【${actor.template.shortName}】在目标点 ${objId} 上传数据，敌方 +1 VP。`);
+        return { ...obj, transmittedThisTurnEnemy: true };
+      }
+    }
+    return obj;
+  });
+
+  return {
+    ...state,
+    player: nextPlayer,
+    enemy: nextEnemy,
+    killzone: {
+      ...state.killzone,
+      objectives: nextObjs,
+    },
+    operatives: state.operatives.map((o) =>
+      o.uid === actorUid ? { ...o, ap: o.ap - 1 } : o
+    ),
+    effects: [
+      ...state.effects,
+      makeEffect({
+        type: 'callout',
+        x: actor.x,
+        y: actor.y,
+        text: '📡 任务交互!',
+        color: '#69f0ae',
+      }),
+    ],
+    battleLog: logs.slice(-40),
+    stateVersion: state.stateVersion + 1,
+  };
+}
+
+export function performEquipmentAction(
+  state: GameState,
+  actorUid: string,
+  eqId: EquipmentId,
+  targetX: number,
+  targetY: number
+): GameState {
+  const actor = state.operatives.find((o) => o.uid === actorUid);
+  if (!actor || actor.ap < 1) return state;
+
+  const isPlayer = actor.side === 'player';
+  const team = isPlayer ? state.player : state.enemy;
+  if (!team.equipment.includes(eqId) || team.usedEquipmentIds.includes(eqId)) {
+    return state;
+  }
+
+  const nextTeam: TeamRuntimeState = {
+    ...team,
+    usedEquipmentIds: [...team.usedEquipmentIds, eqId],
+  };
+
+  let curState: GameState = {
+    ...state,
+    actionMode: 'idle',
+    player: isPlayer ? nextTeam : state.player,
+    enemy: !isPlayer ? nextTeam : state.enemy,
+    operatives: state.operatives.map((o) =>
+      o.uid === actorUid ? { ...o, ap: o.ap - 1 } : o
+    ),
+    stateVersion: state.stateVersion + 1,
+  };
+
+  if (eqId === 'eq_smoke_grenade') {
+    return {
+      ...curState,
+      zoneTokens: [
+        ...curState.zoneTokens,
+        {
+          id: `smoke_${Date.now()}`,
+          type: 'smoke',
+          owner: actor.side,
+          x: targetX,
+          y: targetY,
+          radius: 2.5,
+          label: '💨 战术浓烟',
+        },
+      ],
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'callout',
+          x: targetX,
+          y: targetY,
+          text: '💨 烟雾遮蔽生效!',
+          color: '#cfd8dc',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `💨【${actor.template.shortName}】投掷战术烟雾手雷，生成半径 2.5" 浓烟遮蔽区！`,
+      ],
+    };
+  }
+
+  if (eqId === 'eq_med_stimms') {
+    return {
+      ...curState,
+      operatives: curState.operatives.map((o) =>
+        o.uid === actorUid ? { ...o, hp: Math.min(o.maxHp, o.hp + 4) } : o
+      ),
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'heal',
+          x: actor.x,
+          y: actor.y,
+          text: '💉兴奋剂 +4HP',
+          color: '#69f0ae',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `💉【${actor.template.shortName}】注射战地复苏兴奋剂，恢复 4 点生命！`,
+      ],
+    };
+  }
+
+  if (eqId === 'eq_barricade') {
+    return {
+      ...curState,
+      killzone: {
+        ...curState.killzone,
+        terrains: [
+          ...curState.killzone.terrains,
+          {
+            id: `eq_bar_${Date.now()}`,
+            name: '便携防弹路障盾',
+            trait: 'light',
+            x: Math.max(0.8, Math.min(20.0, targetX - 0.9)),
+            y: Math.max(1.0, Math.min(28.5, targetY - 0.35)),
+            width: 1.8,
+            height: 0.7,
+            visualStyle: 'barricade',
+          },
+        ],
+      },
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'callout',
+          x: targetX,
+          y: targetY,
+          text: '🛡️ 轻掩体已架设!',
+          color: '#ffe082',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `🛡️【${actor.template.shortName}】原地架设【便携防弹路障盾】，提供永久轻掩体保护！`,
+      ],
+    };
+  }
+
+  if (eqId === 'eq_frag_pack') {
+    const victims = curState.operatives.filter(
+      (o) =>
+        o.side !== actor.side &&
+        o.hp > 0 &&
+        distPoints(o.x, o.y, targetX, targetY) <= 2.3
+    );
+    curState = {
+      ...curState,
+      operatives: curState.operatives.map((o) =>
+        o.uid === actorUid ? { ...o, order: 'engage' } : o
+      ),
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'explosion',
+          x: targetX,
+          y: targetY,
+          text: '💣 破片手雷!',
+          color: '#ff9800',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `💣【${actor.template.shortName}】投掷装备破片手雷，波及 ${victims.length} 名敌军！`,
+      ],
+    };
+    for (const v of victims) {
+      const dmg = 3 + Math.floor(Math.random() * 3);
+      curState = applyDamageToOperative(curState, v.uid, dmg, actor.uid).nextState;
+    }
+    return curState;
+  }
+
+  return curState;
+}
+
+export function performUniqueActionImmediate(
+  state: GameState,
+  actorUid: string,
+  actionId: string,
+  targetX: number,
+  targetY: number,
+  targetOpUid?: string
+): GameState {
+  const actor = state.operatives.find((o) => o.uid === actorUid);
+  if (!actor) return state;
+  const def = actor.template.uniqueActions.find((u) => u.id === actionId);
+  if (!def || actor.ap < def.apCost) return state;
+
+  let curState: GameState = {
+    ...state,
+    actionMode: 'idle',
+    selectedUniqueActionId: null,
+    stateVersion: state.stateVersion + 1,
+    operatives: state.operatives.map((o) =>
+      o.uid === actorUid
+        ? {
+            ...o,
+            ap: o.ap - def.apCost,
+            obscuredBuff: def.effectType === 'move_storm' ? true : o.obscuredBuff,
+            usedOnceTurnActions: def.oncePerTurn
+              ? [...o.usedOnceTurnActions, def.id]
+              : o.usedOnceTurnActions,
+            usedOnceBattleActions: def.oncePerBattle
+              ? [...o.usedOnceBattleActions, def.id]
+              : o.usedOnceBattleActions,
+          }
+        : o
+    ),
+  };
+
+  if (def.effectType === 'move_storm') {
+    const existing = curState.zoneTokens.find(
+      (z) => z.type === 'storm' && z.owner === actor.side
+    );
+    const nextTokens: BattlefieldZoneToken[] = existing
+      ? curState.zoneTokens.map((z) =>
+          z.id === existing.id ? { ...z, x: targetX, y: targetY } : z
+        )
+      : [
+          ...curState.zoneTokens,
+          {
+            id: `storm_${actor.side}`,
+            type: 'storm',
+            owner: actor.side,
+            x: targetX,
+            y: targetY,
+            radius: 6.0,
+            label: `${actor.side === 'player' ? '我方' : '敌方'}元素风暴 (6")`,
+          },
+        ];
+
+    return {
+      ...curState,
+      zoneTokens: nextTokens,
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'callout',
+          x: targetX,
+          y: targetY,
+          text: '❄️ 元素风暴降临!',
+          color: '#7fd8ff',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `❄️【${actor.template.shortName}】吟唱符文，将 6" 元素风暴召唤至 (${targetX.toFixed(
+          1
+        )}", ${targetY.toFixed(1)}")！`,
+      ],
+    };
+  }
+
+  if (def.effectType === 'place_mine') {
+    return {
+      ...curState,
+      zoneTokens: [
+        ...curState.zoneTokens,
+        {
+          id: `mine_${Date.now()}`,
+          type: 'haywire_mine',
+          owner: actor.side,
+          x: targetX,
+          y: targetY,
+          radius: 1.8,
+          label: '⚡电磁脉冲雷',
+        },
+      ],
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'callout',
+          x: targetX,
+          y: targetY,
+          text: '⚡ 已布设电磁雷',
+          color: '#ffb74d',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `💣【${actor.template.shortName}】在 (${targetX.toFixed(1)}", ${targetY.toFixed(
+          1
+        )}") 埋设了感应电磁雷！`,
+      ],
+    };
+  }
+
+  if (def.effectType === 'place_contagion') {
+    const filtered = curState.zoneTokens.filter(
+      (z) => !(z.type === 'contagion' && z.owner === actor.side)
+    );
+    const healedOps = curState.operatives.map((o) =>
+      o.side === actor.side && o.hp > 0 && distPoints(o.x, o.y, targetX, targetY) <= 3.5
+        ? { ...o, hp: Math.min(o.maxHp, o.hp + 3) }
+        : o
+    );
+    return {
+      ...curState,
+      operatives: healedOps,
+      zoneTokens: [
+        ...filtered,
+        {
+          id: `contagion_${actor.side}`,
+          type: 'contagion',
+          owner: actor.side,
+          x: targetX,
+          y: targetY,
+          radius: 3.5,
+          label: '☣️ 腐蝇毒云',
+        },
+      ],
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'heal',
+          x: targetX,
+          y: targetY,
+          text: '☣️ 腐蝇毒雾 +3HP',
+          color: '#a6db5c',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `☣️【${actor.template.shortName}】唤起腐蝇毒云笼罩战场，雾内友军恢复生命并获遮蔽！`,
+      ],
+    };
+  }
+
+  if (def.effectType === 'heal_ally' || def.effectType === 'buff_ally') {
+    const ally =
+      curState.operatives.find((o) => o.uid === targetOpUid) ||
+      curState.operatives.find(
+        (o) =>
+          o.side === actor.side && o.hp > 0 && distPoints(o.x, o.y, targetX, targetY) <= 1.5
+      ) ||
+      actor;
+    const healAmt = def.effectType === 'heal_ally' ? 4 : 2;
+    return {
+      ...curState,
+      operatives: curState.operatives.map((o) =>
+        o.uid === ally.uid
+          ? {
+              ...o,
+              hp: Math.min(o.maxHp, o.hp + healAmt),
+              aplModifier: 0,
+              obscuredBuff: def.effectType === 'buff_ally' ? true : o.obscuredBuff,
+            }
+          : o
+      ),
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'heal',
+          x: ally.x,
+          y: ally.y,
+          text: `+${healAmt} HP${def.effectType === 'buff_ally' ? ' & 凛冬遮蔽' : ''}`,
+          color: '#69f0ae',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `💚【${actor.template.shortName}】对【${ally.template.shortName}】施放【${def.name}】，恢复 ${healAmt} 点生命！`,
+      ],
+    };
+  }
+
+  if (def.effectType === 'scan_enemy' || def.effectType === 'markerlight') {
+    const enemyTarget =
+      curState.operatives.find((o) => o.uid === targetOpUid) ||
+      curState.operatives.find(
+        (o) =>
+          o.side !== actor.side && o.hp > 0 && distPoints(o.x, o.y, targetX, targetY) <= 1.8
+      );
+    if (!enemyTarget) return state;
+
+    return {
+      ...curState,
+      operatives: curState.operatives.map((o) =>
+        o.uid === enemyTarget.uid
+          ? {
+              ...o,
+              omnispexScanned: def.effectType === 'scan_enemy' ? true : o.omnispexScanned,
+              markerlights:
+                def.effectType === 'markerlight' ? o.markerlights + 2 : o.markerlights,
+            }
+          : o
+      ),
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'beam',
+          x: actor.x,
+          y: actor.y,
+          targetX: enemyTarget.x,
+          targetY: enemyTarget.y,
+          color: '#4be8ff',
+        }),
+        makeEffect({
+          type: 'callout',
+          x: enemyTarget.x,
+          y: enemyTarget.y,
+          text: def.effectType === 'markerlight' ? '🎯 标记光束 +2!' : '👁️ 掩体破除!',
+          color: '#4be8ff',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `🎯【${actor.template.shortName}】使用【${def.name}】锁定【${enemyTarget.template.shortName}】！`,
+      ],
+    };
+  }
+
+  if (def.effectType === 'aoe_attack') {
+    const victims = curState.operatives.filter(
+      (o) => o.side !== actor.side && o.hp > 0 && distPoints(o.x, o.y, targetX, targetY) <= 2.4
+    );
+    curState = {
+      ...curState,
+      operatives: curState.operatives.map((o) =>
+        o.uid === actorUid ? { ...o, order: 'engage' } : o
+      ),
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'explosion',
+          x: targetX,
+          y: targetY,
+          text: '💥 高爆破片!',
+          color: '#ff9100',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `💣【${actor.template.shortName}】投掷高爆破片雷，波及 ${victims.length} 名敌军！`,
+      ],
+    };
+    for (const v of victims) {
+      const dmg = 3 + Math.floor(Math.random() * 3);
+      curState = applyDamageToOperative(curState, v.uid, dmg, actor.uid).nextState;
+    }
+    return curState;
+  }
+
+  if (def.effectType === 'squig_boom') {
+    const victims = curState.operatives.filter(
+      (o) => o.uid !== actor.uid && o.hp > 0 && distPoints(o.x, o.y, actor.x, actor.y) <= 2.8
+    );
+    curState = {
+      ...curState,
+      effects: [
+        ...curState.effects,
+        makeEffect({
+          type: 'explosion',
+          x: actor.x,
+          y: actor.y,
+          text: '💥 WAAAGH BOOM!!',
+          color: '#ff3d00',
+        }),
+      ],
+      battleLog: [
+        ...curState.battleLog,
+        `💥【炸弹史奎格】轰然自爆！炸飞周围 ${victims.length} 个目标！`,
+      ],
+    };
+    for (const v of victims) {
+      const dmg = 6 + Math.floor(Math.random() * 4);
+      curState = applyDamageToOperative(curState, v.uid, dmg, actor.uid).nextState;
+    }
+    curState = applyDamageToOperative(curState, actor.uid, 99).nextState;
+    return curState;
+  }
+
+  return curState;
+}
