@@ -2612,3 +2612,70 @@ button:disabled {
   cursor: wait;
   transform: none;
 }
+
+/* ==================== OPENING DEPLOYMENT STRIP & GAME OVER EXPLANATION ==================== */
+.deployment-phase-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(90deg, #1b3652 0%, #243b4a 100%);
+  border-bottom: 2.5px solid #6ec6ff;
+  padding: 7px 12px;
+}
+
+.gameover-top-banner {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(90deg, #4f1d21 0%, #2b2233 100%);
+  color: #fff3db;
+  border-bottom: 2.5px solid #ffd54f;
+  padding: 7px 12px;
+  font-size: 12.5px;
+}
+
+.gameover-reason-banner {
+  background: #232a35;
+  color: #f4efe0;
+  border: 2.5px solid #14181f;
+  border-left: 5px solid #ffd54f;
+  border-radius: 7px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+}
+
+.gameover-reason-tag {
+  font-size: 13px;
+  font-weight: 900;
+  color: #ffe07d;
+  margin-bottom: 4px;
+}
+
+.gameover-reason-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #dce6f5;
+}
+
+.vp-breakdown-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  margin-top: 4px;
+}
+
+.vp-survivors-line {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.22);
+  font-weight: 800;
+  color: #fff3c4;
+}

@@ -13,14 +13,19 @@ import {
   applyDamageToOperative,
   checkTriggersAfterMoveOrDoor,
   commitStrategyPhaseToFirefight,
+  confirmDeploymentPhase,
   confirmInitiativeChoice,
+  cycleDeploymentFormation,
   executeSingleAiActivation,
+  finalizeBattle,
   getTotalVp,
   makeEffect,
   passCounteractWindow,
   performEquipmentAction,
   performObjectiveMissionAction,
   performUniqueActionImmediate,
+  repositionDeploymentOperative,
+  resolvePostActionLifecycle,
   rollInitiativeDice,
   toggleHatchwayDoor,
 } from './engine/gameLogic';
@@ -66,6 +71,7 @@ export function App() {
   const [showCodex, setShowCodex] = useState(false);
   const [showInteractTray, setShowInteractTray] = useState(false);
   const [showSquadDrawer, setShowSquadDrawer] = useState(false);
+  const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
 
   const lastPushedVersionRef = useRef<number>(0);
@@ -152,6 +158,39 @@ export function App() {
     return () => clearTimeout(timer);
   }, [gameState]);
 
+  // Defensive Lifecycle Watchdog: guarantee zero soft-lock if all units on a side die or selected unit has 0 HP
+  useEffect(() => {
+    if (!gameState) return;
+    if (
+      gameState.screen !== 'battle' ||
+      gameState.phase !== 'firefight' ||
+      gameState.shootingModal ||
+      gameState.meleeModal
+    ) {
+      return;
+    }
+    const aliveP = gameState.operatives.filter(
+      (o) => o.side === 'player' && o.hp > 0
+    ).length;
+    const aliveE = gameState.operatives.filter(
+      (o) => o.side === 'enemy' && o.hp > 0
+    ).length;
+    const sel = gameState.operatives.find(
+      (o) => o.uid === gameState.selectedOperativeId
+    );
+    if (aliveP === 0 || aliveE === 0) {
+      setGameState((prev) =>
+        prev && prev.screen === 'battle' ? finalizeBattle(prev) : prev
+      );
+    } else if (sel && sel.hp <= 0) {
+      setGameState((prev) =>
+        prev && prev.screen === 'battle'
+          ? resolvePostActionLifecycle(prev, sel.uid)
+          : prev
+      );
+    }
+  }, [gameState]);
+
   // Advance tutorial step helper
   const markTutorialStep = (st: GameState, stepDone: number): GameState => {
     if (!st.tutorial?.active) return st;
@@ -175,6 +214,18 @@ export function App() {
       if (!prev) return prev;
       const op = prev.operatives.find((o) => o.uid === uid);
       if (!op || op.hp <= 0) return prev;
+
+      if (prev.phase === 'deployment') {
+        const deployer = prev.deployingSide ?? 'player';
+        if (op.side === deployer) {
+          return {
+            ...prev,
+            selectedOperativeId: uid,
+            actionMode: 'idle',
+          };
+        }
+        return { ...prev, inspectOperativeId: uid };
+      }
 
       if (prev.phase === 'strategy') {
         return { ...prev, inspectOperativeId: uid };
@@ -217,6 +268,7 @@ export function App() {
       );
       const midActivation =
         currentOp &&
+        currentOp.hp > 0 &&
         currentOp.side === prev.activeTurnSide &&
         !currentOp.activatedThisTurn &&
         currentOp.ap < currentOp.maxAp;
@@ -244,11 +296,18 @@ export function App() {
     setGameState((prev) => {
       if (!prev || !prev.selectedOperativeId) return prev;
       const op = prev.operatives.find((o) => o.uid === prev.selectedOperativeId);
-      if (!op || op.side !== prev.activeTurnSide) return prev;
-      if (op.activatedThisTurn && !op.isCounteracting) return prev;
+      if (!op || op.hp <= 0) return prev;
+
+      if (prev.phase === 'deployment') {
+        const deployer = prev.deployingSide ?? 'player';
+        if (op.side !== deployer) return prev;
+      } else {
+        if (op.side !== prev.activeTurnSide) return prev;
+        if (op.activatedThisTurn && !op.isCounteracting) return prev;
+      }
 
       const nextOrder: OrderState = op.order === 'engage' ? 'conceal' : 'engage';
-      const updated = markTutorialStep(prev, 2);
+      const updated = prev.phase === 'deployment' ? prev : markTutorialStep(prev, 2);
       return {
         ...updated,
         stateVersion: updated.stateVersion + 1,
@@ -321,12 +380,7 @@ export function App() {
       };
 
       nextState = checkTriggersAfterMoveOrDoor(nextState, op.uid);
-      // If Counteracting, 1AP spent automatically finishes the Counteract window!
-      const afterOp = nextState.operatives.find((o) => o.uid === op.uid);
-      if (nextState.isCounteractWindow && afterOp && afterOp.ap <= 0) {
-        return advanceTurnAfterActivation(nextState, op.uid, true);
-      }
-      return nextState;
+      return resolvePostActionLifecycle(nextState, op.uid);
     });
   };
 
@@ -699,25 +753,7 @@ export function App() {
         }
       }
 
-      if (seq.resumeAiActorId) {
-        if (cur.isCounteractWindow) {
-          return advanceTurnAfterActivation(cur, seq.resumeAiActorId, true);
-        }
-        const aiOp = cur.operatives.find((o) => o.uid === seq.resumeAiActorId);
-        if (!aiOp || aiOp.hp <= 0 || aiOp.ap <= 0) {
-          return advanceTurnAfterActivation(cur, seq.resumeAiActorId);
-        }
-        return {
-          ...cur,
-          activeTurnSide: 'enemy',
-          selectedOperativeId: seq.resumeAiActorId,
-        };
-      }
-
-      if (cur.isCounteractWindow) {
-        return advanceTurnAfterActivation(cur, attacker.uid, true);
-      }
-      return cur;
+      return resolvePostActionLifecycle(cur, attacker.uid, seq.resumeAiActorId);
     });
   };
 
@@ -944,25 +980,7 @@ export function App() {
         cur = applyDamageToOperative(cur, attacker.uid, atkDmg, defender.uid).nextState;
       }
 
-      if (duel.resumeAiActorId) {
-        if (cur.isCounteractWindow) {
-          return advanceTurnAfterActivation(cur, duel.resumeAiActorId, true);
-        }
-        const aiOp = cur.operatives.find((o) => o.uid === duel.resumeAiActorId);
-        if (!aiOp || aiOp.hp <= 0 || aiOp.ap <= 0) {
-          return advanceTurnAfterActivation(cur, duel.resumeAiActorId);
-        }
-        return {
-          ...cur,
-          activeTurnSide: 'enemy',
-          selectedOperativeId: duel.resumeAiActorId,
-        };
-      }
-
-      if (cur.isCounteractWindow) {
-        return advanceTurnAfterActivation(cur, attacker.uid, true);
-      }
-      return cur;
+      return resolvePostActionLifecycle(cur, attacker.uid, duel.resumeAiActorId);
     });
   };
 
@@ -1031,6 +1049,7 @@ export function App() {
       <SetupScreen
         onStartBattleState={(st) => {
           lastPushedVersionRef.current = st.stateVersion;
+          setMinimizeGameOverModal(false);
           setGameState(st);
         }}
       />
@@ -1213,15 +1232,26 @@ export function App() {
 
           <div className="score-turn-center">
             <div className="tp-label">
-              第 {gameState.turningPoint} / 4 轮 ·{' '}
-              {gameState.phase === 'strategy' ? '战略阶段' : '交火阶段'}
+              {gameState.screen === 'gameover'
+                ? '🏁 战役已结束'
+                : gameState.phase === 'deployment'
+                ? '战前准备 · 开局部署'
+                : `第 ${gameState.turningPoint} / 4 轮 · ${
+                    gameState.phase === 'strategy' ? '战略阶段' : '交火阶段'
+                  }`}
             </div>
             <div
               className={`turn-who ${
                 gameState.activeTurnSide === 'player' ? 'p-turn' : 'e-turn'
               }`}
             >
-              {gameState.phase === 'strategy'
+              {gameState.screen === 'gameover'
+                ? '终局结算完毕'
+                : gameState.phase === 'deployment'
+                ? (gameState.deployingSide ?? 'player') === 'player'
+                  ? '📍 蓝方自由调整站位'
+                  : '📍 红方自由调整站位'
+                : gameState.phase === 'strategy'
                 ? '战前部署团策与风暴'
                 : gameState.isCounteractWindow
                 ? '⚡ 反制行动窗口 (1AP)'
@@ -1279,12 +1309,40 @@ export function App() {
         </div>
       </header>
 
+      {/* MINIMIZED GAME OVER STICKY BANNER WHEN INSPECTING FINAL BOARD */}
+      {gameState.screen === 'gameover' && minimizeGameOverModal && (
+        <div className="gameover-top-banner">
+          <span>
+            🏁 <strong>本场对局已结束：</strong>
+            {gameState.gameOverSummary}
+          </span>
+          <div className="strat-btns-right">
+            <button
+              type="button"
+              className="ploy-cast-btn"
+              onClick={() => setMinimizeGameOverModal(false)}
+            >
+              📊 查看终局战报详情
+            </button>
+            <button
+              type="button"
+              className="cream-rivet-btn"
+              onClick={() => setGameState(null)}
+            >
+              ↺ 返回军备室
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* GUIDED TUTORIAL STEP BANNER */}
-      {gameState.tutorial?.active && (
+      {gameState.tutorial?.active && gameState.screen === 'battle' && (
         <div className="tutorial-step-banner">
           <span>
             🎓 <strong>实战教学 ({gameState.tutorial.completedSteps.length}/3)：</strong>
-            {gameState.phase === 'strategy'
+            {gameState.phase === 'deployment'
+              ? '开局准备【自由布阵】：可点选下方我方特工，再点击地图底线蓝色 4" 部署区调整开局位置，满意后点击右侧【✅ 确认部署】！'
+              : gameState.phase === 'strategy'
               ? '第0步【战略阶段】：可先点击下方开启战略团策或移动 6" 元素风暴，再点击右侧【⚔️ 开始交火阶段】！'
               : !gameState.tutorial.completedSteps.includes(1)
               ? '第1课【无网格自由走位】：点击下方黄色【移动】，在 7" 绿圈内拖动标尺走到掩体或风暴圈内落脚！'
@@ -1306,8 +1364,60 @@ export function App() {
         </div>
       )}
 
+      {/* OPENING DEPLOYMENT PHASE CONTROL STRIP */}
+      {gameState.phase === 'deployment' && gameState.screen === 'battle' && (
+        <div className="deployment-phase-bar">
+          <div className="strat-info-left">
+            <strong>
+              📍 开局棋子部署阶段（
+              {(gameState.deployingSide ?? 'player') === 'player'
+                ? '蓝方底线 4" 部署区'
+                : '红方底线 4" 部署区'}
+              ）
+            </strong>
+            <span className="strat-hint">
+              点选任意本方特工 → 点击地图高亮 4" 部署区空地自由摆放位置；右下按钮可修改该特工开局【▼隐蔽 / ▲交战】状态！
+            </span>
+          </div>
+
+          <div className="strat-btns-right">
+            <button
+              id="cycle-formation-btn"
+              type="button"
+              className="cream-rivet-btn"
+              onClick={() => {
+                sfx.playMove();
+                setGameState((p) =>
+                  p
+                    ? cycleDeploymentFormation(p, p.deployingSide ?? 'player')
+                    : p
+                );
+              }}
+            >
+              🔄 切换推荐阵型
+            </button>
+
+            <button
+              id="confirm-deployment-btn"
+              type="button"
+              className="ploy-cast-btn start-firefight-btn"
+              onClick={() => {
+                sfx.playStormOrBuff();
+                setGameState((p) => (p ? confirmDeploymentPhase(p) : p));
+              }}
+            >
+              ✅{' '}
+              {gameState.mode === 'pvp' &&
+              (gameState.deployingSide ?? 'player') === 'player'
+                ? '蓝方部署完毕 → 轮到红方'
+                : '确认部署 · 投先攻骰开战 ▸'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* STRATEGY PHASE ACTION STRIP (TP 1..4) */}
-      {gameState.phase === 'strategy' && (
+      {gameState.phase === 'strategy' && gameState.screen === 'battle' && (
         <div className="strategy-phase-bar">
           <div className="strat-info-left">
             <strong>
@@ -1541,6 +1651,15 @@ export function App() {
             onCommitMove={handleCommitMove}
             onSelectShootTarget={handleSelectShootTarget}
             onSelectFightTarget={handleSelectFightTarget}
+            onRepositionDeploymentAt={(x, y) => {
+              if (!activeOp) return;
+              sfx.playMove();
+              setGameState((prev) =>
+                prev
+                  ? repositionDeploymentOperative(prev, activeOp.uid, x, y)
+                  : prev
+              );
+            }}
             onCommitUniqueActionAt={(x, y, targetUid) => {
               if (!activeOp || !gameState.selectedUniqueActionId) return;
               sfx.playStormOrBuff();
@@ -1557,7 +1676,7 @@ export function App() {
                   ),
                   2
                 );
-                return next;
+                return resolvePostActionLifecycle(next, activeOp.uid);
               });
             }}
             onCommitEquipmentAt={(x, y) => {
@@ -1570,14 +1689,14 @@ export function App() {
               };
               const eqId = eqMap[gameState.actionMode];
               if (!eqId) return;
-              setGameState((prev) =>
-                prev
-                  ? markTutorialStep(
-                      performEquipmentAction(prev, activeOp.uid, eqId, x, y),
-                      2
-                    )
-                  : prev
-              );
+              setGameState((prev) => {
+                if (!prev) return prev;
+                const next = markTutorialStep(
+                  performEquipmentAction(prev, activeOp.uid, eqId, x, y),
+                  2
+                );
+                return resolvePostActionLifecycle(next, activeOp.uid);
+              });
             }}
             onCommitStrategyStormAt={(x, y) => {
               sfx.playStormOrBuff();
@@ -1627,6 +1746,8 @@ export function App() {
             <div className="coach-live-box">
               <div className="side-panel-title">🎓 桌面过渡实时教练</div>
               <p className="coach-tip-text">
+                {gameState.phase === 'deployment' &&
+                  '📍 桌面开局【部署阶段】：双方在各自底线 4" 部署区内自由摆放棋子并决定每名特工开局是▼隐蔽推进还是▲交战架枪！'}
                 {gameState.phase === 'strategy' &&
                   '🏴 桌面每轮先进行【战略阶段】：投先攻骰、获 CP、释放战略团策或部署狼群元素风暴，再进入交替激活的交火阶段。'}
                 {gameState.phase === 'firefight' &&
@@ -1804,10 +1925,13 @@ export function App() {
                     setShowInteractTray(false);
                     setGameState((p) =>
                       p
-                        ? performObjectiveMissionAction(
-                            p,
-                            activeOp.uid,
-                            nearbyControllableObj.id
+                        ? resolvePostActionLifecycle(
+                            performObjectiveMissionAction(
+                              p,
+                              activeOp.uid,
+                              nearbyControllableObj.id
+                            ),
+                            activeOp.uid
                           )
                         : p
                     );
@@ -1828,7 +1952,12 @@ export function App() {
                     sfx.playClick();
                     setShowInteractTray(false);
                     setGameState((p) =>
-                      p ? toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id) : p
+                      p
+                        ? resolvePostActionLifecycle(
+                            toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id),
+                            activeOp.uid
+                          )
+                        : p
                     );
                   }}
                 >
@@ -1854,12 +1983,15 @@ export function App() {
                         sfx.playExplosion();
                         setGameState((p) =>
                           p
-                            ? performUniqueActionImmediate(
-                                p,
-                                activeOp.uid,
-                                ua.id,
-                                activeOp.x,
-                                activeOp.y
+                            ? resolvePostActionLifecycle(
+                                performUniqueActionImmediate(
+                                  p,
+                                  activeOp.uid,
+                                  ua.id,
+                                  activeOp.x,
+                                  activeOp.y
+                                ),
+                                activeOp.uid
                               )
                             : p
                         );
@@ -1949,12 +2081,15 @@ export function App() {
                       setShowInteractTray(false);
                       setGameState((p) =>
                         p
-                          ? performEquipmentAction(
-                              p,
-                              activeOp.uid,
-                              'eq_med_stimms',
-                              activeOp.x,
-                              activeOp.y
+                          ? resolvePostActionLifecycle(
+                              performEquipmentAction(
+                                p,
+                                activeOp.uid,
+                                'eq_med_stimms',
+                                activeOp.x,
+                                activeOp.y
+                              ),
+                              activeOp.uid
                             )
                           : p
                       );
@@ -2002,6 +2137,9 @@ export function App() {
                   </div>
                   <div className="hud-unit-sub">
                     移 {activeOp.template.move}" · 甲 {activeOp.template.save}+
+                    {gameState.phase === 'deployment'
+                      ? ` · 坐标(${activeOp.x.toFixed(1)}", ${activeOp.y.toFixed(1)}")`
+                      : ''}
                   </div>
                 </div>
               </button>
@@ -2031,7 +2169,12 @@ export function App() {
                 className={`cream-rivet-btn order-switch-btn ${
                   activeOp.order === 'engage' ? 'eng' : 'con'
                 }`}
-                disabled={!canActWithSelected}
+                disabled={
+                  gameState.phase === 'deployment'
+                    ? activeOp.side !== (gameState.deployingSide ?? 'player') ||
+                      !canControlActiveSide
+                    : !canActWithSelected
+                }
                 onClick={handleToggleOrder}
               >
                 {activeOp.order === 'engage' ? '▲ 交战' : '▼ 隐蔽'}
@@ -2039,7 +2182,9 @@ export function App() {
             </>
           ) : (
             <div className="no-unit-prompt">
-              {gameState.phase === 'strategy'
+              {gameState.phase === 'deployment'
+                ? '请点击本方特工并在底线 4" 部署区内摆放位置'
+                : gameState.phase === 'strategy'
                 ? '请点击上方【⚔️ 开始交火阶段】展开行动'
                 : '请点击战场上未激活的我方特工'}
             </div>
@@ -2368,8 +2513,8 @@ export function App() {
 
       {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
 
-      {/* GAME OVER VICTORY SUMMARY MODAL */}
-      {gameState.screen === 'gameover' && (
+      {/* GAME OVER VICTORY SUMMARY MODAL WITH EXPLICIT END-REASON EXPLANATION */}
+      {gameState.screen === 'gameover' && !minimizeGameOverModal && (
         <div className="kt-modal-backdrop">
           <div
             className="kt-parchment-modal"
@@ -2377,60 +2522,109 @@ export function App() {
             aria-label="战役终局战报"
           >
             <div className="kt-winged-skull">🪽 💀 🪽</div>
-            <div className="kt-crimson-banner">
+            <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
               <span className="kt-rivet-dot" />
-              <span>🏆 战役结算 · BATTLE REPORT</span>
+              <span>🏆 战役结束结算说明 · BATTLE REPORT</span>
               <span className="kt-rivet-dot" />
+            </div>
+
+            <div className="gameover-reason-banner">
+              <div className="gameover-reason-tag">
+                {gameState.gameOverReason === 'wipeout_enemy'
+                  ? '⚔️ 终局触发原因：敌方小队全员阵亡（战场清剿提前结束）'
+                  : gameState.gameOverReason === 'wipeout_player'
+                  ? '💀 终局触发原因：我方小队全员阵亡（部队覆灭提前结束）'
+                  : gameState.gameOverReason === 'mutual_wipeout'
+                  ? '💥 终局触发原因：双方最后一名特工同归于尽'
+                  : '⏱️ 终局触发原因：全部 4 个转折点交火与占点任务完成'}
+              </div>
+              <p className="gameover-reason-desc">
+                {gameState.gameOverSummary}
+              </p>
             </div>
 
             <h2 className="gameover-headline">
               {getTotalVp(gameState.player) > getTotalVp(gameState.enemy)
-                ? '帝皇见证 —— 蓝方杀戮小队获胜！'
+                ? '🏆 帝皇见证 —— 蓝方杀戮小队获胜！'
                 : getTotalVp(gameState.player) < getTotalVp(gameState.enemy)
-                ? '血战终局 —— 红方杀戮小队获胜！'
-                : '势均力敌 —— 惨烈平局！'}
+                ? '🩸 血战终局 —— 红方杀戮小队获胜！'
+                : '⚖️ 势均力敌 —— 惨烈平局！'}
             </h2>
 
             <div className="vp-summary-grid">
               <div className="vp-side-card player">
                 <div className="vp-side-head">
-                  蓝方 · {gameState.player.roster.name}
+                  🔵 蓝方 · {gameState.player.roster.name.split(' · ')[0]}
                 </div>
                 <div className="vp-big">{getTotalVp(gameState.player)} VP</div>
-                <div className="vp-detail-line">
-                  主任务 {gameState.player.score.critVp} · 战术卡{' '}
-                  {gameState.player.score.tacVp} · 歼灭{' '}
-                  {gameState.player.score.killVp} · 主攻奖励 +
-                  {gameState.player.score.primaryBonusVp}
+                <div className="vp-breakdown-rows">
+                  <div>🚩 主任务占点：{gameState.player.score.critVp} / 6</div>
+                  <div>🃏 战术卡暗牌：{gameState.player.score.tacVp} / 6</div>
+                  <div>💀 歼灭击杀分：{gameState.player.score.killVp} / 6</div>
+                  <div>
+                    ⭐ 主攻暗牌奖励 (+50%)：+
+                    {gameState.player.score.primaryBonusVp}
+                  </div>
+                  <div className="vp-survivors-line">
+                    终局存活：
+                    {
+                      gameState.operatives.filter(
+                        (o) => o.side === 'player' && o.hp > 0
+                      ).length
+                    }{' '}
+                    / {gameState.player.startingOperatives} 人
+                  </div>
                 </div>
               </div>
 
               <div className="vp-side-card enemy">
                 <div className="vp-side-head">
-                  红方 · {gameState.enemy.roster.name}
+                  🔴 红方 · {gameState.enemy.roster.name.split(' · ')[0]}
                 </div>
                 <div className="vp-big">{getTotalVp(gameState.enemy)} VP</div>
-                <div className="vp-detail-line">
-                  主任务 {gameState.enemy.score.critVp} · 战术卡{' '}
-                  {gameState.enemy.score.tacVp} · 歼灭{' '}
-                  {gameState.enemy.score.killVp} · 主攻奖励 +
-                  {gameState.enemy.score.primaryBonusVp}
+                <div className="vp-breakdown-rows">
+                  <div>🚩 主任务占点：{gameState.enemy.score.critVp} / 6</div>
+                  <div>🃏 战术卡暗牌：{gameState.enemy.score.tacVp} / 6</div>
+                  <div>💀 歼灭击杀分：{gameState.enemy.score.killVp} / 6</div>
+                  <div>
+                    ⭐ 主攻暗牌奖励 (+50%)：+
+                    {gameState.enemy.score.primaryBonusVp}
+                  </div>
+                  <div className="vp-survivors-line">
+                    终局存活：
+                    {
+                      gameState.operatives.filter(
+                        (o) => o.side === 'enemy' && o.hp > 0
+                      ).length
+                    }{' '}
+                    / {gameState.enemy.startingOperatives} 人
+                  </div>
                 </div>
               </div>
             </div>
 
             <div className="kt-coach-note" style={{ marginBottom: 14 }}>
-              🎓 <strong>桌面进阶复盘：</strong>在实体战锤 Kill Team 对局中，同样通过 4 个转折点围绕【主任务 + 战术卡 + 歼灭 + 主攻暗牌 = 21VP】决出胜负。尝试切换不同杀戮区地图（如绞架暗渊舱室战）或太空野狼双编制体验截然不同的推进节奏吧！
+              🎓 <strong>桌面胜负结算规则说明：</strong>战锤 Kill Team 标准对局在<strong>完成第 4 转折点</strong>或<strong>任意一方全员阵亡</strong>时立即结束；双方亮出开局暗选的主攻方向（获得对应分项 50% 向上取整奖励，最高 +3VP），最终由<strong>总胜利点 (VP) 更高的一方获胜</strong>！
             </div>
 
-            <button
-              id="gameover-return-setup-btn"
-              type="button"
-              className="kt-yellow-cta"
-              onClick={() => setGameState(null)}
-            >
-              <span>🛡️ 返回军备室 · 重新选择队伍与任务</span>
-            </button>
+            <div className="stage-btn-pair">
+              <button
+                id="gameover-inspect-board-btn"
+                type="button"
+                className="cream-rivet-btn cancel-half-btn"
+                onClick={() => setMinimizeGameOverModal(true)}
+              >
+                🗺️ 查看终局战场
+              </button>
+              <button
+                id="gameover-return-setup-btn"
+                type="button"
+                className="kt-yellow-cta"
+                onClick={() => setGameState(null)}
+              >
+                <span>🛡️ 返回军备室 · 开启新战役</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

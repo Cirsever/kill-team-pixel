@@ -5,6 +5,7 @@ import type {
   EquipmentId,
   FloatingEffect,
   GameMode,
+  GameOverReason,
   GameState,
   KillzoneMap,
   OperativeInstance,
@@ -253,7 +254,9 @@ export function createInitialGameState(params: {
       ? { active: true, step: 1, completedSteps: [] }
       : undefined,
     turningPoint: 1,
-    phase: 'strategy',
+    phase: 'deployment',
+    deployingSide: 'player',
+    deploymentPresetIndex: 0,
     strategyInfo: {
       rolled: false,
       decided: false,
@@ -282,11 +285,218 @@ export function createInitialGameState(params: {
     meleeModal: null,
     inspectOperativeId: null,
     battleLog: [
-      `📜 第 1 / 4 转折点开启！杀戮区：${clonedKillzone.name}｜主任务：${critOp.name}`,
-      `🎲 请投掷开局先攻骰决定本轮先后手顺序！`,
+      `📜 战役载入完毕！杀戮区：${clonedKillzone.name}｜主任务：${critOp.name}`,
+      `📍【开局部署阶段】：点击任意我方特工，再点击下方蓝色 4" 部署区即可自由调整站位（右下可改初始隐蔽/交战命令），确认后开始先攻投骰！`,
     ],
     aiBanner: null,
     effects: [],
+  };
+}
+
+// ==================== INTERACTIVE OPENING DEPLOYMENT PHASE ====================
+
+export function resolveDropZoneSpot(
+  state: GameState,
+  op: OperativeInstance,
+  rawX: number,
+  rawY: number
+): { ok: boolean; x: number; y: number; reason?: string } {
+  const isPlayer = op.side === 'player';
+  const minY = isPlayer ? 26.05 : 0.75;
+  const maxY = isPlayer ? 29.25 : 3.95;
+  const minX = state.killzone.id === 'fenris_rig' ? 2.7 : 1.1;
+  const maxX =
+    state.killzone.boardWidth - (state.killzone.id === 'fenris_rig' ? 2.7 : 1.1);
+
+  if (isPlayer && rawY < 25.3) {
+    return {
+      ok: false,
+      x: rawX,
+      y: rawY,
+      reason: '超出蓝方底线 4" 部署区 (26"–30")',
+    };
+  }
+  if (!isPlayer && rawY > 4.7) {
+    return {
+      ok: false,
+      x: rawX,
+      y: rawY,
+      reason: '超出红方底线 4" 部署区 (0"–4")',
+    };
+  }
+
+  const clampedX = Math.max(minX, Math.min(maxX, rawX));
+  const clampedY = Math.max(minY, Math.min(maxY, rawY));
+
+  const otherOps = state.operatives.filter((o) => o.uid !== op.uid && o.hp > 0);
+  const radii = [0, 0.55, 1.05, 1.55, 2.1];
+  const angles = [0, Math.PI, Math.PI / 2, -Math.PI / 2, 0.6, -0.6, 2.5, -2.5];
+
+  for (const r of radii) {
+    const testAngles = r === 0 ? [0] : angles;
+    for (const a of testAngles) {
+      const tx = Math.round(Math.max(minX, Math.min(maxX, clampedX + Math.cos(a) * r)) * 10) / 10;
+      const ty = Math.round(Math.max(minY, Math.min(maxY, clampedY + Math.sin(a) * r)) * 10) / 10;
+      const check = isValidStandingSpot(tx, ty, op, state.killzone, otherOps, false);
+      if (check.ok) {
+        return { ok: true, x: tx, y: ty };
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    x: clampedX,
+    y: clampedY,
+    reason: '该位置被地形阻挡或特工过于密集',
+  };
+}
+
+export function repositionDeploymentOperative(
+  state: GameState,
+  opUid: string,
+  rawX: number,
+  rawY: number
+): GameState {
+  if (state.phase !== 'deployment') return state;
+  const op = state.operatives.find((o) => o.uid === opUid);
+  if (!op || op.hp <= 0) return state;
+
+  const activeDeployer = state.deployingSide ?? 'player';
+  if (op.side !== activeDeployer) return state;
+
+  const spot = resolveDropZoneSpot(state, op, rawX, rawY);
+  if (!spot.ok) {
+    return {
+      ...state,
+      battleLog: [
+        ...state.battleLog,
+        `⚠️ 无法部署在该处：${spot.reason}。请点击本方 4" 部署区空地！`,
+      ].slice(-40),
+    };
+  }
+
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    selectedOperativeId: op.uid,
+    operatives: state.operatives.map((o) =>
+      o.uid === op.uid
+        ? {
+            ...o,
+            x: spot.x,
+            y: spot.y,
+            facing: spot.x >= 11 ? 'left' : 'right',
+          }
+        : o
+    ),
+    battleLog: [
+      ...state.battleLog,
+      `📍 调整【${op.template.shortName}】部署坐标至 (${spot.x.toFixed(1)}", ${spot.y.toFixed(1)}")。`,
+    ].slice(-40),
+  };
+}
+
+export function cycleDeploymentFormation(
+  state: GameState,
+  side: TeamSide
+): GameState {
+  if (state.phase !== 'deployment') return state;
+  const nextPreset = ((state.deploymentPresetIndex ?? 0) + 1) % 4;
+  const presetNames = [
+    '均衡战线（全线铺开）',
+    '左翼突击（主攻 A 点）',
+    '右翼包抄（主攻 C 点）',
+    '中路矛头（直指 B 点与制高点）',
+  ];
+
+  const myOps = state.operatives.filter((o) => o.side === side && o.hp > 0);
+  const count = myOps.length;
+  if (count === 0) return state;
+
+  const minBound = state.killzone.id === 'fenris_rig' ? 2.8 : 2.0;
+  const maxBound =
+    state.killzone.boardWidth - (state.killzone.id === 'fenris_rig' ? 2.8 : 2.0);
+
+  let rangeMin = minBound;
+  let rangeMax = maxBound;
+  if (nextPreset === 1) {
+    rangeMin = minBound;
+    rangeMax = 10.4;
+  } else if (nextPreset === 2) {
+    rangeMin = 11.6;
+    rangeMax = maxBound;
+  } else if (nextPreset === 3) {
+    rangeMin = 6.8;
+    rangeMax = 15.2;
+  }
+
+  let curState: GameState = {
+    ...state,
+    deploymentPresetIndex: nextPreset,
+  };
+
+  myOps.forEach((op, idx) => {
+    const step = count > 1 ? (rangeMax - rangeMin) / (count - 1) : 0;
+    const targetX = rangeMin + step * idx;
+    const frontY = side === 'player' ? 26.5 : 3.5;
+    const backY = side === 'player' ? 28.0 : 2.0;
+    const targetY = idx % 2 === 0 ? frontY : backY;
+
+    const spot = resolveDropZoneSpot(curState, op, targetX, targetY);
+    if (spot.ok) {
+      curState = {
+        ...curState,
+        operatives: curState.operatives.map((o) =>
+          o.uid === op.uid
+            ? { ...o, x: spot.x, y: spot.y, facing: spot.x >= 11 ? 'left' : 'right' }
+            : o
+        ),
+      };
+    }
+  });
+
+  return {
+    ...curState,
+    stateVersion: state.stateVersion + 1,
+    battleLog: [
+      ...state.battleLog,
+      `🔄 已切换开局阵型为【${presetNames[nextPreset]}】（仍可单独点击微调任意特工站位）。`,
+    ].slice(-40),
+  };
+}
+
+export function confirmDeploymentPhase(state: GameState): GameState {
+  if (state.phase !== 'deployment') return state;
+
+  // In local Hotseat PVP, let Red deploy after Blue finishes!
+  if (state.mode === 'pvp' && (state.deployingSide ?? 'player') === 'player') {
+    const firstRed = state.operatives.find((o) => o.side === 'enemy' && o.hp > 0);
+    return {
+      ...state,
+      stateVersion: state.stateVersion + 1,
+      deployingSide: 'enemy',
+      activeTurnSide: 'enemy',
+      selectedOperativeId: firstRed?.uid ?? null,
+      battleLog: [
+        ...state.battleLog,
+        `✅ 蓝方部署锁定！请红方在上方红色 4" 部署区 (0"–4") 内调整站位并确认。`,
+      ].slice(-40),
+    };
+  }
+
+  const firstPlayer = state.operatives.find((o) => o.side === 'player' && o.hp > 0);
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    phase: 'strategy',
+    deployingSide: undefined,
+    activeTurnSide: 'player',
+    selectedOperativeId: firstPlayer?.uid ?? null,
+    battleLog: [
+      ...state.battleLog,
+      `✅ 开局棋子部署完成！第 1 / 4 转折点开启 —— 请投掷先攻骰决定先后手！`,
+    ].slice(-40),
   };
 }
 
@@ -358,6 +568,8 @@ export function confirmInitiativeChoice(
 
   return {
     ...state,
+    phase: state.phase === 'deployment' ? 'strategy' : state.phase,
+    deployingSide: undefined,
     stateVersion: state.stateVersion + 1,
     initiativeSide: chosenFirstSide,
     activeTurnSide: chosenFirstSide,
@@ -370,9 +582,12 @@ export function confirmInitiativeChoice(
 }
 
 export function commitStrategyPhaseToFirefight(state: GameState): GameState {
-  if (state.phase !== 'strategy') return state;
+  if (state.phase !== 'strategy' && state.phase !== 'deployment') return state;
 
-  let workingState = state;
+  let workingState: GameState =
+    state.phase === 'deployment'
+      ? { ...state, phase: 'strategy', deployingSide: undefined }
+      : state;
   if (!workingState.strategyInfo.rolled) {
     workingState = rollInitiativeDice(workingState, false);
   }
@@ -1104,7 +1319,47 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
   };
 }
 
-export function finalizeBattle(state: GameState): GameState {
+export function finalizeBattle(
+  state: GameState,
+  explicitReason?: GameOverReason
+): GameState {
+  const deadEnemyCount = state.operatives.filter(
+    (o) => o.side === 'enemy' && o.hp <= 0
+  ).length;
+  const deadPlayerCount = state.operatives.filter(
+    (o) => o.side === 'player' && o.hp <= 0
+  ).length;
+  const aliveEnemyCount = state.operatives.filter(
+    (o) => o.side === 'enemy' && o.hp > 0
+  ).length;
+  const alivePlayerCount = state.operatives.filter(
+    (o) => o.side === 'player' && o.hp > 0
+  ).length;
+
+  const syncedPlayerKillVp = calculateKillOpVp(
+    deadEnemyCount,
+    state.enemy.startingOperatives
+  );
+  const syncedEnemyKillVp = calculateKillOpVp(
+    deadPlayerCount,
+    state.player.startingOperatives
+  );
+
+  const playerPreBonus: TeamRuntimeState = {
+    ...state.player,
+    score: {
+      ...state.player.score,
+      killVp: Math.max(state.player.score.killVp, syncedPlayerKillVp),
+    },
+  };
+  const enemyPreBonus: TeamRuntimeState = {
+    ...state.enemy,
+    score: {
+      ...state.enemy.score,
+      killVp: Math.max(state.enemy.score.killVp, syncedEnemyKillVp),
+    },
+  };
+
   const calcPrimaryBonus = (team: TeamRuntimeState): number => {
     const base =
       team.primaryOp === 'crit'
@@ -1115,50 +1370,162 @@ export function finalizeBattle(state: GameState): GameState {
     return Math.min(3, Math.ceil(base / 2));
   };
 
-  const pBonus = calcPrimaryBonus(state.player);
-  const eBonus = calcPrimaryBonus(state.enemy);
+  const pBonus = calcPrimaryBonus(playerPreBonus);
+  const eBonus = calcPrimaryBonus(enemyPreBonus);
 
   const finalPlayer: TeamRuntimeState = {
-    ...state.player,
+    ...playerPreBonus,
     tacOpRevealed: true,
     score: {
-      ...state.player.score,
+      ...playerPreBonus.score,
       primaryBonusVp: pBonus,
     },
   };
 
   const finalEnemy: TeamRuntimeState = {
-    ...state.enemy,
+    ...enemyPreBonus,
     tacOpRevealed: true,
     score: {
-      ...state.enemy.score,
+      ...enemyPreBonus.score,
       primaryBonusVp: eBonus,
     },
   };
 
+  const reason: GameOverReason =
+    explicitReason ??
+    (alivePlayerCount === 0 && aliveEnemyCount === 0
+      ? 'mutual_wipeout'
+      : aliveEnemyCount === 0
+      ? 'wipeout_enemy'
+      : alivePlayerCount === 0
+      ? 'wipeout_player'
+      : 'turns_completed');
+
   const pTotal = getTotalVp(finalPlayer);
   const eTotal = getTotalVp(finalEnemy);
-  const verdict =
+
+  const reasonCauseText =
+    reason === 'wipeout_enemy'
+      ? `第 ${state.turningPoint} 轮战场清剿：红方杀戮小队全员阵亡（0 存活），战斗提前结束！`
+      : reason === 'wipeout_player'
+      ? `第 ${state.turningPoint} 轮部队覆灭：蓝方杀戮小队全员阵亡（0 存活），战斗提前结束！`
+      : reason === 'mutual_wipeout'
+      ? `第 ${state.turningPoint} 轮惨烈换命：双方最后一名特工同归于尽，战斗提前终止！`
+      : `全部 4 个转折点（Turning Points 1–4）交火与占点任务圆满完成，进入终局计分！`;
+
+  const scoreVerdictText =
     pTotal > eTotal
-      ? '🏆 我方杀戮小队大获全胜！'
+      ? `按战锤 Kill Team 桌面规则揭晓暗牌结算总胜利点，蓝方以 ${pTotal} VP : ${eTotal} VP 赢得本场战役胜利！`
       : pTotal < eTotal
-      ? '💀 惜败——重整军备再战！'
+      ? `按战锤 Kill Team 桌面规则揭晓暗牌结算总胜利点，红方以 ${eTotal} VP : ${pTotal} VP 赢得本场战役胜利！`
+      : `双方总胜利点战成 ${pTotal} VP : ${eTotal} VP —— 势均力敌，浴血平局！`;
+
+  const gameOverSummary = `${reasonCauseText} ${scoreVerdictText}`;
+
+  const verdictShort =
+    pTotal > eTotal
+      ? '🏆 蓝方获胜！'
+      : pTotal < eTotal
+      ? '💀 红方获胜！'
       : '⚖️ 浴血平局！';
 
   return {
     ...state,
     screen: 'gameover',
     phase: 'battle_end',
+    gameOverReason: reason,
+    gameOverSummary,
     isCounteractWindow: false,
+    shootingModal: null,
+    meleeModal: null,
     player: finalPlayer,
     enemy: finalEnemy,
     aiBanner: null,
     battleLog: [
       ...state.battleLog,
-      `🏁 战役终局结算！主要行动暗牌揭晓：我方额外 +${pBonus} VP，敌方额外 +${eBonus} VP。最终比分 ${pTotal} : ${eTotal} —— ${verdict}`,
-    ],
+      `🏁【战役结束】${reasonCauseText}`,
+      `📊 终局暗牌揭晓：蓝方主攻奖励 +${pBonus} VP，红方主攻奖励 +${eBonus} VP → 最终比分 ${pTotal} : ${eTotal}（${verdictShort}）`,
+    ].slice(-40),
     stateVersion: state.stateVersion + 1,
   };
+}
+
+/**
+ * Central post-action lifecycle guard:
+ * 1. Immediately ends the battle if either side has 0 surviving operatives.
+ * 2. Automatically ends the current operative's activation if they were slain mid-activation
+ *    (e.g. killed in melee retaliation, Haywire Mine, Guard Overwatch, or Squig self-detonation),
+ *    preventing any dead-operative UI soft-lock!
+ * 3. Resumes or completes PVE AI operative activation when an AI-initiated combat modal closes.
+ */
+export function resolvePostActionLifecycle(
+  state: GameState,
+  actorUid: string,
+  resumeAiActorId?: string
+): GameState {
+  if (state.screen === 'gameover' || state.phase === 'battle_end') {
+    return state;
+  }
+
+  const alivePlayer = state.operatives.filter(
+    (o) => o.side === 'player' && o.hp > 0
+  ).length;
+  const aliveEnemy = state.operatives.filter(
+    (o) => o.side === 'enemy' && o.hp > 0
+  ).length;
+
+  if (alivePlayer === 0 || aliveEnemy === 0) {
+    return finalizeBattle(state);
+  }
+
+  if (resumeAiActorId) {
+    if (state.isCounteractWindow) {
+      return advanceTurnAfterActivation(state, resumeAiActorId, true);
+    }
+    const aiOp = state.operatives.find((o) => o.uid === resumeAiActorId);
+    if (!aiOp || aiOp.hp <= 0) {
+      const deadLog = aiOp
+        ? [
+            ...state.battleLog,
+            `💀 敌方【${aiOp.template.shortName}】在交战反击中阵亡，行动立即终止！`,
+          ].slice(-40)
+        : state.battleLog;
+      return advanceTurnAfterActivation(
+        { ...state, battleLog: deadLog },
+        resumeAiActorId
+      );
+    }
+    if (aiOp.ap <= 0) {
+      return advanceTurnAfterActivation(state, resumeAiActorId);
+    }
+    return {
+      ...state,
+      activeTurnSide: 'enemy',
+      selectedOperativeId: resumeAiActorId,
+    };
+  }
+
+  const actor = state.operatives.find((o) => o.uid === actorUid);
+  if (!actor || actor.hp <= 0) {
+    const withDeathLog: GameState = {
+      ...state,
+      battleLog: [
+        ...state.battleLog,
+        `💀【${actor?.template.shortName ?? '当前特工'}】在行动中被反杀阵亡，自动结束其行动并轮换下一名特工！`,
+      ].slice(-40),
+    };
+    return advanceTurnAfterActivation(
+      withDeathLog,
+      actorUid,
+      state.isCounteractWindow
+    );
+  }
+
+  if (state.isCounteractWindow && actor.ap <= 0) {
+    return advanceTurnAfterActivation(state, actorUid, true);
+  }
+
+  return state;
 }
 
 // ==================== SMART TACTICAL PVE AI ====================

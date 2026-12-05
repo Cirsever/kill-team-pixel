@@ -32,13 +32,17 @@ import {
   advanceTurnAfterActivation,
   applyDamageToOperative,
   commitStrategyPhaseToFirefight,
+  confirmDeploymentPhase,
   confirmInitiativeChoice,
   createInitialGameState,
+  cycleDeploymentFormation,
   executeSingleAiActivation,
   getTotalVp,
   performEquipmentAction,
   performObjectiveMissionAction,
   performUniqueActionImmediate,
+  repositionDeploymentOperative,
+  resolvePostActionLifecycle,
   rollInitiativeDice,
   toggleHatchwayDoor,
 } from '../engine/gameLogic';
@@ -73,8 +77,8 @@ describe('MVP Content & Roster Completeness', () => {
   });
 });
 
-describe('Interactive Initiative Roll-Off & 4-Step Manual Combat Dice Flow', () => {
-  it('starts Turning Point 1 with undecided Initiative, supports rolling + reroll + choosing who activates first', () => {
+describe('Opening Deployment, Initiative Roll-Off, 4-Step Dice & Anti-Soft-Lock', () => {
+  it('supports manual Opening Deployment inside 4" Drop Zone, formation cycling, and Initiative Roll-Off', () => {
     let st = createInitialGameState({
       mode: 'pve',
       aiDifficulty: 'veteran',
@@ -89,6 +93,26 @@ describe('Interactive Initiative Roll-Off & 4-Step Manual Combat Dice Flow', () 
       enemyPrimaryOp: 'crit',
     });
 
+    // 1. Starts in interactive Opening Deployment phase
+    expect(st.phase).toBe('deployment');
+    const leaderUid = st.operatives[0].uid;
+
+    // Reposition inside South 4" Drop Zone (y: 26..30) succeeds cleanly
+    st = repositionDeploymentOperative(st, leaderUid, 7.8, 28.6);
+    const movedOp = st.operatives.find((o) => o.uid === leaderUid)!;
+    expect(movedOp.x).toBeCloseTo(7.8, 1);
+    expect(movedOp.y).toBeCloseTo(28.6, 1);
+
+    // Reposition outside Drop Zone (e.g. y = 14.0 midfield) is rejected
+    st = repositionDeploymentOperative(st, leaderUid, 11.0, 14.0);
+    expect(st.operatives.find((o) => o.uid === leaderUid)!.y).toBeGreaterThanOrEqual(26.0);
+
+    // Cycle recommended tactical formations cleanly
+    st = cycleDeploymentFormation(st, 'player');
+    expect(st.deploymentPresetIndex).toBe(1);
+
+    // Confirm deployment -> enters Strategy phase with undecided Initiative
+    st = confirmDeploymentPhase(st);
     expect(st.phase).toBe('strategy');
     expect(st.strategyInfo.rolled).toBe(false);
     expect(st.strategyInfo.decided).toBe(false);
@@ -114,6 +138,56 @@ describe('Interactive Initiative Roll-Off & 4-Step Manual Combat Dice Flow', () 
     st = commitStrategyPhaseToFirefight(st);
     expect(st.phase).toBe('firefight');
     expect(st.activeTurnSide).toBe('enemy');
+  });
+
+  it('prevents soft-lock when active operative dies in melee retaliation with remaining AP, and records clear gameOverReason on wipeout', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+    st = confirmInitiativeChoice(rollInitiativeDice(confirmDeploymentPhase(st), false), 'player');
+    st = commitStrategyPhaseToFirefight(st);
+
+    // Simulate exact screenshot bug: Fangbearer has 2/3 AP left and gets slain (hp -> 0) in melee retaliation!
+    const fang = st.operatives.find((o) => o.template.templateId === 'ws_fangbearer')!;
+    st = {
+      ...st,
+      activeTurnSide: 'player',
+      selectedOperativeId: fang.uid,
+      operatives: st.operatives.map((o) =>
+        o.uid === fang.uid ? { ...o, ap: 2, hp: 0, fangSaveUsed: true } : o
+      ),
+    };
+
+    const recovered = resolvePostActionLifecycle(st, fang.uid);
+    // Must automatically end dead Fangbearer's turn and rotate to Enemy!
+    expect(recovered.activeTurnSide).toBe('enemy');
+    const nextSelected = recovered.operatives.find(
+      (o) => o.uid === recovered.selectedOperativeId
+    );
+    expect(nextSelected).toBeDefined();
+    expect(nextSelected!.hp).toBeGreaterThan(0);
+
+    // Simulate wiping out all enemy operatives mid-activation -> immediate gameover with explicit reason!
+    const wipedEnemyState = {
+      ...recovered,
+      operatives: recovered.operatives.map((o) =>
+        o.side === 'enemy' ? { ...o, hp: 0 } : o
+      ),
+    };
+    const ended = resolvePostActionLifecycle(wipedEnemyState, recovered.operatives[0].uid);
+    expect(ended.screen).toBe('gameover');
+    expect(ended.gameOverReason).toBe('wipeout_enemy');
+    expect(ended.gameOverSummary).toContain('全员阵亡');
   });
 
   it('executes 4-step Shooting (confirm_target -> roll_attack -> roll_defense -> settled) and 4-step Melee (confirm_target -> roll_attacker -> roll_defender -> duel)', () => {
@@ -650,6 +724,10 @@ describe('Full 4-Turning-Point Battle Lifecycle & Counteract Simulation', () => 
 
     while (st.screen !== 'gameover' && safetySteps < 200) {
       safetySteps++;
+      if (st.phase === 'deployment') {
+        st = confirmDeploymentPhase(st);
+        continue;
+      }
       if (st.phase === 'strategy') {
         st = commitStrategyPhaseToFirefight(st);
         continue;
@@ -689,6 +767,8 @@ describe('Full 4-Turning-Point Battle Lifecycle & Counteract Simulation', () => 
 
     expect(st.screen).toBe('gameover');
     expect(st.phase).toBe('battle_end');
+    expect(st.gameOverReason).toBeDefined();
+    expect(st.gameOverSummary?.length).toBeGreaterThan(10);
     expect(sawCounteract).toBe(true);
     expect(getTotalVp(st.player)).toBeGreaterThanOrEqual(0);
     expect(getTotalVp(st.player)).toBeLessThanOrEqual(21);

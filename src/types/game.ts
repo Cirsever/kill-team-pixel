@@ -550,6 +550,12 @@ export interface TutorialState {
   completedSteps: number[];
 }
 
+export type GameOverReason =
+  | 'wipeout_enemy'
+  | 'wipeout_player'
+  | 'mutual_wipeout'
+  | 'turns_completed';
+
 export interface GameState {
   screen: 'setup' | 'battle' | 'gameover';
   mode: GameMode;
@@ -560,7 +566,11 @@ export interface GameState {
   coachMode: boolean;
   tutorial?: TutorialState;
   turningPoint: number;
-  phase: 'strategy' | 'firefight' | 'battle_end';
+  phase: 'deployment' | 'strategy' | 'firefight' | 'battle_end';
+  deployingSide?: TeamSide;
+  deploymentPresetIndex?: number;
+  gameOverReason?: GameOverReason;
+  gameOverSummary?: string;
   strategyInfo: StrategyPhaseInfo;
   initiativeSide: TeamSide;
   activeTurnSide: TeamSide;

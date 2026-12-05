@@ -27,6 +27,7 @@ interface BattlefieldCanvasProps {
   onCommitUniqueActionAt: (x: number, y: number, targetUid?: string) => void;
   onCommitEquipmentAt: (x: number, y: number) => void;
   onCommitStrategyStormAt: (x: number, y: number) => void;
+  onRepositionDeploymentAt: (x: number, y: number) => void;
 }
 
 const PX_PER_INCH = 24;
@@ -44,6 +45,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
   onCommitUniqueActionAt,
   onCommitEquipmentAt,
   onCommitStrategyStormAt,
+  onRepositionDeploymentAt,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoverInches, setHoverInches] = useState<{ x: number; y: number } | null>(null);
@@ -113,13 +115,30 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
     const pt = eventToInches(e.clientX, e.clientY);
     if (!pt) return;
 
+    const clickedOp = findOperativeAt(pt.x, pt.y);
+
+    // Opening Deployment Phase: click friendly operative to select, or click inside 4" Drop Zone to reposition!
+    if (state.phase === 'deployment') {
+      const deployer = state.deployingSide ?? 'player';
+      if (clickedOp) {
+        if (clickedOp.side === deployer) {
+          onSelectOperative(clickedOp.uid);
+        } else {
+          onInspectOperative(clickedOp.uid);
+        }
+        return;
+      }
+      if (canControlActiveSide && selectedOp && selectedOp.side === deployer) {
+        onRepositionDeploymentAt(pt.x, pt.y);
+      }
+      return;
+    }
+
     // Strategy Phase Storm Placement!
     if (state.phase === 'strategy' && state.actionMode === 'strategy_place_storm') {
       onCommitStrategyStormAt(pt.x, pt.y);
       return;
     }
-
-    const clickedOp = findOperativeAt(pt.x, pt.y);
 
     // 1. Move / Dash / Fall Back / Charge commit
     if (
@@ -316,8 +335,73 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         ctx.fillRect(rx, ry, 4, 4);
       }
 
-      // Drop Zone & Midline dashed guides
+      // Drop Zone & Midline dashed guides (+ Interactive Opening Deployment Zone Highlight!)
       ctx.save();
+      if (state.phase === 'deployment') {
+        const deployer = state.deployingSide ?? 'player';
+        const dzY = deployer === 'player' ? 26 * PX_PER_INCH : 0;
+        const dzH = 4 * PX_PER_INCH;
+        const pulse = 0.14 + 0.05 * Math.sin(now / 320);
+
+        ctx.fillStyle =
+          deployer === 'player'
+            ? `rgba(65, 155, 255, ${pulse.toFixed(3)})`
+            : `rgba(235, 85, 75, ${pulse.toFixed(3)})`;
+        ctx.fillRect(0, dzY, CANVAS_W, dzH);
+
+        ctx.strokeStyle = deployer === 'player' ? '#6ec6ff' : '#ff8a80';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 5]);
+        ctx.strokeRect(2, dzY + 2, CANVAS_W - 4, dzH - 4);
+        ctx.setLineDash([]);
+
+        const dzBanner =
+          deployer === 'player'
+            ? '📍 蓝方 4" 部署区 · 点击空地摆放选中特工'
+            : '📍 红方 4" 部署区 · 点击空地摆放选中特工';
+        ctx.font = 'bold 11px sans-serif';
+        const bw = ctx.measureText(dzBanner).width + 16;
+        const bx = CANVAS_W / 2 - bw / 2;
+        const by = deployer === 'player' ? 26 * PX_PER_INCH - 11 : 4 * PX_PER_INCH - 11;
+        ctx.fillStyle = 'rgba(14, 19, 27, 0.92)';
+        ctx.fillRect(bx, by, bw, 20);
+        ctx.strokeStyle = deployer === 'player' ? '#6ec6ff' : '#ff8a80';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx, by, bw, 20);
+        ctx.fillStyle = '#fff5d6';
+        ctx.textAlign = 'center';
+        ctx.fillText(dzBanner, CANVAS_W / 2, by + 14);
+
+        if (hoverInches && selectedOp && selectedOp.side === deployer && !hoveredOpId) {
+          const inZone =
+            deployer === 'player' ? hoverInches.y >= 25.3 : hoverInches.y <= 4.7;
+          const hx = hoverInches.x * PX_PER_INCH;
+          const hy = hoverInches.y * PX_PER_INCH;
+          const gr = getBaseRadiusInches(selectedOp.template.baseSize) * PX_PER_INCH;
+          ctx.fillStyle = inZone
+            ? 'rgba(110, 240, 170, 0.34)'
+            : 'rgba(255, 95, 85, 0.28)';
+          ctx.beginPath();
+          ctx.arc(hx, hy, gr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = inZone ? '#7cf5a5' : '#ff6b6b';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          const tip = inZone
+            ? `📍 部署【${selectedOp.template.shortName}】`
+            : '⚠️ 请点击 4" 部署区框内';
+          const tw = ctx.measureText(tip).width + 12;
+          const tx = Math.max(6, Math.min(CANVAS_W - tw - 6, hx - tw / 2));
+          const ty = Math.max(22, hy - gr - 12);
+          ctx.fillStyle = 'rgba(16, 20, 28, 0.92)';
+          ctx.fillRect(tx, ty - 16, tw, 19);
+          ctx.fillStyle = inZone ? '#b9f6ca' : '#ff9e9e';
+          ctx.textAlign = 'left';
+          ctx.fillText(tip, tx + 6, ty - 3);
+        }
+      }
+
       ctx.setLineDash([6, 6]);
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = 'rgba(220, 90, 80, 0.35)';
