@@ -31,9 +31,12 @@ body,
   width: 100%;
   min-height: 100dvh;
   background-color: var(--metal-bg);
-  color: #f0ead8;
-  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+  color: #f4efe0;
+  font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'Noto Sans CJK SC', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 button {
@@ -49,6 +52,7 @@ button:disabled {
 .kt-pixel-img {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  object-fit: contain;
 }
 
 /* ==================== SETUP SCREEN ==================== */
@@ -313,9 +317,10 @@ button:disabled {
 }
 
 .faction-hero-sprite {
-  width: 68px;
-  height: 68px;
+  width: 78px;
+  height: 78px;
   flex-shrink: 0;
+  object-fit: contain;
 }
 
 .roster-variant-switcher {
@@ -457,9 +462,9 @@ button:disabled {
 
 .kz-choice-sub,
 .crit-choice-desc {
-  font-size: 11.5px;
-  color: #4d4638;
-  line-height: 1.3;
+  font-size: 12px;
+  color: #3f392c;
+  line-height: 1.36;
 }
 
 .crit-cards-grid {
@@ -470,11 +475,11 @@ button:disabled {
 
 .tac-arch-tag {
   display: inline-block;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   background: #2d4459;
   color: #d9f2ff;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 3px;
   margin-bottom: 3px;
 }
@@ -526,8 +531,8 @@ button:disabled {
   background: var(--parchment-light);
   border: 2px solid #2b2f36;
   border-radius: 5px;
-  padding: 4px 6px;
-  min-width: 66px;
+  padding: 5px 7px;
+  min-width: 72px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -540,14 +545,15 @@ button:disabled {
 }
 
 .squad-portrait-img {
-  width: 44px;
-  height: 44px;
+  width: 54px;
+  height: 54px;
+  object-fit: contain;
 }
 
 .squad-portrait-name {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 800;
-  color: #20242b;
+  color: #1c2026;
   margin-top: 2px;
   white-space: nowrap;
 }
@@ -840,9 +846,10 @@ button:disabled {
 }
 
 .mini-unit-avatar {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   flex-shrink: 0;
+  object-fit: contain;
 }
 
 .unit-row-info {
@@ -853,12 +860,14 @@ button:disabled {
 .unit-row-top {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 800;
 }
 
 .unit-row-sub {
-  font-size: 11px;
-  color: #a6b2c2;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #c6d2e2;
 }
 
 .unit-card-btn {
@@ -878,9 +887,9 @@ button:disabled {
 
 .coach-tip-text {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: #d7f2ff;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #e4f6ff;
 }
 
 .mini-vp-bars {
@@ -911,14 +920,14 @@ button:disabled {
 }
 
 .log-item {
-  font-size: 11.5px;
-  line-height: 1.38;
-  color: #c8d2e0;
+  font-size: 12px;
+  line-height: 1.44;
+  color: #dce5f2;
   padding-bottom: 4px;
   border-bottom: 1px solid #232a35;
 }
 
-/* Center Killzone Canvas Container */
+/* Center Killzone Canvas Container — Steam HD-2D Hybrid: 3x Retina Canvas without CSS pixelated blur! */
 .battle-center-stage {
   display: flex;
   align-items: center;
@@ -944,7 +953,6 @@ button:disabled {
   aspect-ratio: 22 / 30;
   border: 3px solid #14171d;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
-  image-rendering: pixelated;
   touch-action: none;
   cursor: crosshair;
 }
@@ -962,7 +970,7 @@ button:disabled {
 }
 
 .subtray-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 800;
   color: #ffd966;
 }
@@ -975,11 +983,11 @@ button:disabled {
 
 .subtray-btn {
   background: #2c3646;
-  color: #eef4fc;
+  color: #f3f7fd;
   border: 1.5px solid #56667d;
   border-radius: 5px;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 800;
 }
 
@@ -1015,17 +1023,18 @@ button:disabled {
 .unit-avatar-inspect-btn {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   background: transparent;
   border: none;
-  color: #f4efe2;
+  color: #f6f1e4;
   padding: 0;
   text-align: left;
 }
 
 .hud-avatar-img {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
 }
 
 .hud-unit-title {
@@ -1035,12 +1044,12 @@ button:disabled {
 
 .info-hint {
   font-size: 12px;
-  color: #7fd8ff;
+  color: #8fe0ff;
 }
 
 .hud-unit-sub {
-  font-size: 11.5px;
-  color: #b0bac9;
+  font-size: 12px;
+  color: #c8d3e3;
 }
 
 .hud-hp-ap-block {
@@ -1064,9 +1073,9 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
-  color: #dce4f0;
+  color: #e6edf7;
 }
 
 .hud-ap-dots {
@@ -1111,18 +1120,19 @@ button:disabled {
   align-items: center;
   gap: 4px;
   background: #28313e;
-  color: #e6eef8;
+  color: #ecf3fc;
   border: 1.5px solid #49566b;
   border-radius: 5px;
   padding: 3px 7px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .mob-squad-chip img {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
 }
 
 .mob-squad-chip.active {
@@ -1202,9 +1212,9 @@ button:disabled {
 }
 
 .cmd-sub {
-  font-size: 10.5px;
-  font-weight: 700;
-  opacity: 0.85;
+  font-size: 11.5px;
+  font-weight: 800;
+  opacity: 0.94;
 }
 
 /* ==================== MODALS & DATACARD (image.png style!) ==================== */
@@ -1312,8 +1322,9 @@ button:disabled {
 }
 
 .kt-sprite-xl {
-  width: 96px;
-  height: 96px;
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
 }
 
 .kt-order-pill {
@@ -2166,12 +2177,12 @@ button:disabled {
   top: 6px;
   right: 8px;
   z-index: 5;
-  background: rgba(24, 29, 38, 0.85);
-  color: #e6eef8;
-  border: 1.5px solid #576780;
+  background: rgba(15, 20, 28, 0.92);
+  color: #f0f6ff;
+  border: 1.5px solid #637694;
   border-radius: 5px;
-  padding: 3px 8px;
-  font-size: 11px;
+  padding: 4px 9px;
+  font-size: 11.5px;
   font-weight: 800;
 }
 
@@ -2188,12 +2199,12 @@ button:disabled {
 }
 
 .zone-chip {
-  background: rgba(18, 23, 31, 0.86);
-  color: #dce6f5;
-  border: 1.5px solid #4d5d73;
+  background: rgba(15, 20, 28, 0.92);
+  color: #edf4fc;
+  border: 1.5px solid #596c87;
   border-radius: 5px;
-  padding: 3px 7px;
-  font-size: 10.5px;
+  padding: 4px 8px;
+  font-size: 11.5px;
   font-weight: 800;
   transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
 }
@@ -2882,9 +2893,10 @@ button:disabled {
 
 .kt-coach-desc {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.44;
-  color: #363024;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: #2b251b;
+  font-weight: 500;
 }
 
 .kt-coach-popover-foot {
@@ -2938,7 +2950,7 @@ button:disabled {
   margin-top: 2px;
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   color: #ffe8a3;
   background: rgba(255, 193, 7, 0.16);
@@ -2949,9 +2961,9 @@ button:disabled {
   margin-top: 2px;
   padding: 1px 5px;
   border-radius: 3px;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 800;
-  color: #1a3b5c;
+  color: #143352;
   background: #d3ecff;
   border: 1px solid #6ba8d6;
   white-space: nowrap;
@@ -3007,8 +3019,8 @@ button:disabled {
 }
 
 .wg-side-row-desc {
-  font-size: 11px;
-  color: #a9bfd6;
+  font-size: 11.5px;
+  color: #bfd3e8;
   margin-top: 2px;
 }
 
@@ -3152,7 +3164,7 @@ button:disabled {
 }
 
 .wtc-badge {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   padding: 1px 6px;
   border-radius: 4px;
@@ -3178,15 +3190,15 @@ button:disabled {
 }
 
 .wtc-meta {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 800;
-  color: #8ee4ff;
+  color: #9be8ff;
 }
 
 .wtc-desc {
-  font-size: 11.5px;
-  line-height: 1.36;
-  color: #cad8ea;
+  font-size: 12px;
+  line-height: 1.42;
+  color: #dce7f5;
 }
 
 /* Zone / Mine / Smoke Rule Callout on Canvas Top-Left */
@@ -3213,12 +3225,12 @@ button:disabled {
 }
 
 .zone-rule-callout {
-  background: rgba(16, 21, 28, 0.94);
+  background: rgba(14, 19, 27, 0.96);
   border: 1.5px solid #ffd54f;
   border-radius: 6px;
-  padding: 6px 9px;
-  max-width: 300px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6);
+  padding: 7px 10px;
+  max-width: 315px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65);
   pointer-events: none;
 }
 
@@ -3227,21 +3239,21 @@ button:disabled {
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: #ffe082;
   margin-bottom: 3px;
 }
 
 .zone-rule-head span {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #9be4ff;
   font-weight: 800;
 }
 
 .zone-rule-desc {
-  font-size: 11px;
-  line-height: 1.38;
-  color: #e4eef9;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #edf4fc;
 }
 
 /* WargearGuideModal & Datacard Wargear Sections */

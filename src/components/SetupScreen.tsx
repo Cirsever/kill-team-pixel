@@ -22,7 +22,11 @@ import {
 import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
 import { createInitialGameState } from '../engine/gameLogic';
 import { sfx } from '../engine/sfx';
-import { getFactionEmblemDataUrl, getOperativeDataUrl } from '../renderer/pixelSprites';
+import {
+  getFactionEmblemDataUrl,
+  getFactionHeroDataUrl,
+  getOperativeDataUrl,
+} from '../renderer/pixelSprites';
 import { OperativeDetailModal } from './OperativeDetailModal';
 import { CodexModal } from './CardsAndCodexModal';
 
@@ -497,7 +501,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 group.emblemType,
                 group.bannerColor
               );
-              const heroSpriteUrl = getOperativeDataUrl(repOperative, true);
+              const heroSpriteUrl = getFactionHeroDataUrl(
+                group.id,
+                repOperative
+              );
 
               return (
                 <div

@@ -51,8 +51,68 @@ interface BattlefieldCanvasProps {
 }
 
 const PX_PER_INCH = 24;
-const CANVAS_W = 22 * PX_PER_INCH; // 528
-const CANVAS_H = 30 * PX_PER_INCH; // 720
+const CANVAS_W = 22 * PX_PER_INCH; // 528 logical px
+const CANVAS_H = 30 * PX_PER_INCH; // 720 logical px
+const RENDER_SCALE = 3; // 1584x2160 Steam HD-2D super-sampled vector text & UI layer
+const HD_UI_FONT =
+  '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", system-ui, -apple-system, sans-serif';
+
+function drawHdPill(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  text: string,
+  opts: {
+    bg?: string;
+    border?: string;
+    color?: string;
+    dotColor?: string;
+    fontSize?: number;
+    maxWidth?: number;
+  } = {}
+) {
+  const fontSize = opts.fontSize ?? 11.5;
+  ctx.save();
+  ctx.font = `700 ${fontSize}px ${HD_UI_FONT}`;
+  const dotSpace = opts.dotColor ? 13 : 0;
+  const rawW = ctx.measureText(text).width + 16 + dotSpace;
+  const maxW = opts.maxWidth ?? CANVAS_W - 12;
+  const w = Math.min(maxW, rawW);
+  const h = Math.round(fontSize + 9);
+  const left = Math.max(6, Math.min(CANVAS_W - w - 6, cx - w / 2));
+  const top = Math.max(6, Math.min(CANVAS_H - h - 6, cy - h / 2));
+
+  // Crisp HD drop shadow + smooth rounded capsule
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
+  ctx.shadowBlur = 5;
+  ctx.shadowOffsetY = 1.5;
+  ctx.fillStyle = opts.bg ?? 'rgba(15, 20, 28, 0.94)';
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(left, top, w, h, 5);
+  } else {
+    ctx.rect(left, top, w, h);
+  }
+  ctx.fill();
+
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = opts.border ?? '#6ec6ff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  if (opts.dotColor) {
+    ctx.fillStyle = opts.dotColor;
+    ctx.beginPath();
+    ctx.arc(left + 10, top + h / 2, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = opts.color ?? '#f7f2e4';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, left + 8 + dotSpace, top + h / 2 + 0.5, w - 16 - dotSpace);
+  ctx.restore();
+}
 
 export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
   state,
@@ -322,7 +382,11 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
+      // Steam HD-2D Hybrid Render Stack: 3x Super-Sampled Vector UI/Text + Nearest-Neighbor Pixel Sprites
+      ctx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
       ctx.imageSmoothingEnabled = false;
+      const deferredTopLabels: Array<() => void> = [];
+
       const kz = state.killzone;
       const pal = kz.groundPalette;
 
@@ -402,20 +466,19 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
 
         const dzBanner =
           deployer === 'player'
-            ? '📍 蓝方 4" 部署区 · 点击空地摆放选中特工'
-            : '📍 红方 4" 部署区 · 点击空地摆放选中特工';
-        ctx.font = 'bold 11px sans-serif';
-        const bw = ctx.measureText(dzBanner).width + 16;
-        const bx = CANVAS_W / 2 - bw / 2;
-        const by = deployer === 'player' ? 26 * PX_PER_INCH - 11 : 4 * PX_PER_INCH - 11;
-        ctx.fillStyle = 'rgba(14, 19, 27, 0.92)';
-        ctx.fillRect(bx, by, bw, 20);
-        ctx.strokeStyle = deployer === 'player' ? '#6ec6ff' : '#ff8a80';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(bx, by, bw, 20);
-        ctx.fillStyle = '#fff5d6';
-        ctx.textAlign = 'center';
-        ctx.fillText(dzBanner, CANVAS_W / 2, by + 14);
+            ? '蓝方 4" 部署区 · 点击空地摆放选中特工'
+            : '红方 4" 部署区 · 点击空地摆放选中特工';
+        const bannerCy =
+          deployer === 'player' ? 24.8 * PX_PER_INCH : 5.2 * PX_PER_INCH;
+        deferredTopLabels.push(() =>
+          drawHdPill(ctx, CANVAS_W / 2, bannerCy, dzBanner, {
+            bg: 'rgba(13, 19, 28, 0.95)',
+            border: deployer === 'player' ? '#6ec6ff' : '#ff8a80',
+            color: '#fff7e0',
+            dotColor: deployer === 'player' ? '#4fc3f7' : '#ff6b6b',
+            fontSize: 12,
+          })
+        );
 
         if (hoverInches && selectedOp && selectedOp.side === deployer && !hoveredOpId) {
           const inZone =
@@ -434,16 +497,17 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.stroke();
 
           const tip = inZone
-            ? `📍 部署【${selectedOp.template.shortName}】`
-            : '⚠️ 请点击 4" 部署区框内';
-          const tw = ctx.measureText(tip).width + 12;
-          const tx = Math.max(6, Math.min(CANVAS_W - tw - 6, hx - tw / 2));
-          const ty = Math.max(22, hy - gr - 12);
-          ctx.fillStyle = 'rgba(16, 20, 28, 0.92)';
-          ctx.fillRect(tx, ty - 16, tw, 19);
-          ctx.fillStyle = inZone ? '#b9f6ca' : '#ff9e9e';
-          ctx.textAlign = 'left';
-          ctx.fillText(tip, tx + 6, ty - 3);
+            ? `部署【${selectedOp.template.shortName}】至 (${hoverInches.x.toFixed(1)}", ${hoverInches.y.toFixed(1)}")`
+            : '请点击 4" 高亮部署框内';
+          deferredTopLabels.push(() =>
+            drawHdPill(ctx, hx, hy - gr - 16, tip, {
+              bg: 'rgba(15, 20, 28, 0.95)',
+              border: inZone ? '#69f0ae' : '#ff6b6b',
+              color: inZone ? '#d0ffd9' : '#ffb8b8',
+              dotColor: inZone ? '#69f0ae' : '#ff5252',
+              fontSize: 11.5,
+            })
+          );
         }
       }
 
@@ -468,15 +532,28 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       ctx.stroke();
       ctx.restore();
 
-      // Tabletop Inch Scale Ticks
-      ctx.fillStyle = 'rgba(240, 228, 200, 0.45)';
-      ctx.font = 'bold 9px monospace';
+      // Tabletop Inch Scale Ticks (Crisp HD Vector Scale Numerals!)
+      ctx.save();
+      ctx.font = `700 10px ${HD_UI_FONT}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
       for (let inch = 2; inch < 30; inch += 2) {
         const py = inch * PX_PER_INCH;
-        ctx.fillRect(0, py, 6, 2);
-        ctx.fillRect(CANVAS_W - 6, py, 6, 2);
-        ctx.fillText(`${inch}"`, 8, py + 3);
+        const isMajor = inch % 4 === 0;
+        ctx.fillStyle = isMajor
+          ? 'rgba(248, 240, 216, 0.72)'
+          : 'rgba(240, 228, 200, 0.38)';
+        ctx.fillRect(0, py - 0.75, isMajor ? 7 : 4, 1.5);
+        ctx.fillRect(CANVAS_W - (isMajor ? 7 : 4), py - 0.75, isMajor ? 7 : 4, 1.5);
+        if (isMajor) {
+          ctx.strokeStyle = 'rgba(15, 19, 26, 0.85)';
+          ctx.lineWidth = 2.6;
+          ctx.strokeText(`${inch}"`, 9, py + 0.5);
+          ctx.fillStyle = 'rgba(248, 242, 224, 0.88)';
+          ctx.fillText(`${inch}"`, 9, py + 0.5);
+        }
       }
+      ctx.restore();
 
       // 2. Render Rich Pixel Terrain Features
       const sortedTerrains = [...kz.terrains].sort((a, b) => {
@@ -509,14 +586,12 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.strokeStyle = '#d4b46a';
           ctx.lineWidth = 2;
           ctx.strokeRect(tx + 1, ty + 1, tw - 2, th - 2);
-          // Tucked bottom-right dark pill badge so miniatures never clash with text
-          const vTagW = 54;
-          ctx.fillStyle = 'rgba(18, 22, 28, 0.82)';
-          ctx.fillRect(tx + tw - vTagW - 3, ty + th - 16, vTagW, 13);
-          ctx.fillStyle = '#ffe599';
-          ctx.font = 'bold 9.5px sans-serif';
-          ctx.textAlign = 'left';
-          ctx.fillText('▲2F制高点', tx + tw - vTagW, ty + th - 6);
+          drawHdPill(ctx, tx + tw - 33, ty + th - 11, '▲ 2F制高点', {
+            bg: 'rgba(16, 20, 27, 0.9)',
+            border: '#d4b46a',
+            color: '#ffe89e',
+            fontSize: 10,
+          });
         } else if (t.trait === 'obscuring') {
           ctx.save();
           ctx.fillStyle = 'rgba(185, 230, 250, 0.22)';
@@ -531,13 +606,14 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             const pyOff = ((p * 23 + phase * 4) % Math.max(12, th - 12)) + 4;
             ctx.fillRect(tx + pxOff, ty + pyOff, 10, 8);
           }
-          ctx.fillStyle = 'rgba(18, 24, 32, 0.8)';
-          ctx.fillRect(tx + 4, ty + 4, 52, 13);
-          ctx.fillStyle = '#d8f5ff';
-          ctx.font = 'bold 9.5px sans-serif';
-          ctx.textAlign = 'left';
-          ctx.fillText('🌫️遮蔽雾', tx + 6, ty + 14);
           ctx.restore();
+          drawHdPill(ctx, tx + 32, ty + 12, '遮蔽雾区', {
+            bg: 'rgba(16, 24, 34, 0.9)',
+            border: '#8be0ff',
+            color: '#e0f7ff',
+            dotColor: '#7ce8ff',
+            fontSize: 10,
+          });
         } else if (t.trait === 'light') {
           ctx.fillStyle = 'rgba(0,0,0,0.35)';
           ctx.fillRect(tx + 3, ty + 3, tw, th);
@@ -653,13 +729,16 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         ctx.strokeRect(-10, -10, 20, 20);
         ctx.restore();
 
+        ctx.save();
         ctx.fillStyle = ctrl.controlledBy ? '#ffffff' : '#1b1e24';
-        ctx.font = 'bold 12px sans-serif';
+        ctx.font = `800 12.5px ${HD_UI_FONT}`;
         ctx.textAlign = 'center';
-        ctx.fillText(obj.id, ox, oy + 4);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(obj.id, ox, oy + 0.5);
+        ctx.restore();
       }
 
-      // 4. Render Crystal-Clear Anti-Collision Zone Tokens (Rim-Glow Only + Cased Distinct Borders + Clock-Angle Rim Pills!)
+      // 4. Render Crystal-Clear Anti-Collision Zone Tokens (Rim-Glow Only + Cased Distinct Borders + Deferred HD Vector Rim Pills!)
       const drawPerimeterTag = (
         cx: number,
         cy: number,
@@ -670,27 +749,17 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         borderCol: string,
         textCol: string
       ) => {
-        ctx.save();
-        ctx.font = 'bold 10.5px sans-serif';
-        const w = ctx.measureText(text).width + 12;
-        const h = 17;
-        const pxX = Math.max(
-          w / 2 + 6,
-          Math.min(CANVAS_W - w / 2 - 6, cx + Math.cos(angleRad) * radiusPx)
+        const pxX = cx + Math.cos(angleRad) * radiusPx;
+        const pxY = cy + Math.sin(angleRad) * radiusPx;
+        deferredTopLabels.push(() =>
+          drawHdPill(ctx, pxX, pxY, text, {
+            bg: bgCol,
+            border: borderCol,
+            color: textCol,
+            dotColor: borderCol,
+            fontSize: 11.5,
+          })
         );
-        const pxY = Math.max(
-          h / 2 + 6,
-          Math.min(CANVAS_H - h / 2 - 6, cy + Math.sin(angleRad) * radiusPx)
-        );
-        ctx.fillStyle = bgCol;
-        ctx.fillRect(Math.round(pxX - w / 2), Math.round(pxY - h / 2), Math.round(w), h);
-        ctx.strokeStyle = borderCol;
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(Math.round(pxX - w / 2), Math.round(pxY - h / 2), Math.round(w), h);
-        ctx.fillStyle = textCol;
-        ctx.textAlign = 'center';
-        ctx.fillText(text, Math.round(pxX), Math.round(pxY + 4));
-        ctx.restore();
       };
 
       state.zoneTokens.forEach((z, zIdx) => {
@@ -768,10 +837,10 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             zy,
             zr,
             badgeAngle,
-            z.owner === 'player' ? '❄️我方元素风暴 6"' : '❄️敌方元素风暴 6"',
-            'rgba(15, 28, 40, 0.94)',
+            z.owner === 'player' ? '我方元素风暴 6"' : '敌方元素风暴 6"',
+            'rgba(13, 24, 36, 0.95)',
             strokeMain,
-            '#d9f8ff'
+            '#e4faff'
           );
         } else if (z.type === 'contagion') {
           // Rim-Glow Only (0% center haze!)
@@ -819,10 +888,10 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             zy,
             zr,
             -0.66,
-            '☣️DG腐蝇毒云 3.5"',
-            'rgba(22, 34, 14, 0.94)',
+            'DG腐蝇毒云 3.5"',
+            'rgba(18, 30, 12, 0.95)',
             '#b2ff59',
-            '#dcff99'
+            '#e4ffb0'
           );
         } else if (z.type === 'smoke') {
           const rimGrad = ctx.createRadialGradient(zx, zy, zr * 0.65, zx, zy, zr);
@@ -852,8 +921,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             zy,
             zr,
             -2.45 + zIdx * 0.2,
-            '💨浓烟遮蔽 2.5"',
-            'rgba(28, 34, 42, 0.94)',
+            '浓烟遮蔽 2.5"',
+            'rgba(24, 30, 38, 0.95)',
             '#e2ecf5',
             '#ffffff'
           );
@@ -886,28 +955,36 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             zy,
             zr,
             1.57,
-            '⚡电磁诡雷 1.8"',
-            'rgba(38, 24, 10, 0.94)',
+            '电磁诡雷 1.8"',
+            'rgba(34, 21, 9, 0.95)',
             '#ffb74d',
-            '#ffe082'
+            '#ffe699'
           );
         }
         ctx.restore();
       });
 
-      // 5. Render Fallen Operative Skull Markers (battlefield storytelling!)
+      // 5. Render Fallen Operative Markers (Crisp vector casualty token instead of blurry bitmap emoji)
       for (const deadOp of state.operatives.filter((o) => o.hp <= 0)) {
         const dx = Math.round(deadOp.x * PX_PER_INCH);
         const dy = Math.round(deadOp.y * PX_PER_INCH);
         ctx.save();
-        ctx.globalAlpha = 0.65;
-        ctx.fillStyle = '#1b1f26';
+        ctx.globalAlpha = 0.78;
+        ctx.fillStyle = '#171b22';
         ctx.beginPath();
-        ctx.arc(dx, dy + 2, 10, 0, Math.PI * 2);
+        ctx.arc(dx, dy + 2, 9.5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.font = '12px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('💀', dx, dy + 6);
+        ctx.strokeStyle = deadOp.side === 'player' ? '#4f7aa8' : '#a84742';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.strokeStyle = '#d9cfb8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(dx - 4, dy - 2);
+        ctx.lineTo(dx + 4, dy + 6);
+        ctx.moveTo(dx + 4, dy - 2);
+        ctx.lineTo(dx - 4, dy + 6);
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -928,11 +1005,16 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         ctx.arc(hx, hy, 6 * PX_PER_INCH, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('点击部署 6" 元素风暴', hx, hy);
         ctx.restore();
+        deferredTopLabels.push(() =>
+          drawHdPill(ctx, hx, hy, '点击部署 6" 元素风暴', {
+            bg: 'rgba(13, 22, 32, 0.95)',
+            border: '#7ce8ff',
+            color: '#e8fbff',
+            dotColor: '#7ce8ff',
+            fontSize: 12,
+          })
+        );
       }
 
       // 7. Active Operative Overlays (Free Move / Fall Back / Charge / Shoot / Equipment)
@@ -1065,29 +1147,25 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             const tags: string[] = [`${prev.totalInches}"/${prev.maxInches}"`];
             if (prev.climbPenaltyInches > 0) tags.push(`含攀爬${prev.climbPenaltyInches}"`);
             if (prev.onVantage) tags.push('▲制高点');
-            if (prev.inCoverFromEnemies > 0) tags.push('🛡️掩体');
-            if (prev.inStorm) tags.push('❄️风暴内');
+            if (prev.inCoverFromEnemies > 0) tags.push('掩体');
+            if (prev.inStorm) tags.push('风暴内');
             if (prev.contestedObjectives.length > 0)
-              tags.push(`🚩点${prev.contestedObjectives.join('')}`);
+              tags.push(`夺点${prev.contestedObjectives.join('')}`);
 
             const labelText = prev.valid
               ? tags.join(' · ')
               : prev.reasonIfInvalid || `${prev.totalInches}" 超距`;
 
-            ctx.font = 'bold 11px sans-serif';
-            const tw = ctx.measureText(labelText).width + 14;
-            const bx = Math.max(6, Math.min(CANVAS_W - tw - 6, gx - tw / 2));
-            const by = Math.max(22, gy - gr - 12);
-
-            ctx.fillStyle = 'rgba(20, 24, 30, 0.92)';
-            ctx.fillRect(bx, by - 16, tw, 20);
-            ctx.strokeStyle = prev.valid ? '#ffe066' : '#ff5252';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(bx, by - 16, tw, 20);
-            ctx.fillStyle = prev.valid ? '#fff3c4' : '#ff9e9e';
-            ctx.textAlign = 'left';
-            ctx.fillText(labelText, bx + 7, by - 2);
             ctx.restore();
+            deferredTopLabels.push(() =>
+              drawHdPill(ctx, gx, gy - gr - 18, labelText, {
+                bg: 'rgba(14, 19, 27, 0.96)',
+                border: prev.valid ? '#ffe066' : '#ff5252',
+                color: prev.valid ? '#fff6d6' : '#ffb8b8',
+                dotColor: prev.valid ? '#ffe066' : '#ff5252',
+                fontSize: 11.5,
+              })
+            );
           }
         }
 
@@ -1148,25 +1226,22 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
                 ctx.lineTo(ex, ey);
                 ctx.stroke();
               }
+              ctx.restore();
 
               if (hoveredOpId === en.uid) {
                 const msg = tp.valid
-                  ? `🎯 ${tp.distanceInches}" · ${tp.coachTip}`
-                  : `🔒 ${tp.blockedReason}`;
-                ctx.font = 'bold 11px sans-serif';
-                const mw = Math.min(CANVAS_W - 16, ctx.measureText(msg).width + 16);
-                const mx = Math.max(8, Math.min(CANVAS_W - mw - 8, ex - mw / 2));
-                const my = Math.max(26, ey - er - 14);
-                ctx.fillStyle = 'rgba(18, 22, 28, 0.94)';
-                ctx.fillRect(mx, my - 18, mw, 22);
-                ctx.strokeStyle = tp.valid ? '#5ce1ff' : '#ff6b6b';
-                ctx.lineWidth = 1.5;
-                ctx.strokeRect(mx, my - 18, mw, 22);
-                ctx.fillStyle = tp.valid ? '#d9f8ff' : '#ffb8b8';
-                ctx.textAlign = 'left';
-                ctx.fillText(msg, mx + 8, my - 3, mw - 16);
+                  ? `射程 ${tp.distanceInches}" · ${tp.coachTip}`
+                  : `受阻：${tp.blockedReason}`;
+                deferredTopLabels.push(() =>
+                  drawHdPill(ctx, ex, ey - er - 18, msg, {
+                    bg: 'rgba(14, 19, 27, 0.96)',
+                    border: tp.valid ? '#5ce1ff' : '#ff6b6b',
+                    color: tp.valid ? '#e2f9ff' : '#ffc2c2',
+                    dotColor: tp.valid ? '#5ce1ff' : '#ff6b6b',
+                    fontSize: 11.5,
+                  })
+                );
               }
-              ctx.restore();
             }
           }
         }
@@ -1282,47 +1357,50 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             ctx.setLineDash([]);
 
             let previewLabel = '';
+            let badgeCol = '#ffd54f';
             if (state.actionMode === 'place_eq_barricade') {
               ctx.fillStyle = 'rgba(255, 224, 130, 0.45)';
               ctx.strokeStyle = '#ffd54f';
               ctx.lineWidth = 2;
               ctx.fillRect(hx - 21, hy - 8, 42, 16);
               ctx.strokeRect(hx - 21, hy - 8, 42, 16);
-              previewLabel = `🛡️防弹路障盾 (永久轻掩体) · ${clamped.dist.toFixed(1)}"/2"`;
+              badgeCol = '#ffd54f';
+              previewLabel = `防弹路障盾 (永久轻掩体) · ${clamped.dist.toFixed(1)}"/2"`;
             } else {
               let previewR = 2.3 * PX_PER_INCH;
               let ringCol = '#7ce8ff';
               if (state.actionMode === 'throw_smoke') {
                 previewR = 2.5 * PX_PER_INCH;
                 ringCol = '#e2ecf5';
-                previewLabel = `💨烟雾雷 R2.5" (穿过遮蔽防暴击) · ${clamped.dist.toFixed(1)}"/6"`;
+                previewLabel = `烟雾雷 R2.5" (穿过遮蔽防暴击) · ${clamped.dist.toFixed(1)}"/6"`;
               } else if (state.actionMode === 'throw_eq_frag') {
                 previewR = 2.3 * PX_PER_INCH;
                 ringCol = '#ff9800';
-                previewLabel = `💣破片手雷 R2.3" (3~5范围伤) · ${clamped.dist.toFixed(1)}"/6"`;
+                previewLabel = `破片手雷 R2.3" (3~5范围伤) · ${clamped.dist.toFixed(1)}"/6"`;
               } else if (uaDef) {
                 if (uaDef.effectType === 'place_mine') {
                   previewR = 1.8 * PX_PER_INCH;
                   ringCol = '#ffb74d';
-                  previewLabel = `⚡电磁诡雷 R1.8" (敌入4~6伤 & -1AP) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 4}"`;
+                  previewLabel = `电磁诡雷 R1.8" (敌入4~6伤 & -1AP) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 4}"`;
                 } else if (uaDef.effectType === 'move_storm') {
                   previewR = 6 * PX_PER_INCH;
                   ringCol = '#7ce8ff';
-                  previewLabel = `❄️元素风暴 R6" (隐蔽冲锋+致命5+) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 18}"`;
+                  previewLabel = `元素风暴 R6" (隐蔽冲锋+致命5+) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 18}"`;
                 } else if (uaDef.effectType === 'place_contagion') {
                   previewR = 3.5 * PX_PER_INCH;
                   ringCol = '#b2ff59';
-                  previewLabel = `☣️腐蝇毒云 R3.5" (+3HP & 毒雾遮蔽)`;
+                  previewLabel = `腐蝇毒云 R3.5" (+3HP & 毒雾遮蔽)`;
                 } else if (uaDef.effectType === 'aoe_attack') {
                   previewR = 2.4 * PX_PER_INCH;
                   ringCol = '#ff9800';
-                  previewLabel = `💣${uaDef.name} R2.4" (3~5爆破伤) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 6}"`;
+                  previewLabel = `${uaDef.name} R2.4" (3~5爆破伤) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 6}"`;
                 } else {
                   previewR = 1.2 * PX_PER_INCH;
                   ringCol = '#69f0ae';
-                  previewLabel = `⚡${uaDef.name} · 点击目标释放`;
+                  previewLabel = `${uaDef.name} · 点击目标释放`;
                 }
               }
+              badgeCol = ringCol;
 
               ctx.fillStyle = 'rgba(124, 232, 255, 0.1)';
               ctx.strokeStyle = ringCol;
@@ -1336,25 +1414,24 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             }
 
             if (previewLabel) {
-              ctx.font = 'bold 11px sans-serif';
-              const lw = Math.min(CANVAS_W - 14, ctx.measureText(previewLabel).width + 14);
-              const lx = Math.max(7, Math.min(CANVAS_W - lw - 7, hx - lw / 2));
-              const ly = Math.max(24, hy - 22);
-              ctx.fillStyle = 'rgba(18, 22, 30, 0.94)';
-              ctx.fillRect(lx, ly - 17, lw, 20);
-              ctx.strokeStyle = '#ffd54f';
-              ctx.lineWidth = 1.4;
-              ctx.strokeRect(lx, ly - 17, lw, 20);
-              ctx.fillStyle = '#fff5cc';
-              ctx.textAlign = 'left';
-              ctx.fillText(previewLabel, lx + 7, ly - 3, lw - 14);
+              const finalLabel = previewLabel;
+              const finalBadgeCol = badgeCol;
+              deferredTopLabels.push(() =>
+                drawHdPill(ctx, hx, hy - 24, finalLabel, {
+                  bg: 'rgba(14, 19, 27, 0.96)',
+                  border: finalBadgeCol,
+                  color: '#fff8de',
+                  dotColor: finalBadgeCol,
+                  fontSize: 11.5,
+                })
+              );
             }
           }
           ctx.restore();
         }
       }
 
-      // 8. Render All Alive Operatives
+      // 8. Render All Alive Operatives (Steam HD-2D Hybrid: Nearest-Neighbor Crisp Pixel Miniatures + Smooth Vector UI)
       const aliveOps = state.operatives
         .filter((o) => o.hp > 0)
         .sort((a, b) => a.y - b.y);
@@ -1406,7 +1483,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           false,
           op.activatedThisTurn && !op.isCounteracting ? 0 : animFrame
         );
-        const drawSize = 44;
+        const drawSize = 52;
 
         if (op.activatedThisTurn && !isSelected && !op.isCounteracting) {
           ctx.globalAlpha = 0.72;
@@ -1415,9 +1492,11 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.filter = 'brightness(2.2)';
         }
 
+        // Strictly nearest-neighbor ONLY for pixel-art character sprite!
+        ctx.imageSmoothingEnabled = false;
         if (op.facing === 'left') {
           ctx.save();
-          ctx.translate(ox, oy - 12);
+          ctx.translate(ox, oy - 14);
           ctx.scale(-1, 1);
           ctx.drawImage(spriteCanvas, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
           ctx.restore();
@@ -1425,16 +1504,17 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.drawImage(
             spriteCanvas,
             ox - drawSize / 2,
-            oy - 12 - drawSize / 2,
+            oy - 14 - drawSize / 2,
             drawSize,
             drawSize
           );
         }
+        ctx.imageSmoothingEnabled = true;
         ctx.filter = 'none';
         ctx.globalAlpha = 1;
 
         // HP Bar
-        const barW = 34;
+        const barW = 36;
         const barH = 5;
         const barX = ox - barW / 2;
         const barY = oy + 11;
@@ -1450,7 +1530,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         ctx.fillRect(barX, barY, Math.round(barW * hpRatio), barH);
 
         // KT Order Token Badge
-        const tokX = ox + 17;
+        const tokX = ox + 18;
         const tokY = oy + 2;
         if (op.order === 'engage') {
           ctx.fillStyle = '#ff7b29';
@@ -1481,34 +1561,55 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               : op.side === 'player'
               ? '#5ce1ff'
               : '#ffd54f';
-            ctx.fillRect(ox - 16 + p * 6, oy - 34, 4, 4);
+            ctx.fillRect(ox - 16 + p * 6, oy - 38, 4.5, 4.5);
             ctx.strokeStyle = '#12151a';
             ctx.lineWidth = 1;
-            ctx.strokeRect(ox - 16 + p * 6, oy - 34, 4, 4);
+            ctx.strokeRect(ox - 16 + p * 6, oy - 38, 4.5, 4.5);
           }
         }
 
-        // Overhead Status Tags
+        // Overhead Status Tags (Deferred HD Vector Pills)
         if (op.onGuard) {
-          ctx.fillStyle = '#ffb74d';
-          ctx.font = 'bold 10px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('👁️警戒', ox, oy - 38);
+          deferredTopLabels.push(() =>
+            drawHdPill(ctx, ox, oy - 47, '警戒待命', {
+              bg: 'rgba(20, 18, 14, 0.94)',
+              border: '#ffb74d',
+              color: '#ffe4ad',
+              dotColor: '#ffb74d',
+              fontSize: 10,
+            })
+          );
         } else if (op.markerlights > 0) {
-          ctx.fillStyle = '#ffeb3b';
-          ctx.font = 'bold 10px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(`🎯×${op.markerlights}`, ox, oy - 38);
+          const mlCount = op.markerlights;
+          deferredTopLabels.push(() =>
+            drawHdPill(ctx, ox, oy - 47, `标记×${mlCount}`, {
+              bg: 'rgba(24, 22, 12, 0.94)',
+              border: '#ffeb3b',
+              color: '#fff9b0',
+              dotColor: '#ffeb3b',
+              fontSize: 10,
+            })
+          );
         } else if (op.omnispexScanned) {
-          ctx.fillStyle = '#69f0ae';
-          ctx.font = 'bold 10px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('👁️锁定', ox, oy - 38);
+          deferredTopLabels.push(() =>
+            drawHdPill(ctx, ox, oy - 47, '破隐锁定', {
+              bg: 'rgba(13, 24, 18, 0.94)',
+              border: '#69f0ae',
+              color: '#d0ffe5',
+              dotColor: '#69f0ae',
+              fontSize: 10,
+            })
+          );
         } else if (op.obscuredBuff) {
-          ctx.fillStyle = '#80d8ff';
-          ctx.font = 'bold 10px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('❄️帷幕', ox, oy - 38);
+          deferredTopLabels.push(() =>
+            drawHdPill(ctx, ox, oy - 47, '冰霜帷幕', {
+              bg: 'rgba(13, 22, 32, 0.94)',
+              border: '#80d8ff',
+              color: '#dff6ff',
+              dotColor: '#80d8ff',
+              fontSize: 10,
+            })
+          );
         }
 
         ctx.restore();
@@ -1553,19 +1654,34 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.lineTo(cx - 16, cy + 16);
           ctx.stroke();
         }
+        ctx.restore();
 
         if (fx.text) {
-          ctx.globalAlpha = Math.max(0, 1 - t * 0.9);
-          ctx.font = 'bold 13px sans-serif';
-          ctx.textAlign = 'center';
+          const fxAlpha = Math.max(0, 1 - t * 0.9);
+          const fxText = fx.text;
+          const fxCol = fx.color;
           const fxX = fx.x * PX_PER_INCH;
-          const fxY = fx.y * PX_PER_INCH - 24 - t * 24;
-          ctx.fillStyle = '#12151c';
-          ctx.fillText(fx.text, fxX + 1, fxY + 1);
-          ctx.fillStyle = fx.color;
-          ctx.fillText(fx.text, fxX, fxY);
+          const fxY = fx.y * PX_PER_INCH - 26 - t * 24;
+          deferredTopLabels.push(() => {
+            ctx.save();
+            ctx.globalAlpha = fxAlpha;
+            ctx.font = `800 13.5px ${HD_UI_FONT}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#0d1117';
+            ctx.lineWidth = 3.4;
+            ctx.strokeText(fxText, fxX, fxY);
+            ctx.fillStyle = fxCol;
+            ctx.fillText(fxText, fxX, fxY);
+            ctx.restore();
+          });
         }
-        ctx.restore();
+      }
+
+      // 10. Top-Most HD Vector UI Pass (Never occluded by miniatures or pixelated!)
+      for (const drawFn of deferredTopLabels) {
+        drawFn();
       }
 
       animId = requestAnimationFrame(render);
@@ -1589,7 +1705,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
                 className={`zone-chip ${focusedZoneId === null ? 'active' : ''}`}
                 onClick={() => setFocusedZoneId(null)}
               >
-                👁️全部光环
+                全部光环
               </button>
             )}
             {state.zoneTokens.map((z) => (
@@ -1607,13 +1723,13 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               >
                 {z.type === 'storm'
                   ? z.owner === 'player'
-                    ? '❄️我方风暴 ⓘ'
-                    : '❄️敌方风暴 ⓘ'
+                    ? '● 我方风暴 ⓘ'
+                    : '● 敌方风暴 ⓘ'
                   : z.type === 'contagion'
-                  ? '☣️DG毒云 ⓘ'
+                  ? '● DG毒云 ⓘ'
                   : z.type === 'smoke'
-                  ? '💨战术浓烟 ⓘ'
-                  : '⚡电磁诡雷 ⓘ'}
+                  ? '● 战术浓烟 ⓘ'
+                  : '● 电磁诡雷 ⓘ'}
               </button>
             ))}
           </div>
@@ -1641,13 +1757,13 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         onClick={() => setZoomed((z) => !z)}
         title="切换全局视野与像素细节放大视角"
       >
-        {zoomed ? '🔍 1.0x 全局' : '🔍 放大细节'}
+        {zoomed ? '1.0x 全局视野' : '放大战场细节'}
       </button>
       <canvas
         ref={canvasRef}
         id="killzone-canvas"
-        width={CANVAS_W}
-        height={CANVAS_H}
+        width={CANVAS_W * RENDER_SCALE}
+        height={CANVAS_H * RENDER_SCALE}
         onPointerMove={handlePointerMove}
         onPointerLeave={() => {
           setHoverInches(null);

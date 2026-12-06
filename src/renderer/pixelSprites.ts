@@ -1,6 +1,31 @@
-import type { FactionGroup, OperativeTemplate } from '../types/game';
+import type {
+  FactionGroup,
+  FactionId,
+  OperativeTemplate,
+  SpriteArchetype,
+} from '../types/game';
+import {
+  HD_FACTION_HERO_URLS,
+  HD_OPERATIVE_SPRITE_URLS,
+} from '../assets/hdPixelSprites';
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
+const hdImageCache = new Map<SpriteArchetype, HTMLImageElement>();
+
+function getDecodedHdSpriteImage(
+  archetype: SpriteArchetype
+): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  const url = HD_OPERATIVE_SPRITE_URLS[archetype];
+  if (!url) return null;
+  let img = hdImageCache.get(archetype);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    hdImageCache.set(archetype, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
 
 function shadeColor(hex: string, percent: number): string {
   const clean = hex.replace('#', '');
@@ -101,9 +126,29 @@ export function getOperativePixelCanvas(
   withStickerBorder = false,
   frame: 0 | 1 = 0
 ): HTMLCanvasElement {
-  const key = `${tmpl.templateId}_${withStickerBorder ? 'stk' : 'raw'}_${frame}`;
+  const hdImg = getDecodedHdSpriteImage(tmpl.sprite);
+  const key = `${tmpl.templateId}_${hdImg ? 'hd' : 'proc'}_${
+    withStickerBorder ? 'stk' : 'raw'
+  }_${frame}`;
   const cached = spriteCache.get(key);
   if (cached) return cached;
+
+  if (hdImg) {
+    const BOX = 112;
+    const hdCanvas = document.createElement('canvas');
+    hdCanvas.width = BOX;
+    hdCanvas.height = BOX;
+    const hCtx = hdCanvas.getContext('2d')!;
+    hCtx.imageSmoothingEnabled = false;
+    const scale = Math.min((BOX - 4) / hdImg.naturalWidth, (BOX - 6) / hdImg.naturalHeight);
+    const dw = Math.max(1, Math.round(hdImg.naturalWidth * scale));
+    const dh = Math.max(1, Math.round(hdImg.naturalHeight * scale));
+    const dx = Math.round((BOX - dw) / 2);
+    const dy = Math.round(BOX - dh - 2 - (frame === 1 ? 2 : 0));
+    hCtx.drawImage(hdImg, dx, dy, dw, dh);
+    spriteCache.set(key, hdCanvas);
+    return hdCanvas;
+  }
 
   const W = 32;
   const H = 32;
@@ -467,9 +512,25 @@ export function getOperativePixelCanvas(
   return finished;
 }
 
-export function getOperativeDataUrl(tmpl: OperativeTemplate, withStickerBorder = true): string {
+export function getOperativeDataUrl(
+  tmpl: OperativeTemplate,
+  withStickerBorder = true
+): string {
+  const hdUrl = HD_OPERATIVE_SPRITE_URLS[tmpl.sprite];
+  if (hdUrl) {
+    // Also trigger background Image decode so canvas battles have it ready immediately
+    getDecodedHdSpriteImage(tmpl.sprite);
+    return hdUrl;
+  }
   const c = getOperativePixelCanvas(tmpl, withStickerBorder, 0);
   return c.toDataURL();
+}
+
+export function getFactionHeroDataUrl(
+  factionId: FactionId,
+  fallbackTmpl: OperativeTemplate
+): string {
+  return HD_FACTION_HERO_URLS[factionId] || getOperativeDataUrl(fallbackTmpl, true);
 }
 
 // Crisp Pixel Faction Emblem generator for Faction Selection Cards
