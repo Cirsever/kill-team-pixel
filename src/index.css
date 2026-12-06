@@ -2908,3 +2908,468 @@ button:disabled {
   color: #181b22;
   border-color: #14181f;
 }
+
+/* ==================== EQUIPMENT, TRAPS & WARGEAR EXPLANATION UI ==================== */
+.obj-right-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wargear-mini-bar-btn {
+  background: linear-gradient(180deg, #2b445e 0%, #1e3145 100%);
+  color: #dff4ff;
+  border: 1.5px solid #5bc8f5;
+  border-radius: 5px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+  transition: filter 0.12s, transform 0.1s;
+}
+
+.wargear-mini-bar-btn:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+
+.unit-row-wg-tag {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #ffe8a3;
+  background: rgba(255, 193, 7, 0.16);
+  border: 1px solid rgba(255, 213, 79, 0.42);
+}
+
+.squad-wg-mini-tag {
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #1a3b5c;
+  background: #d3ecff;
+  border: 1px solid #6ba8d6;
+  white-space: nowrap;
+}
+
+.side-panel-head-flex {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.wg-inline-link-btn {
+  background: #2b4c6b;
+  color: #d9f3ff;
+  border: 1px solid #64c2ec;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.wg-inline-close-btn {
+  background: #333c4a;
+  color: #dce4f0;
+  border: 1px solid #59677d;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.wg-side-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wg-side-row {
+  background: rgba(18, 23, 31, 0.6);
+  border: 1px solid #3c4a5e;
+  border-radius: 5px;
+  padding: 5px 7px;
+}
+
+.wg-side-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #f4efe0;
+}
+
+.wg-side-row-desc {
+  font-size: 11px;
+  color: #a9bfd6;
+  margin-top: 2px;
+}
+
+.wg-mini-state {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.wg-mini-state.ok {
+  background: #23593e;
+  color: #98ffcb;
+}
+
+.wg-mini-state.pas {
+  background: #284566;
+  color: #9be4ff;
+}
+
+.wg-mini-state.used {
+  background: #3a3f4a;
+  color: #9ba5b4;
+}
+
+/* Active Wargear Aiming Strip */
+.wargear-aiming-bar {
+  background: linear-gradient(90deg, #1b354d 0%, #242f3f 100%);
+  border-top: 2.5px solid #5ce1ff;
+  justify-content: space-between;
+}
+
+.wargear-aim-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wargear-aim-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #fff6d6;
+}
+
+.wargear-aim-tag {
+  background: rgba(92, 225, 255, 0.18);
+  border: 1px solid #5ce1ff;
+  color: #b5f2ff;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.wargear-aim-desc {
+  font-size: 12px;
+  color: #d6ecff;
+  line-height: 1.38;
+}
+
+/* Rich Interact Wargear Cards Tray */
+.interact-tray {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  max-height: 36dvh;
+  overflow-y: auto;
+  padding: 8px 12px;
+}
+
+.interact-tray-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.interact-tray-head-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.interact-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+  gap: 7px;
+}
+
+.wargear-tray-card {
+  text-align: left;
+  background: #242e3c;
+  color: #edf4fc;
+  border: 1.8px solid #4c5c73;
+  border-radius: 7px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: transform 0.1s, border-color 0.12s, background 0.12s;
+}
+
+.wargear-tray-card:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: #2c394b;
+  border-color: #ffd54f;
+}
+
+.wargear-tray-card.specialist {
+  background: linear-gradient(180deg, #2a394f 0%, #202b3b 100%);
+  border-color: #ffb74d;
+}
+
+.wargear-tray-card.equipment {
+  background: linear-gradient(180deg, #1f3b4d 0%, #1b2d3b 100%);
+  border-color: #5ce1ff;
+}
+
+.wargear-tray-card.mission {
+  border-color: #69f0ae;
+}
+
+.wtc-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wtc-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #fff8e3;
+}
+
+.wtc-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #384558;
+  color: #dce6f5;
+}
+
+.wtc-badge.spec {
+  background: rgba(255, 183, 77, 0.22);
+  color: #ffe082;
+  border: 1px solid rgba(255, 183, 77, 0.55);
+}
+
+.wtc-badge.eq {
+  background: rgba(92, 225, 255, 0.2);
+  color: #aef0ff;
+  border: 1px solid rgba(92, 225, 255, 0.5);
+}
+
+.wtc-badge.obj {
+  background: rgba(105, 240, 174, 0.2);
+  color: #b9f6ca;
+}
+
+.wtc-meta {
+  font-size: 11px;
+  font-weight: 800;
+  color: #8ee4ff;
+}
+
+.wtc-desc {
+  font-size: 11.5px;
+  line-height: 1.36;
+  color: #cad8ea;
+}
+
+/* Zone / Mine / Smoke Rule Callout on Canvas Top-Left */
+.zone-filter-strip {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.zone-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.zone-chip.z-haywire_mine {
+  color: #ffe082;
+  border-color: #ffb74d;
+}
+
+.zone-chip.z-haywire_mine.active {
+  background: rgba(66, 40, 14, 0.95);
+  box-shadow: 0 0 8px rgba(255, 183, 77, 0.5);
+}
+
+.zone-rule-callout {
+  background: rgba(16, 21, 28, 0.94);
+  border: 1.5px solid #ffd54f;
+  border-radius: 6px;
+  padding: 6px 9px;
+  max-width: 300px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.zone-rule-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #ffe082;
+  margin-bottom: 3px;
+}
+
+.zone-rule-head span {
+  font-size: 10.5px;
+  color: #9be4ff;
+  font-weight: 800;
+}
+
+.zone-rule-desc {
+  font-size: 11px;
+  line-height: 1.38;
+  color: #e4eef9;
+}
+
+/* WargearGuideModal & Datacard Wargear Sections */
+.wargear-guide-modal {
+  max-width: 580px;
+}
+
+.wg-section-header {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #f6ebd2;
+  background: #262f3c;
+  border: 1.5px solid #161a21;
+  border-radius: 5px;
+  padding: 5px 10px;
+  margin: 10px 0 7px;
+}
+
+.wg-status-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.wg-status-pill.ready {
+  background: #d1f5db;
+  color: #165c29;
+  border: 1px solid #4caf50;
+}
+
+.wg-status-pill.passive {
+  background: #d2ecff;
+  color: #164970;
+  border: 1px solid #4da3ff;
+}
+
+.wg-status-pill.used {
+  background: #d8cfc0;
+  color: #6b6252;
+  border: 1px solid #9c917d;
+}
+
+.wg-spec-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 4px 0 5px;
+}
+
+.wg-spec-chip {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #dfd3b5;
+  color: #363025;
+  border: 1px solid #8c8067;
+}
+
+.wg-spec-chip.accent {
+  background: #d6ecfa;
+  color: #16466b;
+  border-color: #5b9bc9;
+}
+
+.wg-howto-box {
+  margin-top: 6px;
+  padding: 5px 8px;
+  background: #e7dcc0;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #29241c;
+}
+
+.specialist-wg-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px dashed #9e9278;
+}
+
+.specialist-wg-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.specialist-wg-avatar {
+  width: 38px;
+  height: 38px;
+}
+
+.specialist-wg-name {
+  font-size: 13.5px;
+}
+
+.specialist-wg-state {
+  font-size: 11px;
+  color: #5c5343;
+  font-weight: 700;
+}
+
+.specialist-sub-item {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(90, 80, 62, 0.2);
+}
+
+.specialist-sub-item.active-ua {
+  background: rgba(255, 248, 225, 0.65);
+  border: 1px solid #bfa97a;
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+
+.specialist-shared-eq-hint {
+  margin-top: 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: #dcebf7;
+  color: #1d496b;
+  font-size: 11px;
+  font-weight: 800;
+}
+

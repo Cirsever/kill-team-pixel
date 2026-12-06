@@ -14,7 +14,11 @@ import type {
   TeamSide,
 } from '../types/game';
 import { ALL_ROSTERS, FACTION_GROUPS, ROSTER_PLAGUE_MARINES, ROSTER_WOLF_SCOUTS } from '../data/factions';
-import { EQUIPMENT_CARDS } from '../data/equipment';
+import {
+  EQUIPMENT_CARDS,
+  getEquipmentRichMeta,
+  getOperativeWargearTags,
+} from '../data/equipment';
 import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
 import { createInitialGameState } from '../engine/gameLogic';
 import { sfx } from '../engine/sfx';
@@ -777,6 +781,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
             <div className="crit-cards-grid">
               {EQUIPMENT_CARDS.map((eq) => {
                 const chosen = playerEquipment.includes(eq.id);
+                const meta = getEquipmentRichMeta(eq.id);
                 return (
                   <button
                     key={eq.id}
@@ -785,6 +790,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                     className={`crit-choice-card ${chosen ? 'active' : ''}`}
                     onClick={() => toggleEquipment(eq.id)}
                   >
+                    <div className="tac-arch-tag">{meta.tagLabel}</div>
                     <div className="crit-choice-name">
                       {chosen ? '✅ ' : ''}
                       {eq.icon} {eq.name}
@@ -802,30 +808,36 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
         <div className="squad-preview-header">
           <span>
             小队预览 ({playerRoster.name} · {playerRoster.operatives.length} 单位) ——{' '}
-            <em>点击任意特工查看桌面数据卡</em>
+            <em>点击任意特工查看专属诡雷/特技与共享装备说明</em>
           </span>
         </div>
 
         <div className="squad-preview-strip">
-          {playerRoster.operatives.map((op) => (
-            <button
-              key={op.templateId}
-              type="button"
-              className="squad-portrait-tile"
-              onClick={() => {
-                sfx.playClick();
-                setInspectTemplate(op);
-              }}
-              title={`查看 ${op.name} 详情`}
-            >
-              <img
-                src={getOperativeDataUrl(op, true)}
-                alt={op.shortName}
-                className="kt-pixel-img squad-portrait-img"
-              />
-              <span className="squad-portrait-name">{op.shortName}</span>
-            </button>
-          ))}
+          {playerRoster.operatives.map((op) => {
+            const wgTags = getOperativeWargearTags(op);
+            return (
+              <button
+                key={op.templateId}
+                type="button"
+                className="squad-portrait-tile"
+                onClick={() => {
+                  sfx.playClick();
+                  setInspectTemplate(op);
+                }}
+                title={`查看 ${op.name} 武器、专属装备与特技详情`}
+              >
+                <img
+                  src={getOperativeDataUrl(op, true)}
+                  alt={op.shortName}
+                  className="kt-pixel-img squad-portrait-img"
+                />
+                <span className="squad-portrait-name">{op.shortName}</span>
+                {wgTags[0] && (
+                  <span className="squad-wg-mini-tag">{wgTags[0]}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         {mode !== 'online_pvp' && (
@@ -845,6 +857,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
           template={inspectTemplate}
           factionLabel={playerRoster.name}
           bannerColor={playerRoster.themeColor}
+          teamEquipment={playerEquipment}
           onClose={() => setInspectTemplate(null)}
         />
       )}

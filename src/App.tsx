@@ -57,11 +57,17 @@ import { OperativeDetailModal } from './components/OperativeDetailModal';
 import { MeleeModal, ShootingModal } from './components/CombatModals';
 import { InitiativeModal } from './components/InitiativeModal';
 import { GuidedTutorialOverlay } from './components/GuidedTutorialOverlay';
+import { WargearGuideModal } from './components/WargearGuideModal';
 import {
   CodexModal,
   MissionIntelModal,
   PloysModal,
 } from './components/CardsAndCodexModal';
+import {
+  getEquipmentRichMeta,
+  getOperativeWargearTags,
+  getUniqueActionRichMeta,
+} from './data/equipment';
 import { getOperativeDataUrl } from './renderer/pixelSprites';
 import './index.css';
 
@@ -69,6 +75,7 @@ export function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [showPloys, setShowPloys] = useState(false);
   const [showMissionIntel, setShowMissionIntel] = useState(false);
+  const [showWargearGuide, setShowWargearGuide] = useState(false);
   const [showCodex, setShowCodex] = useState(false);
   const [showInteractTray, setShowInteractTray] = useState(false);
   const [showSquadDrawer, setShowSquadDrawer] = useState(false);
@@ -1362,14 +1369,39 @@ export function App() {
             })}
           </div>
 
-          <button
-            type="button"
-            className="tacop-mini-card-btn"
-            onClick={() => setShowMissionIntel(true)}
-          >
-            🃏 {currentTeamForHud.tacOp.name.slice(0, 4)}{' '}
-            {currentTeamForHud.score.tacVp}/6
-          </button>
+          <div className="obj-right-btns">
+            <button
+              id="open-wargear-guide-btn"
+              type="button"
+              className="wargear-mini-bar-btn"
+              onClick={() => {
+                sfx.playClick();
+                setShowWargearGuide(true);
+              }}
+              title="查看小队携带通用装备（如烟雾手雷）与各角色专属诡雷/特技详细说明"
+            >
+              🎒 装备：
+              {currentTeamForHud.equipment
+                .map((eqId) => {
+                  const m = getEquipmentRichMeta(eqId);
+                  const used = currentTeamForHud.usedEquipmentIds.includes(eqId);
+                  return `${m.card.icon}${m.card.name.slice(0, 4)}${
+                    used ? '(已用)' : ''
+                  }`;
+                })
+                .join(' · ')}{' '}
+              ⓘ
+            </button>
+
+            <button
+              type="button"
+              className="tacop-mini-card-btn"
+              onClick={() => setShowMissionIntel(true)}
+            >
+              🃏 {currentTeamForHud.tacOp.name.slice(0, 4)}{' '}
+              {currentTeamForHud.score.tacVp}/6
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1565,6 +1597,7 @@ export function App() {
               .map((op) => {
                 const dead = op.hp <= 0;
                 const selected = op.uid === gameState.selectedOperativeId;
+                const wgTags = getOperativeWargearTags(op.template);
                 return (
                   <div
                     key={op.uid}
@@ -1596,6 +1629,9 @@ export function App() {
                       <div className="unit-row-sub">
                         HP {op.hp}/{op.maxHp} · AP {op.ap}/{op.maxAp} · 移{op.template.move}"
                       </div>
+                      {wgTags[0] && (
+                        <div className="unit-row-wg-tag">{wgTags[0]}</div>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -1606,7 +1642,7 @@ export function App() {
                           p ? { ...p, inspectOperativeId: op.uid } : p
                         );
                       }}
-                      title="查看数据卡"
+                      title="查看武器与专属装备说明"
                     >
                       📋
                     </button>
@@ -1625,6 +1661,7 @@ export function App() {
               .map((op) => {
                 const dead = op.hp <= 0;
                 const selected = op.uid === gameState.selectedOperativeId;
+                const wgTags = getOperativeWargearTags(op.template);
                 return (
                   <div
                     key={op.uid}
@@ -1653,6 +1690,7 @@ export function App() {
                       </div>
                       <div className="unit-row-sub">
                         HP {op.hp}/{op.maxHp} · 护甲 {op.template.save}+
+                        {wgTags[0] ? ` · ${wgTags[0]}` : ''}
                       </div>
                     </div>
                     <button
@@ -1798,11 +1836,58 @@ export function App() {
                   gameState.actionMode === 'shoot' &&
                   '🔫 瞄准规则：绿圈为合法目标；若目标显示🔒【隐蔽+轻掩体】，尝试爬上▲制高点或冲锋破隐！'}
                 {gameState.phase === 'firefight' &&
+                  (gameState.actionMode === 'unique_action' ||
+                    gameState.actionMode === 'throw_smoke' ||
+                    gameState.actionMode === 'throw_eq_frag' ||
+                    gameState.actionMode === 'place_eq_barricade') &&
+                  '🎯 装备与专长瞄准中：地图青色虚线圈为最大施放距离，点击落点即可投掷烟雾/手雷或埋设诡雷！'}
+                {gameState.phase === 'firefight' &&
+                  gameState.actionMode === 'dash' &&
+                  '💨 冲刺微调 (3" · 1AP)：可在常规移动前后额外微调 3" 抢入掩体或目标点，但不可进入敌军 1" 控制圈。'}
+                {gameState.phase === 'firefight' &&
                   gameState.actionMode === 'idle' &&
-                  '💡 提示：点击下方行动卡执行移动/射击/冲锋/交互；右键任意小人直接查看桌面原版数据卡。'}
+                  '💡 提示：点击【⚙️ 交互】可查看并释放角色专属诡雷/特技或小队烟雾雷；点击顶部【🎒 装备】查看全队道具详情。'}
               </p>
             </div>
           )}
+
+          <div className="side-panel-card-summary wargear-side-box">
+            <div className="side-panel-head-flex">
+              <span className="side-panel-title" style={{ marginBottom: 0 }}>
+                🎒 小队装备与诡雷速览
+              </span>
+              <button
+                type="button"
+                className="wg-inline-link-btn"
+                onClick={() => setShowWargearGuide(true)}
+              >
+                详细说明 ▸
+              </button>
+            </div>
+            <div className="wg-side-list">
+              {currentTeamForHud.equipment.map((eqId) => {
+                const m = getEquipmentRichMeta(eqId);
+                const used = currentTeamForHud.usedEquipmentIds.includes(eqId);
+                return (
+                  <div key={eqId} className="wg-side-row">
+                    <div className="wg-side-row-top">
+                      <strong>
+                        {m.card.icon} {m.card.name}
+                      </strong>
+                      <span
+                        className={`wg-mini-state ${
+                          !m.isActive ? 'pas' : used ? 'used' : 'ok'
+                        }`}
+                      >
+                        {!m.isActive ? '常驻' : used ? '已用' : '可用1次'}
+                      </span>
+                    </div>
+                    <div className="wg-side-row-desc">{m.shortSpec}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="side-panel-card-summary">
             <div className="side-panel-title">🃏 本局计分面板 (满分 21VP)</div>
@@ -1834,7 +1919,7 @@ export function App() {
         </aside>
       </div>
 
-      {/* CONTEXTUAL WEAPON / INTERACT SUB-TRAY */}
+      {/* CONTEXTUAL WEAPON / WARGEAR AIMING / INTERACT SUB-TRAY */}
       {activeOp &&
         gameState.phase === 'firefight' &&
         gameState.actionMode === 'shoot' &&
@@ -1867,141 +1952,124 @@ export function App() {
           </div>
         )}
 
+      {/* ACTIVE WARGEAR / SPECIALIST SKILL / DASH AIMING BANNER */}
+      {activeOp &&
+        gameState.phase === 'firefight' &&
+        (gameState.actionMode === 'unique_action' ||
+          gameState.actionMode === 'throw_smoke' ||
+          gameState.actionMode === 'throw_eq_frag' ||
+          gameState.actionMode === 'place_eq_barricade' ||
+          gameState.actionMode === 'dash' ||
+          gameState.actionMode === 'fall_back') &&
+        (() => {
+          let title = '';
+          let tag = '';
+          let desc = '';
+          if (gameState.actionMode === 'throw_smoke') {
+            const m = getEquipmentRichMeta('eq_smoke_grenade');
+            title = `${m.card.icon} ${m.card.name}`;
+            tag = '小队共享通用装备 · 1AP';
+            desc = m.aimPrompt || m.card.summary;
+          } else if (gameState.actionMode === 'throw_eq_frag') {
+            const m = getEquipmentRichMeta('eq_frag_pack');
+            title = `${m.card.icon} ${m.card.name}`;
+            tag = '小队共享通用装备 · 1AP';
+            desc = m.aimPrompt || m.card.summary;
+          } else if (gameState.actionMode === 'place_eq_barricade') {
+            const m = getEquipmentRichMeta('eq_barricade');
+            title = `${m.card.icon} ${m.card.name}`;
+            tag = '小队共享通用装备 · 1AP';
+            desc = m.aimPrompt || m.card.summary;
+          } else if (
+            gameState.actionMode === 'unique_action' &&
+            gameState.selectedUniqueActionId
+          ) {
+            const ua = activeOp.template.uniqueActions.find(
+              (u) => u.id === gameState.selectedUniqueActionId
+            );
+            if (ua) {
+              const um = getUniqueActionRichMeta(ua);
+              title = `${um.icon} ${ua.name}`;
+              tag = `${activeOp.template.shortName}专属特技 · ${ua.apCost}AP · ${um.limitLabel}`;
+              desc = um.aimPrompt;
+            }
+          } else if (gameState.actionMode === 'dash') {
+            title = '💨 冲刺微调 (Dash)';
+            tag = '通用机动动作 · 1AP';
+            desc =
+              '点击角色周围 3" 绿圈内任意合法位置快速转移落点（不可进入敌军 1" 近战控制圈）。';
+          } else if (gameState.actionMode === 'fall_back') {
+            title = '🏃 战术撤退 (Fall Back)';
+            tag = '脱离近战动作 · 2AP';
+            desc =
+              '点击圆环内脱离所有敌军 1" 红圈的安全位置撤出肉搏，使友军可以自由集火该敌军！';
+          }
+          return (
+            <div className="contextual-subtray wargear-aiming-bar">
+              <div className="wargear-aim-info">
+                <div className="wargear-aim-head">
+                  <strong>🎯 正在释放：{title}</strong>
+                  <span className="wargear-aim-tag">{tag}</span>
+                </div>
+                <div className="wargear-aim-desc">{desc}</div>
+              </div>
+              <button
+                id="cancel-wargear-aim-btn"
+                type="button"
+                className="cream-rivet-btn subtle"
+                onClick={() =>
+                  setGameState((p) =>
+                    p
+                      ? {
+                          ...p,
+                          actionMode: 'idle',
+                          selectedUniqueActionId: null,
+                        }
+                      : p
+                  )
+                }
+              >
+                ✕ 取消
+              </button>
+            </div>
+          );
+        })()}
+
+      {/* DETAILED WARGEAR & SPECIALIST INTERACT TRAY */}
       {activeOp &&
         gameState.phase === 'firefight' &&
         showInteractTray &&
         canActWithSelected && (
           <div className="contextual-subtray interact-tray">
-            <div className="subtray-pills">
-              {/* 3" Dash */}
-              {!gameState.isCounteractWindow && (
+            <div className="interact-tray-header">
+              <span className="subtray-label">
+                ⚙️ 【{activeOp.template.shortName}】可用专属装备 · 小队共享道具与战术动作：
+              </span>
+              <div className="interact-tray-head-btns">
                 <button
                   type="button"
-                  className="subtray-btn"
-                  disabled={
-                    activeOp.ap < 1 ||
-                    activeOp.hasDashedThisActivation ||
-                    activeOp.hasChargedThisTurn ||
-                    engagedEnemies.length > 0
-                  }
+                  className="wg-inline-link-btn"
                   onClick={() => {
                     setShowInteractTray(false);
-                    setGameState((p) => (p ? { ...p, actionMode: 'dash' } : p));
+                    setShowWargearGuide(true);
                   }}
                 >
-                  💨 冲刺 Dash (3" 微调 · 1AP)
+                  🎒 全部装备与诡雷图鉴 ▸
                 </button>
-              )}
-
-              {/* 2AP Fall Back when engaged in melee! */}
-              {engagedEnemies.length > 0 && (
                 <button
                   type="button"
-                  className="subtray-btn highlight"
-                  disabled={!canFallBack}
-                  onClick={() => {
-                    setShowInteractTray(false);
-                    setGameState((p) =>
-                      p ? { ...p, actionMode: 'fall_back' } : p
-                    );
-                  }}
+                  className="wg-inline-close-btn"
+                  onClick={() => setShowInteractTray(false)}
                 >
-                  🏃 战术撤退 Fall Back (脱离近战 · 2AP)
+                  收起 ✕
                 </button>
-              )}
+              </div>
+            </div>
 
-              {/* 1AP Guard Overwatch */}
-              {!gameState.isCounteractWindow &&
-                rangedWeapons.length > 0 &&
-                engagedEnemies.length === 0 && (
-                  <button
-                    type="button"
-                    className="subtray-btn"
-                    disabled={activeOp.ap < 1 || activeOp.onGuard}
-                    onClick={() => {
-                      sfx.playClick();
-                      setShowInteractTray(false);
-                      setGameState((p) =>
-                        p
-                          ? {
-                              ...p,
-                              stateVersion: p.stateVersion + 1,
-                              operatives: p.operatives.map((o) =>
-                                o.uid === activeOp.uid
-                                  ? {
-                                      ...o,
-                                      ap: o.ap - 1,
-                                      order: 'engage',
-                                      onGuard: true,
-                                    }
-                                  : o
-                              ),
-                              battleLog: [
-                                ...p.battleLog,
-                                `👁️【${activeOp.template.shortName}】进入【警戒架枪 Guard】状态，随时反应射击暴露移动的敌军！`,
-                              ],
-                            }
-                          : p
-                      );
-                    }}
-                  >
-                    👁️ 警戒架枪 Guard (反应射击 · 1AP)
-                  </button>
-                )}
-
-              {/* Objective Mission Action */}
-              {nearbyControllableObj && !activeOp.template.isBeastOrDrone && (
-                <button
-                  type="button"
-                  className="subtray-btn highlight"
-                  disabled={activeOp.ap < 1}
-                  onClick={() => {
-                    sfx.playStormOrBuff();
-                    setShowInteractTray(false);
-                    setGameState((p) =>
-                      p
-                        ? resolvePostActionLifecycle(
-                            performObjectiveMissionAction(
-                              p,
-                              activeOp.uid,
-                              nearbyControllableObj.id
-                            ),
-                            activeOp.uid
-                          )
-                        : p
-                    );
-                  }}
-                >
-                  📡 点 {nearbyControllableObj.id}：
-                  {gameState.critOp.missionActionName}
-                </button>
-              )}
-
-              {/* Gallowdark Hatchway Open/Close */}
-              {nearbyDoor && (
-                <button
-                  type="button"
-                  className="subtray-btn highlight"
-                  disabled={activeOp.ap < 1}
-                  onClick={() => {
-                    sfx.playClick();
-                    setShowInteractTray(false);
-                    setGameState((p) =>
-                      p
-                        ? resolvePostActionLifecycle(
-                            toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id),
-                            activeOp.uid
-                          )
-                        : p
-                    );
-                  }}
-                >
-                  🚪 {nearbyDoor.isOpen ? '关闭' : '打开'}【{nearbyDoor.name}】(1AP)
-                </button>
-              )}
-
-              {/* Operative Specialist Unique Actions */}
+            <div className="interact-cards-grid">
+              {/* 1. Operative Specialist Unique Actions FIRST (e.g. Trapmaster Haywire Mine, Skjald Storm, Fangbearer Heal) */}
               {activeOp.template.uniqueActions.map((ua) => {
+                const um = getUniqueActionRichMeta(ua);
                 const usedTurn = activeOp.usedOnceTurnActions.includes(ua.id);
                 const usedBattle = activeOp.usedOnceBattleActions.includes(ua.id);
                 const disabled =
@@ -2009,8 +2077,9 @@ export function App() {
                 return (
                   <button
                     key={ua.id}
+                    id={`interact-ua-${ua.id}`}
                     type="button"
-                    className="subtray-btn skill"
+                    className="wargear-tray-card specialist"
                     disabled={disabled}
                     onClick={() => {
                       setShowInteractTray(false);
@@ -2043,94 +2112,238 @@ export function App() {
                       }
                     }}
                   >
-                    ⚡ {ua.name} ({ua.apCost}AP
-                    {usedBattle ? '·已用完' : usedTurn ? '·本轮已用' : ''})
+                    <div className="wtc-top">
+                      <span className="wtc-title">
+                        {um.icon} {ua.name}
+                      </span>
+                      <span className="wtc-badge spec">
+                        角色专属 · {ua.apCost}AP ·{' '}
+                        {usedBattle
+                          ? '已用完'
+                          : usedTurn
+                          ? '本轮已用'
+                          : um.limitLabel}
+                      </span>
+                    </div>
+                    <div className="wtc-meta">{um.rangeLabel}</div>
+                    <div className="wtc-desc">{ua.description}</div>
                   </button>
                 );
               })}
 
-              {/* Team Universal Equipment Active Items */}
+              {/* 2. Team Shared Universal Equipment Active Items (Smoke Grenade / Frag / Barricade / Med-Stimms) */}
               {!activeOp.template.isBeastOrDrone &&
-                currentTeamForHud.equipment.includes('eq_smoke_grenade') &&
-                !currentTeamForHud.usedEquipmentIds.includes('eq_smoke_grenade') && (
-                  <button
-                    type="button"
-                    className="subtray-btn skill"
-                    disabled={activeOp.ap < 1}
-                    onClick={() => {
-                      setShowInteractTray(false);
-                      setGameState((p) =>
-                        p ? { ...p, actionMode: 'throw_smoke' } : p
-                      );
-                    }}
-                  >
-                    💨 装备：投掷烟雾雷 (1AP)
-                  </button>
-                )}
+                currentTeamForHud.equipment.map((eqId) => {
+                  const em = getEquipmentRichMeta(eqId);
+                  if (!em.isActive) return null;
+                  const isUsed =
+                    currentTeamForHud.usedEquipmentIds.includes(eqId);
+                  return (
+                    <button
+                      key={eqId}
+                      id={`interact-eq-${eqId}`}
+                      type="button"
+                      className="wargear-tray-card equipment"
+                      disabled={activeOp.ap < 1 || isUsed}
+                      onClick={() => {
+                        setShowInteractTray(false);
+                        if (eqId === 'eq_med_stimms') {
+                          sfx.playStormOrBuff();
+                          setGameState((p) =>
+                            p
+                              ? resolvePostActionLifecycle(
+                                  performEquipmentAction(
+                                    p,
+                                    activeOp.uid,
+                                    'eq_med_stimms',
+                                    activeOp.x,
+                                    activeOp.y
+                                  ),
+                                  activeOp.uid
+                                )
+                              : p
+                          );
+                        } else {
+                          const modeMap: Record<string, GameState['actionMode']> = {
+                            eq_smoke_grenade: 'throw_smoke',
+                            eq_frag_pack: 'throw_eq_frag',
+                            eq_barricade: 'place_eq_barricade',
+                          };
+                          setGameState((p) =>
+                            p ? { ...p, actionMode: modeMap[eqId] || 'idle' } : p
+                          );
+                        }
+                      }}
+                    >
+                      <div className="wtc-top">
+                        <span className="wtc-title">
+                          {em.card.icon} {em.card.name}
+                        </span>
+                        <span className="wtc-badge eq">
+                          小队共享装备 · 1AP · {isUsed ? '已耗尽' : '限1次'}
+                        </span>
+                      </div>
+                      <div className="wtc-meta">{em.shortSpec}</div>
+                      <div className="wtc-desc">{em.card.summary}</div>
+                    </button>
+                  );
+                })}
 
-              {!activeOp.template.isBeastOrDrone &&
-                currentTeamForHud.equipment.includes('eq_frag_pack') &&
-                !currentTeamForHud.usedEquipmentIds.includes('eq_frag_pack') && (
-                  <button
-                    type="button"
-                    className="subtray-btn skill"
-                    disabled={activeOp.ap < 1}
-                    onClick={() => {
-                      setShowInteractTray(false);
-                      setGameState((p) =>
-                        p ? { ...p, actionMode: 'throw_eq_frag' } : p
-                      );
-                    }}
-                  >
-                    💣 装备：投掷破片雷 (1AP)
-                  </button>
-                )}
+              {/* 3. Objective Mission Action */}
+              {nearbyControllableObj && !activeOp.template.isBeastOrDrone && (
+                <button
+                  type="button"
+                  className="wargear-tray-card mission"
+                  disabled={activeOp.ap < 1}
+                  onClick={() => {
+                    sfx.playStormOrBuff();
+                    setShowInteractTray(false);
+                    setGameState((p) =>
+                      p
+                        ? resolvePostActionLifecycle(
+                            performObjectiveMissionAction(
+                              p,
+                              activeOp.uid,
+                              nearbyControllableObj.id
+                            ),
+                            activeOp.uid
+                          )
+                        : p
+                    );
+                  }}
+                >
+                  <div className="wtc-top">
+                    <span className="wtc-title">
+                      📡 点 {nearbyControllableObj.id}：{gameState.critOp.missionActionName}
+                    </span>
+                    <span className="wtc-badge obj">主任务交互 · 1AP</span>
+                  </div>
+                  <div className="wtc-desc">{gameState.critOp.shortRule}</div>
+                </button>
+              )}
 
-              {!activeOp.template.isBeastOrDrone &&
-                currentTeamForHud.equipment.includes('eq_barricade') &&
-                !currentTeamForHud.usedEquipmentIds.includes('eq_barricade') && (
-                  <button
-                    type="button"
-                    className="subtray-btn skill"
-                    disabled={activeOp.ap < 1}
-                    onClick={() => {
-                      setShowInteractTray(false);
-                      setGameState((p) =>
-                        p ? { ...p, actionMode: 'place_eq_barricade' } : p
-                      );
-                    }}
-                  >
-                    🛡️ 装备：架设轻掩体盾 (1AP)
-                  </button>
-                )}
+              {/* 4. Gallowdark Hatchway Open/Close */}
+              {nearbyDoor && (
+                <button
+                  type="button"
+                  className="wargear-tray-card mission"
+                  disabled={activeOp.ap < 1}
+                  onClick={() => {
+                    sfx.playClick();
+                    setShowInteractTray(false);
+                    setGameState((p) =>
+                      p
+                        ? resolvePostActionLifecycle(
+                            toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id),
+                            activeOp.uid
+                          )
+                        : p
+                    );
+                  }}
+                >
+                  <div className="wtc-top">
+                    <span className="wtc-title">
+                      🚪 {nearbyDoor.isOpen ? '关闭' : '打开'}【{nearbyDoor.name}】
+                    </span>
+                    <span className="wtc-badge obj">舱门机关 · 1AP</span>
+                  </div>
+                  <div className="wtc-desc">
+                    开门打通射击视线与冲锋走廊；关门阻断敌军火力与移动路线。
+                  </div>
+                </button>
+              )}
 
-              {!activeOp.template.isBeastOrDrone &&
-                currentTeamForHud.equipment.includes('eq_med_stimms') &&
-                !currentTeamForHud.usedEquipmentIds.includes('eq_med_stimms') && (
+              {/* 5. 3" Dash */}
+              {!gameState.isCounteractWindow && (
+                <button
+                  type="button"
+                  className="wargear-tray-card basic"
+                  disabled={
+                    activeOp.ap < 1 ||
+                    activeOp.hasDashedThisActivation ||
+                    activeOp.hasChargedThisTurn ||
+                    engagedEnemies.length > 0
+                  }
+                  onClick={() => {
+                    setShowInteractTray(false);
+                    setGameState((p) => (p ? { ...p, actionMode: 'dash' } : p));
+                  }}
+                >
+                  <div className="wtc-top">
+                    <span className="wtc-title">💨 冲刺 Dash</span>
+                    <span className="wtc-badge">机动微调 · 1AP</span>
+                  </div>
+                  <div className="wtc-desc">
+                    额外微调移动最多 3"（可与常规移动组合推进，或让重武器手移动后仍能开火）。
+                  </div>
+                </button>
+              )}
+
+              {/* 6. 2AP Fall Back when engaged in melee */}
+              {engagedEnemies.length > 0 && (
+                <button
+                  type="button"
+                  className="wargear-tray-card mission"
+                  disabled={!canFallBack}
+                  onClick={() => {
+                    setShowInteractTray(false);
+                    setGameState((p) =>
+                      p ? { ...p, actionMode: 'fall_back' } : p
+                    );
+                  }}
+                >
+                  <div className="wtc-top">
+                    <span className="wtc-title">🏃 战术撤退 Fall Back</span>
+                    <span className="wtc-badge obj">脱离近战 · 2AP</span>
+                  </div>
+                  <div className="wtc-desc">
+                    撤出敌军 1" 控制圈脱离肉搏，使友军重获对该敌军的远程射击资格！
+                  </div>
+                </button>
+              )}
+
+              {/* 7. 1AP Guard Overwatch */}
+              {!gameState.isCounteractWindow &&
+                rangedWeapons.length > 0 &&
+                engagedEnemies.length === 0 && (
                   <button
                     type="button"
-                    className="subtray-btn highlight"
-                    disabled={activeOp.ap < 1}
+                    className="wargear-tray-card basic"
+                    disabled={activeOp.ap < 1 || activeOp.onGuard}
                     onClick={() => {
-                      sfx.playStormOrBuff();
+                      sfx.playClick();
                       setShowInteractTray(false);
                       setGameState((p) =>
                         p
-                          ? resolvePostActionLifecycle(
-                              performEquipmentAction(
-                                p,
-                                activeOp.uid,
-                                'eq_med_stimms',
-                                activeOp.x,
-                                activeOp.y
+                          ? {
+                              ...p,
+                              stateVersion: p.stateVersion + 1,
+                              operatives: p.operatives.map((o) =>
+                                o.uid === activeOp.uid
+                                  ? {
+                                      ...o,
+                                      ap: o.ap - 1,
+                                      order: 'engage',
+                                      onGuard: true,
+                                    }
+                                  : o
                               ),
-                              activeOp.uid
-                            )
+                              battleLog: [
+                                ...p.battleLog,
+                                `👁️【${activeOp.template.shortName}】进入【警戒架枪 Guard】状态，随时反应射击暴露移动的敌军！`,
+                              ],
+                            }
                           : p
                       );
                     }}
                   >
-                    💉 装备：复苏兴奋剂 (+4HP · 1AP)
+                    <div className="wtc-top">
+                      <span className="wtc-title">👁️ 警戒架枪 Guard</span>
+                      <span className="wtc-badge">反应射击 · 1AP</span>
+                    </div>
+                    <div className="wtc-desc">
+                      转为▲交战架枪待命：敌方特工在 12" 视线内暴露移动时自动触发一次反应射击！
+                    </div>
                   </button>
                 )}
             </div>
@@ -2399,7 +2612,33 @@ export function App() {
           >
             <span className="cmd-icon">⚙️</span>
             <span className="cmd-title">交互</span>
-            <span className="cmd-sub">专长 · 装备 · 夺点</span>
+            <span className="cmd-sub">
+              {(() => {
+                if (!activeOp) return '专长 · 装备 · 夺点';
+                const readyUa = activeOp.template.uniqueActions.find(
+                  (u) =>
+                    !activeOp.usedOnceBattleActions.includes(u.id) &&
+                    !activeOp.usedOnceTurnActions.includes(u.id)
+                );
+                if (readyUa) {
+                  return `⚡${readyUa.name.slice(0, 5)} · 装备`;
+                }
+                if (!activeOp.template.isBeastOrDrone) {
+                  const readyEq = currentTeamForHud.equipment.find((eqId) => {
+                    const m = getEquipmentRichMeta(eqId);
+                    return (
+                      m.isActive &&
+                      !currentTeamForHud.usedEquipmentIds.includes(eqId)
+                    );
+                  });
+                  if (readyEq) {
+                    const m = getEquipmentRichMeta(readyEq);
+                    return `${m.card.icon}${m.card.name.slice(0, 4)} · 动作`;
+                  }
+                }
+                return '冲刺 · 警戒 · 夺点';
+              })()}
+            </span>
           </button>
 
           <button
@@ -2461,6 +2700,16 @@ export function App() {
             inspectOp.side === 'player'
               ? gameState.player.roster.themeColor
               : gameState.enemy.roster.themeColor
+          }
+          teamEquipment={
+            inspectOp.side === 'player'
+              ? gameState.player.equipment
+              : gameState.enemy.equipment
+          }
+          usedEquipmentIds={
+            inspectOp.side === 'player'
+              ? gameState.player.usedEquipmentIds
+              : gameState.enemy.usedEquipmentIds
           }
           onClose={() =>
             setGameState((p) => (p ? { ...p, inspectOperativeId: null } : p))
@@ -2542,6 +2791,14 @@ export function App() {
             )
           }
           onClose={() => setShowMissionIntel(false)}
+        />
+      )}
+
+      {showWargearGuide && (
+        <WargearGuideModal
+          state={gameState}
+          onSelectOperative={handleSelectOperative}
+          onClose={() => setShowWargearGuide(false)}
         />
       )}
 
@@ -2668,6 +2925,7 @@ export function App() {
         !inspectOp &&
         !showPloys &&
         !showMissionIntel &&
+        !showWargearGuide &&
         !showCodex && (
           <GuidedTutorialOverlay
             state={gameState}

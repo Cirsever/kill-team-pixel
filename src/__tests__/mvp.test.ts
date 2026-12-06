@@ -11,7 +11,13 @@ import {
   ROSTER_WOLF_SCOUTS,
 } from '../data/factions';
 import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
-import { EQUIPMENT_CARDS } from '../data/equipment';
+import {
+  EQUIPMENT_CARDS,
+  getEquipmentRichMeta,
+  getOperativeWargearTags,
+  getUniqueActionRichMeta,
+  getZoneTokenRuleInfo,
+} from '../data/equipment';
 import {
   computeFreeMovePreview,
   evaluateShootingTarget,
@@ -774,5 +780,39 @@ describe('Full 4-Turning-Point Battle Lifecycle & Counteract Simulation', () => 
     expect(getTotalVp(st.player)).toBeLessThanOrEqual(21);
     expect(getTotalVp(st.enemy)).toBeGreaterThanOrEqual(0);
     expect(getTotalVp(st.enemy)).toBeLessThanOrEqual(21);
+  });
+
+  it('provides rich range, AoE, and tactical explanations for all Equipment, Specialist Traps, and Zone Tokens', () => {
+    for (const eq of EQUIPMENT_CARDS) {
+      const meta = getEquipmentRichMeta(eq.id);
+      expect(meta.shortSpec.length).toBeGreaterThan(4);
+      expect(meta.howToUse.length).toBeGreaterThan(12);
+    }
+
+    const smokeMeta = getEquipmentRichMeta('eq_smoke_grenade');
+    expect(smokeMeta.castRangeInches).toBe(6);
+    expect(smokeMeta.aoeRadiusInches).toBe(2.5);
+    expect(smokeMeta.card.summary).toContain('遮蔽');
+
+    const trapmaster = ROSTER_WOLF_SCOUTS.operatives.find(
+      (o) => o.templateId === 'ws_trapmaster'
+    )!;
+    const mineMeta = getUniqueActionRichMeta(trapmaster.uniqueActions[0]);
+    expect(mineMeta.castRangeInches).toBe(4);
+    expect(mineMeta.aoeRadiusInches).toBe(1.8);
+    expect(mineMeta.limitLabel).toContain('每局');
+    expect(getOperativeWargearTags(trapmaster)[0]).toContain('布设电磁雷');
+
+    const mineRule = getZoneTokenRuleInfo({
+      id: 'mine_test',
+      type: 'haywire_mine',
+      owner: 'player',
+      x: 11,
+      y: 16,
+      radius: 1.8,
+      label: '⚡电磁脉冲雷',
+    });
+    expect(mineRule.title).toContain('诡雷');
+    expect(mineRule.desc).toContain('APL');
   });
 });

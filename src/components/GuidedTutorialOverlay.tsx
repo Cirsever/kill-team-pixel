@@ -359,6 +359,48 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         return null;
       }
 
+      // Context-following spotlight whenever aiming Wargear / Grenades / Traps!
+      if (
+        activeOp &&
+        (state.actionMode === 'throw_smoke' ||
+          state.actionMode === 'throw_eq_frag' ||
+          state.actionMode === 'place_eq_barricade' ||
+          state.actionMode === 'unique_action')
+      ) {
+        const rangeR =
+          state.actionMode === 'place_eq_barricade'
+            ? 2.2
+            : state.actionMode === 'throw_smoke' ||
+              state.actionMode === 'throw_eq_frag'
+            ? 6.0
+            : activeOp.template.uniqueActions.find(
+                (u) => u.id === state.selectedUniqueActionId
+              )?.range ?? 6.0;
+        const capR = Math.min(7.0, rangeR);
+        return {
+          key: `ff_wargear_aim_${state.actionMode}`,
+          stepBadge: '装备与专长释放 · 选定落点',
+          icon: state.actionMode === 'throw_smoke' ? '💨' : '⚡',
+          title:
+            state.actionMode === 'throw_smoke'
+              ? '点击 6" 青圈内投掷战术烟雾雷'
+              : state.actionMode === 'place_eq_barricade'
+              ? '点击身前 2" 内架设永久轻掩体盾'
+              : '点击青色射程圈内释放专属装备/诡雷',
+          body:
+            state.actionMode === 'throw_smoke'
+              ? '浓烟半径 2.5"（持续本轮）：任何穿过浓烟的射击都会承受【遮蔽】（无法暴击且少 1 颗命中）！'
+              : '移动鼠标可实时查看作用半径与效果说明，点击青圈内任意位置立即生效！',
+          canvasInchBox: {
+            x1: Math.max(0.6, activeOp.x - capR),
+            y1: Math.max(0.8, activeOp.y - capR),
+            x2: Math.min(21.4, activeOp.x + capR),
+            y2: Math.min(29.4, activeOp.y + Math.min(3.5, capR)),
+          },
+          pad: 4,
+        };
+      }
+
       const done = state.tutorial.completedSteps;
 
       // LESSON 1: Free Inch-Ruler Movement
@@ -390,14 +432,14 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         };
       }
 
-      // LESSON 2: Toggle Tactical Order (Conceal vs Engage)
+      // LESSON 2: Toggle Tactical Order (Conceal vs Engage) or Wargear Interact
       if (!done.includes(2)) {
         return {
           key: 'ff_order_btn',
-          stepBadge: '步骤 4 / 5 · 隐蔽与交战命令',
+          stepBadge: '步骤 4 / 5 · 命令切换与装备交互',
           icon: '🔄',
-          title: '点击切换【隐蔽 / 交战】命令',
-          body: '战锤 KT 最关键机制：【▼隐蔽】贴掩体时无法被敌军射击；【▲交战】则可自由开枪与常规冲锋。点击这里切换试试！',
+          title: '切换【隐蔽 / 交战】（或点⚙️交互用烟雾雷/诡雷）',
+          body: '【▼隐蔽】贴掩体无法被射击，【▲交战】可开枪冲锋；此外点下方【⚙️交互】或顶部【🎒装备】还能查看并投掷烟雾手雷、布设陷阱大师电磁雷！',
           domId: 'toggle-order-btn',
           pad: 6,
         };

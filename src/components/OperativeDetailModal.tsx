@@ -1,6 +1,14 @@
 import React from 'react';
-import type { OperativeInstance, OperativeTemplate } from '../types/game';
+import type {
+  EquipmentId,
+  OperativeInstance,
+  OperativeTemplate,
+} from '../types/game';
 import { WEAPON_RULE_META } from '../data/factions';
+import {
+  getEquipmentRichMeta,
+  getUniqueActionRichMeta,
+} from '../data/equipment';
 import { getOperativeDataUrl } from '../renderer/pixelSprites';
 
 interface OperativeDetailModalProps {
@@ -8,6 +16,8 @@ interface OperativeDetailModalProps {
   liveInstance?: OperativeInstance | null;
   factionLabel: string;
   bannerColor: string;
+  teamEquipment?: EquipmentId[];
+  usedEquipmentIds?: EquipmentId[];
   onClose: () => void;
 }
 
@@ -16,6 +26,8 @@ export const OperativeDetailModal: React.FC<OperativeDetailModalProps> = ({
   liveInstance,
   factionLabel,
   bannerColor,
+  teamEquipment,
+  usedEquipmentIds = [],
   onClose,
 }) => {
   const hp = liveInstance ? liveInstance.hp : template.wounds;
@@ -42,7 +54,7 @@ export const OperativeDetailModal: React.FC<OperativeDetailModalProps> = ({
           ✕
         </button>
 
-        {/* Winged Skull Crest + Crimson Header (homage to image.png) */}
+        {/* Winged Skull Crest + Crimson Header */}
         <div className="kt-winged-skull">🪽 💀 🪽</div>
         <div className="kt-crimson-banner">
           <span className="kt-rivet-dot" />
@@ -128,6 +140,7 @@ export const OperativeDetailModal: React.FC<OperativeDetailModalProps> = ({
         </div>
 
         {/* Weapons Section */}
+        <div className="wg-section-header">⚔️ 携带主副武器 · WEAPONS</div>
         <div className="kt-datacard-section">
           {template.weapons.map((w) => (
             <div key={w.id} className="kt-weapon-box">
@@ -174,37 +187,118 @@ export const OperativeDetailModal: React.FC<OperativeDetailModalProps> = ({
           ))}
         </div>
 
-        {/* Passives & Unique 1AP Actions */}
+        {/* Passives & Unique 1AP Specialist Wargear Actions */}
         {(template.passives.length > 0 || template.uniqueActions.length > 0) && (
-          <div className="kt-datacard-section">
-            {template.passives.map((p) => (
-              <div key={p.id} className="kt-ability-box">
-                <div className="kt-ability-head">
-                  <span>🛡️ <strong>{p.name}</strong></span>
-                  <span className="kt-trigger-red">{p.triggerLabel}</span>
+          <>
+            <div className="wg-section-header">
+              ⚡ 角色专属装备 · 诡雷与特技
+            </div>
+            <div className="kt-datacard-section">
+              {template.uniqueActions.map((ua) => {
+                const uaMeta = getUniqueActionRichMeta(ua);
+                const usedBattle =
+                  liveInstance?.usedOnceBattleActions.includes(ua.id) ?? false;
+                const usedTurn =
+                  liveInstance?.usedOnceTurnActions.includes(ua.id) ?? false;
+                return (
+                  <div key={ua.id} className="kt-ability-box active-skill">
+                    <div className="kt-ability-head">
+                      <span>
+                        {uaMeta.icon} <strong>{ua.name}</strong> ({ua.nameEn})
+                      </span>
+                      <span className="kt-trigger-blue">
+                        主动 · {ua.apCost} AP · {uaMeta.limitLabel}
+                        {liveInstance
+                          ? usedBattle
+                            ? ' (已用完)'
+                            : usedTurn
+                            ? ' (本轮已用)'
+                            : ' (可用)'
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="wg-spec-chips">
+                      <span className="wg-spec-chip accent">
+                        {uaMeta.rangeLabel}
+                      </span>
+                      <span className="wg-spec-chip">
+                        交火阶段点【⚙️ 交互】释放
+                      </span>
+                    </div>
+                    <p className="kt-ability-desc">{ua.description}</p>
+                    <div className="kt-coach-note">
+                      📖 桌面提示：{ua.tabletopNote}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {template.passives.map((p) => (
+                <div key={p.id} className="kt-ability-box">
+                  <div className="kt-ability-head">
+                    <span>
+                      🛡️ <strong>{p.name}</strong>
+                    </span>
+                    <span className="kt-trigger-red">{p.triggerLabel}</span>
+                  </div>
+                  <p className="kt-ability-desc">{p.description}</p>
                 </div>
-                <p className="kt-ability-desc">{p.description}</p>
-              </div>
-            ))}
-            {template.uniqueActions.map((ua) => (
-              <div key={ua.id} className="kt-ability-box active-skill">
-                <div className="kt-ability-head">
-                  <span>⚡ <strong>{ua.name}</strong> ({ua.nameEn})</span>
-                  <span className="kt-trigger-blue">主动 · {ua.apCost} AP</span>
-                </div>
-                <p className="kt-ability-desc">{ua.description}</p>
-                <div className="kt-coach-note">📖 桌面提示：{ua.tabletopNote}</div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </>
         )}
 
-        <button
-          id="datacard-return-btn"
-          className="kt-yellow-cta"
-          onClick={onClose}
-        >
-          <span>返回战场</span>
+        {/* Team Universal Equipment Section — clarifies shared grenades/talismans! */}
+        {teamEquipment && teamEquipment.length > 0 && (
+          <>
+            <div className="wg-section-header">
+              🎒 小队携带通用装备（全队共享加成与投掷物）
+            </div>
+            <div className="kt-datacard-section">
+              {teamEquipment.map((eqId) => {
+                const meta = getEquipmentRichMeta(eqId);
+                const isUsed = usedEquipmentIds.includes(eqId);
+                const beastBlocked = template.isBeastOrDrone && meta.isActive;
+                return (
+                  <div key={eqId} className="kt-ability-box">
+                    <div className="kt-ability-head">
+                      <span>
+                        {meta.card.icon} <strong>{meta.card.name}</strong>
+                      </span>
+                      <span
+                        className={`wg-status-pill ${
+                          beastBlocked
+                            ? 'used'
+                            : !meta.isActive
+                            ? 'passive'
+                            : isUsed
+                            ? 'used'
+                            : 'ready'
+                        }`}
+                      >
+                        {beastBlocked
+                          ? '猎犬/无人机不可投掷'
+                          : !meta.isActive
+                          ? '🟢 常驻生效'
+                          : isUsed
+                          ? '✓ 全队已用完'
+                          : '✅ 可在【⚙️交互】使用'}
+                      </span>
+                    </div>
+                    <div className="wg-spec-chips">
+                      <span className="wg-spec-chip">{meta.tagLabel}</span>
+                      <span className="wg-spec-chip accent">{meta.shortSpec}</span>
+                    </div>
+                    <p className="kt-ability-desc">{meta.card.summary}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        <button className="kt-yellow-cta" onClick={onClose}>
+          <span>✓ 返回战术地图</span>
         </button>
       </div>
     </div>

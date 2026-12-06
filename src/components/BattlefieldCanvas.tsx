@@ -14,7 +14,27 @@ import {
   getEnemiesInControlRange,
   getObjectiveControlInfo,
 } from '../engine/geometry';
+import { getZoneTokenRuleInfo } from '../data/equipment';
 import { getOperativePixelCanvas } from '../renderer/pixelSprites';
+
+function clampCastTarget(
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  maxRange?: number
+): { x: number; y: number; dist: number } {
+  const dist = distPoints(sx, sy, tx, ty);
+  if (!maxRange || dist <= maxRange || dist < 0.001) {
+    return { x: tx, y: ty, dist };
+  }
+  const ratio = maxRange / dist;
+  return {
+    x: Math.max(0.8, Math.min(21.2, sx + (tx - sx) * ratio)),
+    y: Math.max(0.8, Math.min(29.2, sy + (ty - sy) * ratio)),
+    dist: maxRange,
+  };
+}
 
 interface BattlefieldCanvasProps {
   state: GameState;
@@ -231,18 +251,35 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       }
     }
 
-    // 4. Unique Action target click
+    // 4. Unique Action target click (clamped to specialist action range)
     if (
       canControlActiveSide &&
       selectedOp &&
       state.actionMode === 'unique_action' &&
       state.selectedUniqueActionId
     ) {
-      onCommitUniqueActionAt(pt.x, pt.y, clickedOp?.uid);
+      const def = selectedOp.template.uniqueActions.find(
+        (u) => u.id === state.selectedUniqueActionId
+      );
+      const clamped = clampCastTarget(
+        selectedOp.x,
+        selectedOp.y,
+        pt.x,
+        pt.y,
+        def?.range
+      );
+      const hitTarget =
+        clickedOp &&
+        (!def?.range ||
+          distPoints(selectedOp.x, selectedOp.y, clickedOp.x, clickedOp.y) <=
+            def.range + 0.8)
+          ? clickedOp.uid
+          : undefined;
+      onCommitUniqueActionAt(clamped.x, clamped.y, hitTarget);
       return;
     }
 
-    // 5. Equipment placement click (Smoke Grenade / Frag Pack / Portable Barricade)
+    // 5. Equipment placement click (Smoke 6" / Frag 6" / Portable Barricade 2")
     if (
       canControlActiveSide &&
       selectedOp &&
@@ -250,7 +287,15 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         state.actionMode === 'throw_eq_frag' ||
         state.actionMode === 'place_eq_barricade')
     ) {
-      onCommitEquipmentAt(pt.x, pt.y);
+      const maxEqRange = state.actionMode === 'place_eq_barricade' ? 2.0 : 6.0;
+      const clamped = clampCastTarget(
+        selectedOp.x,
+        selectedOp.y,
+        pt.x,
+        pt.y,
+        maxEqRange
+      );
+      onCommitEquipmentAt(clamped.x, clamped.y);
       return;
     }
 
@@ -813,9 +858,17 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             '#ffffff'
           );
         } else if (z.type === 'haywire_mine') {
+          const rimGrad = ctx.createRadialGradient(zx, zy, zr * 0.5, zx, zy, zr);
+          rimGrad.addColorStop(0, 'rgba(255, 167, 38, 0.04)');
+          rimGrad.addColorStop(1, 'rgba(255, 167, 38, 0.28)');
+          ctx.fillStyle = rimGrad;
+          ctx.beginPath();
+          ctx.arc(zx, zy, zr, 0, Math.PI * 2);
+          ctx.fill();
+
           ctx.strokeStyle = 'rgba(20, 16, 10, 0.85)';
           ctx.lineWidth = 3.5;
-          ctx.setLineDash([3, 4]);
+          ctx.setLineDash([4, 4]);
           ctx.beginPath();
           ctx.arc(zx, zy, zr, 0, Math.PI * 2);
           ctx.stroke();
@@ -827,6 +880,17 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.fillRect(zx - 5, zy - 5, 10, 10);
           ctx.strokeStyle = '#14171d';
           ctx.strokeRect(zx - 5, zy - 5, 10, 10);
+
+          drawPerimeterTag(
+            zx,
+            zy,
+            zr,
+            1.57,
+            '⚡电磁诡雷 1.8"',
+            'rgba(38, 24, 10, 0.94)',
+            '#ffb74d',
+            '#ffe082'
+          );
         }
         ctx.restore();
       });
@@ -1120,39 +1184,171 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           }
         }
 
-        // Preview for Unique Actions OR Equipment (Smoke / Frag / Barricade)
+        // Cast-Range Ring & Live Rule Preview for Unique Actions OR Equipment (Smoke / Frag / Barricade / Traps)
         if (
-          hoverInches &&
-          (state.actionMode === 'unique_action' ||
-            state.actionMode === 'throw_smoke' ||
-            state.actionMode === 'throw_eq_frag' ||
-            state.actionMode === 'place_eq_barricade')
+          state.actionMode === 'unique_action' ||
+          state.actionMode === 'throw_smoke' ||
+          state.actionMode === 'throw_eq_frag' ||
+          state.actionMode === 'place_eq_barricade'
         ) {
-          const hx = hoverInches.x * PX_PER_INCH;
-          const hy = hoverInches.y * PX_PER_INCH;
+          const uaDef =
+            state.actionMode === 'unique_action' && state.selectedUniqueActionId
+              ? selectedOp.template.uniqueActions.find(
+                  (u) => u.id === state.selectedUniqueActionId
+                )
+              : undefined;
+
+          const castRangeInches =
+            state.actionMode === 'place_eq_barricade'
+              ? 2.0
+              : state.actionMode === 'throw_smoke' ||
+                state.actionMode === 'throw_eq_frag'
+              ? 6.0
+              : uaDef?.range;
+
           ctx.save();
-          if (state.actionMode === 'place_eq_barricade') {
-            ctx.fillStyle = 'rgba(255, 224, 130, 0.45)';
-            ctx.strokeStyle = '#ffd54f';
-            ctx.lineWidth = 2;
-            ctx.fillRect(hx - 21, hy - 8, 42, 16);
-            ctx.strokeRect(hx - 21, hy - 8, 42, 16);
-          } else {
-            let previewR = 2.2 * PX_PER_INCH;
-            if (state.actionMode === 'throw_smoke') previewR = 2.5 * PX_PER_INCH;
-            else if (state.actionMode === 'unique_action' && state.selectedUniqueActionId) {
-              const def = selectedOp.template.uniqueActions.find(
-                (u) => u.id === state.selectedUniqueActionId
-              );
-              if (def?.effectType === 'move_storm') previewR = 6 * PX_PER_INCH;
-              else if (def?.effectType === 'place_contagion') previewR = 3.5 * PX_PER_INCH;
-            }
-            ctx.strokeStyle = '#7ce8ff';
+          if (castRangeInches !== undefined) {
+            ctx.strokeStyle = 'rgba(110, 225, 255, 0.8)';
+            ctx.fillStyle = 'rgba(92, 225, 255, 0.06)';
             ctx.setLineDash([6, 4]);
             ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.arc(hx, hy, previewR, 0, Math.PI * 2);
+            ctx.arc(sx, sy, castRangeInches * PX_PER_INCH, 0, Math.PI * 2);
+            ctx.fill();
             ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          // Highlight valid ally/enemy targets for targeted specialist skills
+          if (
+            uaDef?.effectType === 'heal_ally' ||
+            uaDef?.effectType === 'buff_ally'
+          ) {
+            for (const al of state.operatives) {
+              if (al.hp <= 0 || al.side !== selectedOp.side) continue;
+              if (
+                castRangeInches &&
+                distPoints(selectedOp.x, selectedOp.y, al.x, al.y) >
+                  castRangeInches + 0.6
+              ) {
+                continue;
+              }
+              ctx.strokeStyle = '#69f0ae';
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.arc(al.x * PX_PER_INCH, al.y * PX_PER_INCH, 22, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          } else if (
+            uaDef?.effectType === 'scan_enemy' ||
+            uaDef?.effectType === 'markerlight'
+          ) {
+            for (const en of state.operatives) {
+              if (en.hp <= 0 || en.side === selectedOp.side) continue;
+              if (
+                castRangeInches &&
+                distPoints(selectedOp.x, selectedOp.y, en.x, en.y) >
+                  castRangeInches + 0.6
+              ) {
+                continue;
+              }
+              ctx.strokeStyle = '#4be8ff';
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.arc(en.x * PX_PER_INCH, en.y * PX_PER_INCH, 22, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+
+          if (hoverInches) {
+            const clamped = clampCastTarget(
+              selectedOp.x,
+              selectedOp.y,
+              hoverInches.x,
+              hoverInches.y,
+              castRangeInches
+            );
+            const hx = clamped.x * PX_PER_INCH;
+            const hy = clamped.y * PX_PER_INCH;
+
+            // Ruler line from caster to drop point
+            ctx.strokeStyle = 'rgba(255, 224, 102, 0.78)';
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(hx, hy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            let previewLabel = '';
+            if (state.actionMode === 'place_eq_barricade') {
+              ctx.fillStyle = 'rgba(255, 224, 130, 0.45)';
+              ctx.strokeStyle = '#ffd54f';
+              ctx.lineWidth = 2;
+              ctx.fillRect(hx - 21, hy - 8, 42, 16);
+              ctx.strokeRect(hx - 21, hy - 8, 42, 16);
+              previewLabel = `🛡️防弹路障盾 (永久轻掩体) · ${clamped.dist.toFixed(1)}"/2"`;
+            } else {
+              let previewR = 2.3 * PX_PER_INCH;
+              let ringCol = '#7ce8ff';
+              if (state.actionMode === 'throw_smoke') {
+                previewR = 2.5 * PX_PER_INCH;
+                ringCol = '#e2ecf5';
+                previewLabel = `💨烟雾雷 R2.5" (穿过遮蔽防暴击) · ${clamped.dist.toFixed(1)}"/6"`;
+              } else if (state.actionMode === 'throw_eq_frag') {
+                previewR = 2.3 * PX_PER_INCH;
+                ringCol = '#ff9800';
+                previewLabel = `💣破片手雷 R2.3" (3~5范围伤) · ${clamped.dist.toFixed(1)}"/6"`;
+              } else if (uaDef) {
+                if (uaDef.effectType === 'place_mine') {
+                  previewR = 1.8 * PX_PER_INCH;
+                  ringCol = '#ffb74d';
+                  previewLabel = `⚡电磁诡雷 R1.8" (敌入4~6伤 & -1AP) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 4}"`;
+                } else if (uaDef.effectType === 'move_storm') {
+                  previewR = 6 * PX_PER_INCH;
+                  ringCol = '#7ce8ff';
+                  previewLabel = `❄️元素风暴 R6" (隐蔽冲锋+致命5+) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 18}"`;
+                } else if (uaDef.effectType === 'place_contagion') {
+                  previewR = 3.5 * PX_PER_INCH;
+                  ringCol = '#b2ff59';
+                  previewLabel = `☣️腐蝇毒云 R3.5" (+3HP & 毒雾遮蔽)`;
+                } else if (uaDef.effectType === 'aoe_attack') {
+                  previewR = 2.4 * PX_PER_INCH;
+                  ringCol = '#ff9800';
+                  previewLabel = `💣${uaDef.name} R2.4" (3~5爆破伤) · ${clamped.dist.toFixed(1)}"/${castRangeInches ?? 6}"`;
+                } else {
+                  previewR = 1.2 * PX_PER_INCH;
+                  ringCol = '#69f0ae';
+                  previewLabel = `⚡${uaDef.name} · 点击目标释放`;
+                }
+              }
+
+              ctx.fillStyle = 'rgba(124, 232, 255, 0.1)';
+              ctx.strokeStyle = ringCol;
+              ctx.setLineDash([6, 4]);
+              ctx.lineWidth = 2.2;
+              ctx.beginPath();
+              ctx.arc(hx, hy, previewR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+
+            if (previewLabel) {
+              ctx.font = 'bold 11px sans-serif';
+              const lw = Math.min(CANVAS_W - 14, ctx.measureText(previewLabel).width + 14);
+              const lx = Math.max(7, Math.min(CANVAS_W - lw - 7, hx - lw / 2));
+              const ly = Math.max(24, hy - 22);
+              ctx.fillStyle = 'rgba(18, 22, 30, 0.94)';
+              ctx.fillRect(lx, ly - 17, lw, 20);
+              ctx.strokeStyle = '#ffd54f';
+              ctx.lineWidth = 1.4;
+              ctx.strokeRect(lx, ly - 17, lw, 20);
+              ctx.fillStyle = '#fff5cc';
+              ctx.textAlign = 'left';
+              ctx.fillText(previewLabel, lx + 7, ly - 3, lw - 14);
+            }
           }
           ctx.restore();
         }
@@ -1382,44 +1578,60 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
   return (
     <div className={`killzone-canvas-wrap ${zoomed ? 'zoomed-stage' : ''}`}>
       {state.zoneTokens.length > 0 && (
-        <div className="zone-filter-strip" title="悬停或点击可单独高亮某一片领域范围">
-          {state.zoneTokens.length >= 2 && (
-            <button
-              type="button"
-              className={`zone-chip ${focusedZoneId === null ? 'active' : ''}`}
-              onClick={() => setFocusedZoneId(null)}
-            >
-              👁️全部光环
-            </button>
-          )}
-          {state.zoneTokens.map((z) => (
-            <button
-              key={z.id}
-              type="button"
-              className={`zone-chip z-${z.type} ${
-                focusedZoneId === z.id ? 'active' : ''
-              }`}
-              onMouseEnter={() =>
-                state.zoneTokens.length >= 2 && setFocusedZoneId(z.id)
-              }
-              onMouseLeave={() =>
-                state.zoneTokens.length >= 2 && setFocusedZoneId(null)
-              }
-              onClick={() =>
-                setFocusedZoneId((prev) => (prev === z.id ? null : z.id))
-              }
-            >
-              {z.type === 'storm'
-                ? z.owner === 'player'
-                  ? '❄️我方风暴'
-                  : '❄️敌方风暴'
-                : z.type === 'contagion'
-                ? '☣️DG毒云'
-                : z.type === 'smoke'
-                ? '💨浓烟'
-                : '⚡电磁雷'}
-            </button>
-          ))}
+        <div
+          className="zone-filter-strip"
+          title="悬停或点击可查看战场领域/烟雾/诡雷的详细规则与范围"
+        >
+          <div className="zone-chip-row">
+            {state.zoneTokens.length >= 2 && (
+              <button
+                type="button"
+                className={`zone-chip ${focusedZoneId === null ? 'active' : ''}`}
+                onClick={() => setFocusedZoneId(null)}
+              >
+                👁️全部光环
+              </button>
+            )}
+            {state.zoneTokens.map((z) => (
+              <button
+                key={z.id}
+                type="button"
+                className={`zone-chip z-${z.type} ${
+                  focusedZoneId === z.id ? 'active' : ''
+                }`}
+                onMouseEnter={() => setFocusedZoneId(z.id)}
+                onMouseLeave={() => setFocusedZoneId(null)}
+                onClick={() =>
+                  setFocusedZoneId((prev) => (prev === z.id ? null : z.id))
+                }
+              >
+                {z.type === 'storm'
+                  ? z.owner === 'player'
+                    ? '❄️我方风暴 ⓘ'
+                    : '❄️敌方风暴 ⓘ'
+                  : z.type === 'contagion'
+                  ? '☣️DG毒云 ⓘ'
+                  : z.type === 'smoke'
+                  ? '💨战术浓烟 ⓘ'
+                  : '⚡电磁诡雷 ⓘ'}
+              </button>
+            ))}
+          </div>
+          {focusedZoneId &&
+            (() => {
+              const fz = state.zoneTokens.find((t) => t.id === focusedZoneId);
+              if (!fz) return null;
+              const info = getZoneTokenRuleInfo(fz);
+              return (
+                <div className="zone-rule-callout">
+                  <div className="zone-rule-head">
+                    <strong>{info.title}</strong>
+                    <span>{info.badge}</span>
+                  </div>
+                  <div className="zone-rule-desc">{info.desc}</div>
+                </div>
+              );
+            })()}
         </div>
       )}
 
