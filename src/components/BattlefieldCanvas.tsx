@@ -174,6 +174,9 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
     if (state.actionMode === 'charge' && team.selectedSubOptionId === 'conqueror') {
       extra += 0.5;
     }
+    if (state.actionMode === 'charge' && team.activePloys.includes('ploy_savage_fury')) {
+      extra += 1;
+    }
     if (
       team.activePloys.includes('ploy_accelerant') &&
       (op.template.sprite === 'adm_ruststalker' || op.template.sprite === 'adm_infiltrator')

@@ -325,6 +325,15 @@ export interface TacOpCard {
 
 export type PrimaryOpChoice = 'crit' | 'tac' | 'kill';
 
+// Per-Operative Weapon & Personal Wargear Customization
+export interface OperativeCustomization {
+  weaponOptionId?: string;
+  personalGearIds?: string[];
+  initialOrder?: OrderState;
+}
+
+export type SquadCustomConfig = Record<string, OperativeCustomization>;
+
 // Live Operative Instance in Battle
 export interface OperativeInstance {
   uid: string;
@@ -338,6 +347,7 @@ export interface OperativeInstance {
   maxAp: number;
   aplModifier: number;
   order: OrderState;
+  orderDeclaredThisActivation?: boolean;
   activatedThisTurn: boolean;
   counteractedThisTurn: boolean;
   isCounteracting?: boolean; // True when acting in 1AP Counteract window (Move capped at 2")
@@ -356,6 +366,7 @@ export interface OperativeInstance {
   isChampionTarget?: boolean;
   usedOnceBattleActions: string[];
   usedOnceTurnActions: string[];
+  personalGearIds?: string[];
   facing: 'left' | 'right';
   hitFlashUntil?: number;
 }

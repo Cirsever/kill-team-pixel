@@ -12,10 +12,12 @@ import type {
   OrderState,
   PrimaryOpChoice,
   RosterDefinition,
+  SquadCustomConfig,
   TacOpCard,
   TeamRuntimeState,
   TeamSide,
 } from '../types/game';
+import { applySquadCustomizationsToRoster } from '../data/loadouts';
 import {
   applyPostDefenseMitigation,
   autoCompleteMeleeDuel,
@@ -37,7 +39,6 @@ import {
   getEnemiesInControlRange,
   getNearbyClosedOrOpenDoor,
   getObjectiveControlInfo,
-  isPointInStorm,
   isValidStandingSpot,
 } from './geometry';
 
@@ -69,6 +70,8 @@ export function createInitialGameState(params: {
   enemyPrimaryOp: PrimaryOpChoice;
   playerEquipment?: EquipmentId[];
   enemyEquipment?: EquipmentId[];
+  playerSquadCustom?: SquadCustomConfig;
+  enemySquadCustom?: SquadCustomConfig;
 }): GameState {
   const {
     mode,
@@ -77,8 +80,8 @@ export function createInitialGameState(params: {
     aiDifficulty,
     coachMode,
     isTutorial = false,
-    playerRoster,
-    enemyRoster,
+    playerRoster: rawPlayerRoster,
+    enemyRoster: rawEnemyRoster,
     killzone,
     critOp,
     playerTacOp,
@@ -87,7 +90,18 @@ export function createInitialGameState(params: {
     enemyPrimaryOp,
     playerEquipment = ['eq_smoke_grenade', 'eq_purity_talisman'],
     enemyEquipment = ['eq_frag_pack', 'eq_climbing_rope'],
+    playerSquadCustom,
+    enemySquadCustom,
   } = params;
+
+  const playerRoster = applySquadCustomizationsToRoster(
+    rawPlayerRoster,
+    playerSquadCustom
+  );
+  const enemyRoster = applySquadCustomizationsToRoster(
+    rawEnemyRoster,
+    enemySquadCustom
+  );
 
   const clonedKillzone: KillzoneMap = {
     ...killzone,
@@ -95,26 +109,37 @@ export function createInitialGameState(params: {
     objectives: killzone.objectives.map((o) => ({ ...o })),
   };
 
+  // Cover-aligned anchor X slots behind our symmetric Drop Zone barricades/walls (x=2.8..5.4, 9.6..12.4, 16.2..19.0)
+  const coverLaneSlots6 = [3.6, 5.0, 10.2, 11.8, 16.8, 18.1];
+  const coverLaneSlots8 = [3.4, 4.8, 8.2, 10.1, 11.9, 13.8, 16.7, 18.2];
+
   const deploySide = (
     roster: RosterDefinition,
     side: TeamSide,
-    eq: EquipmentId[]
+    eq: EquipmentId[],
+    squadCustom?: SquadCustomConfig
   ): OperativeInstance[] => {
     const count = roster.operatives.length;
-    const baseY = side === 'player' ? 27.4 : 2.6;
-    const minX = 2.4;
-    const maxX = clonedKillzone.boardWidth - 2.4;
+    const baseY = side === 'player' ? 26.6 : 3.4;
+    const minX = clonedKillzone.id === 'fenris_rig' ? 3.2 : 2.6;
+    const maxX =
+      clonedKillzone.boardWidth - (clonedKillzone.id === 'fenris_rig' ? 3.2 : 2.6);
     const step = count > 1 ? (maxX - minX) / (count - 1) : 0;
     const bonusHp = eq.includes('eq_med_stimms') ? 1 : 0;
 
     return roster.operatives.map((tmpl, idx) => {
-      const x = Math.round((minX + step * idx) * 10) / 10;
-      const y = baseY + (idx % 2 === 0 ? 0 : side === 'player' ? -0.7 : 0.7);
-      const defaultConceal =
-        tmpl.weapons.some((w) => w.rules.includes('silent')) ||
-        tmpl.weapons.every((w) => w.type === 'melee') ||
-        roster.id === 'sw_wolf_scouts' ||
-        roster.id === 'ork_kommandos';
+      const slotArr =
+        count === 6 ? coverLaneSlots6 : count === 8 ? coverLaneSlots8 : null;
+      const rawX = slotArr ? slotArr[idx] : minX + step * idx;
+      const x = Math.round(Math.max(minX, Math.min(maxX, rawX)) * 10) / 10;
+      const y =
+        Math.round(
+          (baseY + (idx % 2 === 0 ? 0 : side === 'player' ? 0.35 : -0.35)) * 10
+        ) / 10;
+
+      // KT3E Core Rule: Operatives deploy in Conceal (▼隐蔽) behind Drop Zone cover by default unless overridden!
+      const custom = squadCustom?.[tmpl.templateId];
+      const initialOrder: OrderState = custom?.initialOrder ?? 'conceal';
 
       return {
         uid: `${side}_${idx}_${tmpl.templateId}`,
@@ -127,7 +152,8 @@ export function createInitialGameState(params: {
         ap: tmpl.apl,
         maxAp: tmpl.apl,
         aplModifier: 0,
-        order: defaultConceal ? 'conceal' : 'engage',
+        order: initialOrder,
+        orderDeclaredThisActivation: false,
         activatedThisTurn: false,
         counteractedThisTurn: false,
         isCounteracting: false,
@@ -146,13 +172,26 @@ export function createInitialGameState(params: {
         isChampionTarget: idx === 0,
         usedOnceBattleActions: [],
         usedOnceTurnActions: [],
+        personalGearIds: custom?.personalGearIds
+          ? [...custom.personalGearIds]
+          : [],
         facing: side === 'player' ? 'right' : 'left',
       };
     });
   };
 
-  const playerOps = deploySide(playerRoster, 'player', playerEquipment);
-  const enemyOps = deploySide(enemyRoster, 'enemy', enemyEquipment);
+  const playerOps = deploySide(
+    playerRoster,
+    'player',
+    playerEquipment,
+    playerSquadCustom
+  );
+  const enemyOps = deploySide(
+    enemyRoster,
+    'enemy',
+    enemyEquipment,
+    enemySquadCustom
+  );
 
   const zoneTokens: BattlefieldZoneToken[] = [];
   if (playerRoster.id === 'sw_wolf_scouts') {
@@ -286,10 +325,93 @@ export function createInitialGameState(params: {
     inspectOperativeId: null,
     battleLog: [
       `📜 战役载入完毕！杀戮区：${clonedKillzone.name}｜主任务：${critOp.name}`,
-      `📍【开局部署阶段】：点击任意我方特工，再点击下方蓝色 4" 部署区即可自由调整站位（右下可改初始隐蔽/交战命令），确认后开始先攻投骰！`,
+      `📍【开局部署与姿态声明】：全队已默认以【▼隐蔽】部署在出发掩体后（免疫首轮平地黑枪）；可自由调整站位或逐人声明【▼隐蔽 / ▲进攻】状态！`,
     ],
     aiBanner: null,
     effects: [],
+  };
+}
+
+export function declareOperativeOrder(
+  state: GameState,
+  opUid: string,
+  nextOrder: OrderState
+): GameState {
+  const op = state.operatives.find((o) => o.uid === opUid);
+  if (!op || op.hp <= 0) return state;
+
+  if (state.phase === 'deployment') {
+    const deployer = state.deployingSide ?? 'player';
+    if (op.side !== deployer) return state;
+    return {
+      ...state,
+      stateVersion: state.stateVersion + 1,
+      selectedOperativeId: op.uid,
+      operatives: state.operatives.map((o) =>
+        o.uid === op.uid ? { ...o, order: nextOrder } : o
+      ),
+      battleLog: [
+        ...state.battleLog,
+        `🛡️ 部署声明：【${op.template.shortName}】开局姿态设为【${
+          nextOrder === 'engage' ? '▲ 进攻 Engage' : '▼ 隐蔽 Conceal'
+        }】。`,
+      ].slice(-40),
+    };
+  }
+
+  if (state.phase === 'firefight') {
+    if (op.side !== state.activeTurnSide || op.activatedThisTurn || op.isCounteracting) {
+      return state;
+    }
+    if (op.ap < op.maxAp) {
+      return {
+        ...state,
+        battleLog: [
+          ...state.battleLog,
+          `⚠️ 桌面规则：【${op.template.shortName}】已消耗行动点，本轮激活内无法中途更改战术姿态！`,
+        ].slice(-40),
+      };
+    }
+
+    return {
+      ...state,
+      stateVersion: state.stateVersion + 1,
+      actionMode: 'idle',
+      operatives: state.operatives.map((o) =>
+        o.uid === op.uid
+          ? { ...o, order: nextOrder, orderDeclaredThisActivation: true }
+          : o
+      ),
+      battleLog: [
+        ...state.battleLog,
+        `🛡️ 激活声明：【${op.template.shortName}】本轮采取【${
+          nextOrder === 'engage' ? '▲ 进攻状态 (可射击/常规冲锋)' : '▼ 隐蔽状态 (贴掩体防远程射击)'
+        }】！`,
+      ].slice(-40),
+    };
+  }
+
+  return state;
+}
+
+export function setTeamDeploymentOrder(
+  state: GameState,
+  side: TeamSide,
+  order: OrderState
+): GameState {
+  if (state.phase !== 'deployment') return state;
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    operatives: state.operatives.map((o) =>
+      o.side === side && o.hp > 0 ? { ...o, order } : o
+    ),
+    battleLog: [
+      ...state.battleLog,
+      `🛡️ 全队姿态统一声明：${side === 'player' ? '蓝方' : '红方'}全体特工设为【${
+        order === 'engage' ? '▲ 进攻状态' : '▼ 隐蔽状态'
+      }】！`,
+    ].slice(-40),
   };
 }
 
@@ -1237,6 +1359,7 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
       ap: cleanApl,
       maxAp: cleanApl,
       aplModifier: 0,
+      orderDeclaredThisActivation: false,
       activatedThisTurn: false,
       counteractedThisTurn: false,
       isCounteracting: false,
@@ -1546,24 +1669,27 @@ export function executeSingleAiActivation(
     const playerOps = cur.operatives.filter((o) => o.side === 'player' && o.hp > 0);
     const wep = counterActor.template.weapons.find((w) => w.type === 'ranged');
     if (wep && playerOps.length > 0) {
-      const shooterReady: OperativeInstance = { ...counterActor, order: 'engage' };
-      const validShot = playerOps
-        .map((t) => ({
-          t,
-          p: evaluateShootingTarget(
-            shooterReady,
-            t,
-            wep,
-            cur.killzone,
-            cur.operatives,
-            cur.zoneTokens
-          ),
-        }))
-        .find((x) => x.p.valid);
+      const canFireInCurrentOrder =
+        counterActor.order === 'engage' || wep.rules.includes('silent');
+      const validShot = canFireInCurrentOrder
+        ? playerOps
+            .map((t) => ({
+              t,
+              p: evaluateShootingTarget(
+                counterActor,
+                t,
+                wep,
+                cur.killzone,
+                cur.operatives,
+                cur.zoneTokens
+              ),
+            }))
+            .find((x) => x.p.valid)
+        : undefined;
       if (validShot) {
         if (interactiveCombat) {
           const prevSeq = createShootingPreview(
-            shooterReady,
+            counterActor,
             validShot.t,
             wep,
             validShot.p,
@@ -1576,7 +1702,7 @@ export function executeSingleAiActivation(
           );
           const rolledAtk = executeShootingAttackRoll(
             prevSeq,
-            shooterReady,
+            counterActor,
             validShot.t,
             cur.enemy,
             cur.player,
@@ -1586,14 +1712,14 @@ export function executeSingleAiActivation(
           return {
             ...cur,
             operatives: cur.operatives.map((o) =>
-              o.uid === counterActor.uid ? { ...o, ap: 0, order: 'engage' } : o
+              o.uid === counterActor.uid ? { ...o, ap: 0 } : o
             ),
             shootingModal: rolledAtk,
             aiBanner: `⚡敌方【${counterActor.template.shortName}】反制射击【${validShot.t.template.shortName}】—— 请投掷我方护甲骰！`,
           };
         }
         const seq = createShootingSequence(
-          shooterReady,
+          counterActor,
           validShot.t,
           wep,
           validShot.p,
@@ -1650,6 +1776,65 @@ export function executeSingleAiActivation(
 
   const actionSummaries: string[] = [];
 
+  // KT3E Symmetrical Rule: AI MUST declare its Order (▼隐蔽 or ▲进攻) AT THE START of activation before spending AP!
+  if (!actor.orderDeclaredThisActivation && actor.ap === actor.maxAp) {
+    const livePlayerOps = curState.operatives.filter(
+      (o) => o.side === 'player' && o.hp > 0
+    );
+    const hasSilentRanged = actor.template.weapons.some(
+      (w) => w.type === 'ranged' && w.rules.includes('silent')
+    );
+    const firstNonSilent = actor.template.weapons.find(
+      (w) => w.type === 'ranged' && !w.rules.includes('silent')
+    );
+    const immediateShotExists = Boolean(
+      firstNonSilent &&
+        livePlayerOps.some(
+          (p) =>
+            evaluateShootingTarget(
+              { ...actor, order: 'engage' },
+              p,
+              firstNonSilent,
+              curState.killzone,
+              curState.operatives,
+              curState.zoneTokens
+            ).valid
+        )
+    );
+    const canReachChargeNow =
+      !actor.template.concealChargeAlways &&
+      livePlayerOps.some((p) => {
+        const d = edgeDistance(actor, p);
+        return d <= actor.template.move + 2.1;
+      });
+    const hasExposedMidfieldShotAfterMove =
+      curState.turningPoint >= 2 &&
+      Boolean(firstNonSilent) &&
+      actor.ap >= 2 &&
+      livePlayerOps.some((p) => p.order === 'engage' || p.y <= 22.5);
+
+    const declaredOrder: OrderState =
+      getEnemiesInControlRange(actor, curState.operatives).length > 0
+        ? 'engage'
+        : hasSilentRanged && !canReachChargeNow
+        ? 'conceal'
+        : immediateShotExists || canReachChargeNow || hasExposedMidfieldShotAfterMove
+        ? 'engage'
+        : 'conceal';
+
+    curState = {
+      ...curState,
+      operatives: curState.operatives.map((o) =>
+        o.uid === actor.uid
+          ? { ...o, order: declaredOrder, orderDeclaredThisActivation: true }
+          : o
+      ),
+    };
+    actionSummaries.push(
+      declaredOrder === 'engage' ? '声明▲进攻' : '声明▼隐蔽'
+    );
+  }
+
   let safety = 0;
   while (safety < 5) {
     safety++;
@@ -1705,7 +1890,6 @@ export function executeSingleAiActivation(
                 ? {
                     ...o,
                     ap: o.ap - 1,
-                    order: 'engage',
                     fightCountThisActivation: o.fightCountThisActivation + 1,
                   }
                 : o
@@ -1740,7 +1924,6 @@ export function executeSingleAiActivation(
               ? {
                   ...o,
                   ap: o.ap - 1,
-                  order: 'engage',
                   fightCountThisActivation: o.fightCountThisActivation + 1,
                 }
               : o
@@ -1880,13 +2063,15 @@ export function executeSingleAiActivation(
     const maxShoots = liveActor.template.doubleShootOrFight ? 2 : 1;
     const rangedWeapons = liveActor.template.weapons.filter((w) => w.type === 'ranged');
     if (rangedWeapons.length > 0 && liveActor.shootCountThisActivation < maxShoots) {
-      const bestWeapon = rangedWeapons[0];
-      const testShooter: OperativeInstance = { ...liveActor, order: 'engage' };
+      const bestWeapon =
+        rangedWeapons.find((w) => liveActor.order === 'engage' || w.rules.includes('silent')) ??
+        rangedWeapons[0];
+      // Respect declared order! Cannot shoot non-Silent weapon if AI declared Conceal!
       const validTargets = playerOps
         .map((t) => ({
           target: t,
           preview: evaluateShootingTarget(
-            testShooter,
+            liveActor,
             t,
             bestWeapon,
             curState.killzone,
@@ -1899,14 +2084,10 @@ export function executeSingleAiActivation(
 
       if (validTargets.length > 0) {
         const chosen = validTargets[0];
-        const newOrder: OrderState = bestWeapon.rules.includes('silent')
-          ? liveActor.order
-          : 'engage';
-        const shooterReady: OperativeInstance = { ...liveActor, order: newOrder };
 
         if (interactiveCombat) {
           const sPrev = createShootingPreview(
-            shooterReady,
+            liveActor,
             chosen.target,
             bestWeapon,
             chosen.preview,
@@ -1919,7 +2100,7 @@ export function executeSingleAiActivation(
           );
           const sRolled = executeShootingAttackRoll(
             sPrev,
-            shooterReady,
+            liveActor,
             chosen.target,
             curState.enemy,
             curState.player,
@@ -1933,7 +2114,6 @@ export function executeSingleAiActivation(
                 ? {
                     ...o,
                     ap: o.ap - 1,
-                    order: newOrder,
                     shootCountThisActivation: o.shootCountThisActivation + 1,
                   }
                 : o
@@ -1944,7 +2124,7 @@ export function executeSingleAiActivation(
         }
 
         const seq = createShootingSequence(
-          shooterReady,
+          liveActor,
           chosen.target,
           bestWeapon,
           chosen.preview,
@@ -1964,7 +2144,6 @@ export function executeSingleAiActivation(
               ? {
                   ...o,
                   ap: o.ap - 1,
-                  order: newOrder,
                   shootCountThisActivation: o.shootCountThisActivation + 1,
                 }
               : o.uid === chosen.target.uid && seq.ironHaloSaved > 0
@@ -2025,15 +2204,8 @@ export function executeSingleAiActivation(
           const cx = pTarget.x + Math.cos(angle) * stopDist;
           const cy = pTarget.y + Math.sin(angle) * stopDist;
 
-          const chargeOrder: OrderState =
-            liveActor.template.concealChargeAlways ||
-            isPointInStorm(cx, cy, 'enemy', curState.zoneTokens)
-              ? liveActor.order
-              : 'engage';
-
-          const testCharger: OperativeInstance = { ...liveActor, order: chargeOrder };
           const prev = computeFreeMovePreview(
-            testCharger,
+            liveActor,
             cx,
             cy,
             'charge',
@@ -2053,7 +2225,6 @@ export function executeSingleAiActivation(
                       x: prev.destX,
                       y: prev.destY,
                       ap: o.ap - 1,
-                      order: chargeOrder,
                       hasChargedThisTurn: true,
                     }
                   : o
@@ -2134,15 +2305,6 @@ export function executeSingleAiActivation(
               curState.enemy.equipment
             );
             if (prev.valid) {
-              const smartOrder: OrderState =
-                curState.turningPoint === 1 && liveActor.ap <= 1 && prev.inCoverFromEnemies > 0
-                  ? 'conceal'
-                  : liveActor.template.weapons.some(
-                      (w) => w.type === 'ranged' && !w.rules.includes('silent')
-                    ) && liveActor.ap >= 2
-                  ? 'engage'
-                  : liveActor.order;
-
               curState = {
                 ...curState,
                 operatives: curState.operatives.map((o) =>
@@ -2152,7 +2314,6 @@ export function executeSingleAiActivation(
                         x: prev.destX,
                         y: prev.destY,
                         ap: o.ap - 1,
-                        order: smartOrder,
                         hasMovedThisActivation: true,
                       }
                     : o
@@ -2734,6 +2895,18 @@ export function performUniqueActionImmediate(
     const victims = curState.operatives.filter(
       (o) => o.side !== actor.side && o.hp > 0 && distPoints(o.x, o.y, targetX, targetY) <= 2.4
     );
+    const isDynamite = def.id === 'ua_ork_dynamite';
+    const isStunGrenade = def.id === 'ua_ork_stun_grenade';
+    const isKrak = def.id.includes('krak');
+
+    const calloutText = isDynamite
+      ? '🧨 重型炸药包!'
+      : isStunGrenade
+      ? '💥 震荡闪光 -1APL!'
+      : isKrak
+      ? '💣 穿甲雷爆破!'
+      : '💥 高爆破片!';
+
     curState = {
       ...curState,
       operatives: curState.operatives.map((o) =>
@@ -2745,18 +2918,32 @@ export function performUniqueActionImmediate(
           type: 'explosion',
           x: targetX,
           y: targetY,
-          text: '💥 高爆破片!',
-          color: '#ff9100',
+          text: calloutText,
+          color: isDynamite ? '#ff5252' : isStunGrenade ? '#ffd54f' : '#ff9100',
         }),
       ],
       battleLog: [
         ...curState.battleLog,
-        `💣【${actor.template.shortName}】投掷高爆破片雷，波及 ${victims.length} 名敌军！`,
+        `💣【${actor.template.shortName}】使用【${def.name}】，命中 ${victims.length} 名敌军${
+          isStunGrenade ? '并造成震慑 (-1 APL)' : ''
+        }！`,
       ],
     };
     for (const v of victims) {
-      const dmg = 3 + Math.floor(Math.random() * 3);
-      curState = applyDamageToOperative(curState, v.uid, dmg, actor.uid).nextState;
+      const dmg = isDynamite
+        ? 5 + Math.floor(Math.random() * 4)
+        : isKrak
+        ? 4 + Math.floor(Math.random() * 3)
+        : isStunGrenade
+        ? 2 + Math.floor(Math.random() * 3)
+        : 3 + Math.floor(Math.random() * 3);
+      curState = applyDamageToOperative(
+        curState,
+        v.uid,
+        dmg,
+        actor.uid,
+        isStunGrenade
+      ).nextState;
     }
     return curState;
   }

@@ -19,6 +19,13 @@ import {
   getZoneTokenRuleInfo,
 } from '../data/equipment';
 import {
+  applySquadCustomizationsToRoster,
+  getAvailablePersonalWargearForOperative,
+  getTotalSpentPersonalEp,
+  resolveCritOpFromD6,
+  resolveKillzoneFromD6,
+} from '../data/loadouts';
+import {
   computeFreeMovePreview,
   evaluateShootingTarget,
 } from '../engine/geometry';
@@ -42,6 +49,7 @@ import {
   confirmInitiativeChoice,
   createInitialGameState,
   cycleDeploymentFormation,
+  declareOperativeOrder,
   executeSingleAiActivation,
   getTotalVp,
   performEquipmentAction,
@@ -50,6 +58,7 @@ import {
   repositionDeploymentOperative,
   resolvePostActionLifecycle,
   rollInitiativeDice,
+  setTeamDeploymentOrder,
   toggleHatchwayDoor,
 } from '../engine/gameLogic';
 
@@ -134,7 +143,9 @@ describe('Opening Deployment, Initiative Roll-Off, 4-Step Dice & Anti-Soft-Lock'
     const enemyRollBefore = st.strategyInfo.enemyRoll;
     st = rollInitiativeDice(st, true);
     expect(st.strategyInfo.rerollUsed).toBe(true);
-    expect(st.strategyInfo.enemyRoll).toBe(enemyRollBefore);
+    if (!st.strategyInfo.tieBreakNote) {
+      expect(st.strategyInfo.enemyRoll).toBe(enemyRollBefore);
+    }
 
     // Choose to let opponent go first ('enemy')
     st = confirmInitiativeChoice(st, 'enemy');
@@ -816,3 +827,232 @@ describe('Full 4-Turning-Point Battle Lifecycle & Counteract Simulation', () => 
     expect(mineRule.desc).toContain('APL');
   });
 });
+
+describe('Pre-Game D6 Roll, Per-Operative Wargear Configurator & Conceal/Engage Balance', () => {
+  it('resolves all D6 faces (1..6) deterministically for Killzone Map and Crit Op Mission', () => {
+    expect(resolveKillzoneFromD6(1)).toBe('volkus');
+    expect(resolveKillzoneFromD6(2)).toBe('volkus');
+    expect(resolveKillzoneFromD6(3)).toBe('gallowdark');
+    expect(resolveKillzoneFromD6(4)).toBe('gallowdark');
+    expect(resolveKillzoneFromD6(5)).toBe('fenris_rig');
+    expect(resolveKillzoneFromD6(6)).toBe('fenris_rig');
+
+    expect(resolveCritOpFromD6(1)).toBe('transmission');
+    expect(resolveCritOpFromD6(2)).toBe('transmission');
+    expect(resolveCritOpFromD6(3)).toBe('secure');
+    expect(resolveCritOpFromD6(4)).toBe('loot');
+    expect(resolveCritOpFromD6(5)).toBe('loot');
+    expect(resolveCritOpFromD6(6)).toBe('extraction');
+  });
+
+  it('preserves Wolf Scouts & Strike Pack defaults when uncustomized, and applies per-operative Ork Kommandos & Space Wolves wargear', () => {
+    const uncustomizedScouts = applySquadCustomizationsToRoster(ROSTER_WOLF_SCOUTS, {});
+    expect(uncustomizedScouts.operatives.map((o) => o.weapons[0].id)).toEqual(
+      ROSTER_WOLF_SCOUTS.operatives.map((o) => o.weapons[0].id)
+    );
+
+    const uncustomizedStrike = applySquadCustomizationsToRoster(ROSTER_SW_STRIKE_PACK, {});
+    expect(uncustomizedStrike.operatives.map((o) => o.weapons[0].id)).toEqual(
+      ROSTER_SW_STRIKE_PACK.operatives.map((o) => o.weapons[0].id)
+    );
+
+    // Ork Kommandos expose 6 personal wargear items for ranged+melee Nob, and 5 for melee-only Breacha Boy
+    const nobOrig = ROSTER_KOMMANDOS.operatives.find(
+      (o) => o.templateId === 'ork_nob'
+    )!;
+    const breachaOrig = ROSTER_KOMMANDOS.operatives.find(
+      (o) => o.templateId === 'ork_breacha'
+    )!;
+    expect(
+      getAvailablePersonalWargearForOperative('kommandos', nobOrig).length
+    ).toBe(6);
+    expect(
+      getAvailablePersonalWargearForOperative('kommandos', breachaOrig).length
+    ).toBe(5);
+
+    const customOrkCfg = {
+      ork_breacha: {
+        personalGearIds: ['ork_dynamite'],
+        initialOrder: 'conceal' as const,
+      },
+      ork_snipa: {
+        personalGearIds: ['ork_grapnel'],
+        initialOrder: 'conceal' as const,
+      },
+      ork_rokkit: {
+        personalGearIds: ['ork_extra_choppa'],
+        initialOrder: 'engage' as const,
+      },
+    };
+    expect(getTotalSpentPersonalEp(ROSTER_KOMMANDOS, customOrkCfg)).toBe(4);
+
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_KOMMANDOS,
+      enemyRoster: ROSTER_PATHFINDERS,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[4],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+      playerSquadCustom: customOrkCfg,
+    });
+
+    const breachaOp = st.operatives.find(
+      (o) => o.template.templateId === 'ork_breacha'
+    )!;
+    const snipaOp = st.operatives.find(
+      (o) => o.template.templateId === 'ork_snipa'
+    )!;
+    const rokkitOp = st.operatives.find(
+      (o) => o.template.templateId === 'ork_rokkit'
+    )!;
+
+    expect(
+      breachaOp.template.uniqueActions.some((u) => u.id === 'ua_ork_dynamite')
+    ).toBe(true);
+    expect(snipaOp.template.move).toBe(7); // 6" + 1" Grapnel
+    expect(
+      rokkitOp.template.weapons.some((w) => w.id === 'ork_eq_choppa_wep')
+    ).toBe(true);
+    expect(rokkitOp.order).toBe('engage');
+    expect(breachaOp.order).toBe('conceal');
+
+    // Execute Dynamite AoE action in Firefight
+    st = commitStrategyPhaseToFirefight(confirmDeploymentPhase(st));
+    const targetEnemy = st.operatives.find((o) => o.side === 'enemy')!;
+    st = {
+      ...st,
+      operatives: st.operatives.map((o) =>
+        o.uid === breachaOp.uid
+          ? { ...o, x: 11, y: 18 }
+          : o.uid === targetEnemy.uid
+          ? { ...o, x: 11, y: 14.5 }
+          : o
+      ),
+    };
+    const hpBefore = st.operatives.find((o) => o.uid === targetEnemy.uid)!.hp;
+    st = performUniqueActionImmediate(
+      st,
+      breachaOp.uid,
+      'ua_ork_dynamite',
+      11,
+      14.5
+    );
+    const hpAfter = st.operatives.find((o) => o.uid === targetEnemy.uid)!.hp;
+    expect(hpBefore - hpAfter).toBeGreaterThanOrEqual(5);
+  });
+
+  it('protects Space Wolves on Turn 1 with Conceal + Drop Zone cover, grants 6" Elemental Storm ranged obscuring, and locks Order after spending AP', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_SW_STRIKE_PACK,
+      enemyRoster: ROSTER_PATHFINDERS,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[2],
+      enemyTacOp: TAC_OPS[4],
+      playerPrimaryOp: 'kill',
+      enemyPrimaryOp: 'crit',
+    });
+
+    // 1. All Space Wolves default to Conceal behind Drop Zone cover on Turn 1
+    const playerOps = st.operatives.filter((o) => o.side === 'player');
+    expect(playerOps.every((o) => o.order === 'conceal')).toBe(true);
+
+    const enemyRailgunner = {
+      ...st.operatives.find((o) => o.template.templateId === 'tau_rail')!,
+      order: 'engage' as const,
+    };
+    const railWep = enemyRailgunner.template.weapons[0];
+
+    // Flat-ground cross-map shot from Enemy Drop Zone MUST be invalid against Concealed Space Wolves behind Drop Zone cover!
+    for (const swOp of playerOps) {
+      const check = evaluateShootingTarget(
+        enemyRailgunner,
+        swOp,
+        railWep,
+        st.killzone,
+        st.operatives,
+        st.zoneTokens
+      );
+      expect(check.inCover).toBe(true);
+      expect(check.valid).toBe(false);
+    }
+
+    // 2. Team-wide deployment order helper works in deployment phase
+    st = setTeamDeploymentOrder(st, 'player', 'engage');
+    expect(
+      st.operatives.filter((o) => o.side === 'player').every((o) => o.order === 'engage')
+    ).toBe(true);
+    st = setTeamDeploymentOrder(st, 'player', 'conceal');
+
+    // 3. In Firefight, declareOperativeOrder works at full AP and locks once AP < maxAp
+    st = confirmInitiativeChoice(
+      rollInitiativeDice(confirmDeploymentPhase(st), false),
+      'player'
+    );
+    st = commitStrategyPhaseToFirefight(st);
+    const leader = st.operatives.find((o) => o.side === 'player')!;
+    st = declareOperativeOrder(st, leader.uid, 'engage');
+    expect(st.operatives.find((o) => o.uid === leader.uid)!.order).toBe('engage');
+    expect(
+      st.operatives.find((o) => o.uid === leader.uid)!.orderDeclaredThisActivation
+    ).toBe(true);
+
+    // Spend 1 AP -> order cannot be flipped back mid-activation!
+    st = {
+      ...st,
+      operatives: st.operatives.map((o) =>
+        o.uid === leader.uid ? { ...o, ap: o.maxAp - 1 } : o
+      ),
+    };
+    st = declareOperativeOrder(st, leader.uid, 'conceal');
+    expect(st.operatives.find((o) => o.uid === leader.uid)!.order).toBe('engage');
+
+    // 4. Space Wolves 6" Elemental Storm grants ranged Obscured beyond 2.5"
+    const stormScoutState = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PATHFINDERS,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[4],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+    const swInStorm = {
+      ...stormScoutState.operatives[0],
+      x: 11.0,
+      y: 18.5, // inside 6" storm
+      order: 'engage' as const,
+    };
+    const distantShooter = {
+      ...stormScoutState.operatives.find(
+        (o) => o.template.templateId === 'tau_rail'
+      )!,
+      x: 11.0,
+      y: 8.0, // unlimited range Rail Rifle with unobstructed sightline
+      order: 'engage' as const,
+    };
+    const stormCheck = evaluateShootingTarget(
+      distantShooter,
+      swInStorm,
+      distantShooter.template.weapons[0],
+      stormScoutState.killzone,
+      [swInStorm, distantShooter],
+      stormScoutState.zoneTokens
+    );
+    expect(stormCheck.valid).toBe(true);
+    expect(stormCheck.obscured).toBe(true);
+  });
+});
+

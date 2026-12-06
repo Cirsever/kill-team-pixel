@@ -907,6 +907,15 @@ export function evaluateShootingTarget(
     }
 
     if (
+      (target.template.sprite.startsWith('sw_') ||
+        target.template.sprite === 'fenrisian_wolf') &&
+      isPointInStorm(target.x, target.y, target.side, zoneTokens) &&
+      distanceInches > 2.5
+    ) {
+      obscured = true;
+    }
+
+    if (
       target.template.sprite.startsWith('pm_') &&
       isPointInContagion(target.x, target.y, zoneTokens, target.side) &&
       distanceInches > 2.5

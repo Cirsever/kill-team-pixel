@@ -211,17 +211,19 @@ export function getUniqueActionRichMeta(ua: UniqueActionDef): UniqueActionRichMe
         aimPrompt: `点击 ${ua.range ?? 12}" 内位置释放 3.5" 腐蝇毒云：雾内友军立即恢复 3HP 并享毒雾遮蔽，踏入的敌军命中恶化！`,
       };
     case 'heal_ally':
-    case 'buff_ally':
+    case 'buff_ally': {
+      const isMead = ua.id === 'ua_sw_mead';
       return {
-        icon: '💚',
+        icon: isMead ? '🍺' : '💚',
         limitLabel,
         rangeLabel: `作用距离 ${ua.range ?? 3}" · 点击友军或自身`,
         castRangeInches: ua.range ?? 3,
         aoeRadiusInches: 1.2,
         targetType: 'ally',
-        shortBadge: `💚${ua.name}`,
-        aimPrompt: `点击 ${ua.range ?? 3}" 绿圈内的我方受伤特工（或点击自身）：${ua.description}`,
+        shortBadge: `${isMead ? '🍺' : '💚'}${ua.name}`,
+        aimPrompt: `点击 ${ua.range ?? 3}" 绿圈内的我方特工（或直接点击自身）：${ua.description}`,
       };
+    }
     case 'scan_enemy':
     case 'markerlight':
       return {
@@ -234,17 +236,29 @@ export function getUniqueActionRichMeta(ua: UniqueActionDef): UniqueActionRichMe
         shortBadge: `🎯${ua.name}`,
         aimPrompt: `点击战场上高亮的敌方特工施放【${ua.name}】：${ua.description}`,
       };
-    case 'aoe_attack':
+    case 'aoe_attack': {
+      const isDynamite = ua.id === 'ua_ork_dynamite';
+      const isStun = ua.id === 'ua_ork_stun_grenade';
+      const isKrak = ua.id.includes('krak');
+      const icon = isDynamite ? '🧨' : isStun ? '💥' : '💣';
+      const dmgHint = isDynamite
+        ? '造成 5~8 点重型毁灭爆破伤害'
+        : isStun
+        ? '造成 2~4 点震荡伤并削减 -1 点行动点 (APL)'
+        : isKrak
+        ? '造成 4~6 点高穿甲爆破伤害'
+        : '造成 3~5 点高爆伤害';
       return {
-        icon: '💣',
+        icon,
         limitLabel,
         rangeLabel: `投掷距离 ${ua.range ?? 6}" · 爆炸半径 2.4"`,
         castRangeInches: ua.range ?? 6,
         aoeRadiusInches: 2.4,
         targetType: 'ground',
-        shortBadge: `💣${ua.name}`,
-        aimPrompt: `点击周围 ${ua.range ?? 6}" 圈内位置投掷爆破物：对 2.4" 范围内所有敌军造成 3~5 点高爆伤害！`,
+        shortBadge: `${icon}${ua.name}`,
+        aimPrompt: `点击周围 ${ua.range ?? 6}" 圈内位置投掷【${ua.name}】：对 2.4" 范围内所有敌军${dmgHint}！`,
       };
+    }
     case 'squig_boom':
       return {
         icon: '💥',
@@ -265,7 +279,9 @@ export function getOperativeWargearTags(tpl: OperativeTemplate): string[] {
     tags.push(m.shortBadge);
   }
   for (const p of tpl.passives) {
-    if (p.id === 'alpha_instinct' || p.description.includes('重投')) {
+    if (p.id.startsWith('gear_') || p.triggerLabel === '装备加成') {
+      tags.push(p.name);
+    } else if (p.id === 'alpha_instinct' || p.description.includes('重投')) {
       tags.push(`👑${p.name}`);
     } else if (p.id === 'morkai_vigil' || p.description.includes('保留 1 点生命')) {
       tags.push(`🛡️${p.name}`);
@@ -273,7 +289,7 @@ export function getOperativeWargearTags(tpl: OperativeTemplate): string[] {
       tags.push('🔇静默狙击');
     }
   }
-  return tags.slice(0, 2);
+  return tags.slice(0, 3);
 }
 
 export function getZoneTokenRuleInfo(z: BattlefieldZoneToken): {

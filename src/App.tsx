@@ -16,6 +16,7 @@ import {
   confirmDeploymentPhase,
   confirmInitiativeChoice,
   cycleDeploymentFormation,
+  declareOperativeOrder,
   executeSingleAiActivation,
   finalizeBattle,
   getTotalVp,
@@ -27,6 +28,7 @@ import {
   repositionDeploymentOperative,
   resolvePostActionLifecycle,
   rollInitiativeDice,
+  setTeamDeploymentOrder,
   toggleHatchwayDoor,
 } from './engine/gameLogic';
 import {
@@ -49,6 +51,7 @@ import {
   getEnemiesInControlRange,
   getNearbyClosedOrOpenDoor,
   getObjectiveControlInfo,
+  isPointInStorm,
 } from './engine/geometry';
 import { sfx } from './engine/sfx';
 import { SetupScreen } from './components/SetupScreen';
@@ -313,37 +316,24 @@ export function App() {
     });
   }, []);
 
-  const handleToggleOrder = () => {
+  const handleDeclareOrder = (uid: string, nextOrder: OrderState) => {
     sfx.playClick();
     setGameState((prev) => {
-      if (!prev || !prev.selectedOperativeId) return prev;
-      const op = prev.operatives.find((o) => o.uid === prev.selectedOperativeId);
-      if (!op || op.hp <= 0) return prev;
-
-      if (prev.phase === 'deployment') {
-        const deployer = prev.deployingSide ?? 'player';
-        if (op.side !== deployer) return prev;
-      } else {
-        if (op.side !== prev.activeTurnSide) return prev;
-        if (op.activatedThisTurn && !op.isCounteracting) return prev;
-      }
-
-      const nextOrder: OrderState = op.order === 'engage' ? 'conceal' : 'engage';
-      const updated = prev.phase === 'deployment' ? prev : markTutorialStep(prev, 2);
-      return {
-        ...updated,
-        stateVersion: updated.stateVersion + 1,
-        operatives: updated.operatives.map((o) =>
-          o.uid === op.uid ? { ...o, order: nextOrder } : o
-        ),
-        battleLog: [
-          ...updated.battleLog,
-          `🔄【${op.template.shortName}】切换战术命令为【${
-            nextOrder === 'engage' ? '▲ 交战 Engage' : '▼ 隐蔽 Conceal'
-          }】。`,
-        ],
-      };
+      if (!prev) return prev;
+      const updated =
+        prev.phase === 'deployment' ? prev : markTutorialStep(prev, 2);
+      return declareOperativeOrder(updated, uid, nextOrder);
     });
+  };
+
+  const handleToggleOrder = () => {
+    if (!gameState || !gameState.selectedOperativeId) return;
+    const op = gameState.operatives.find(
+      (o) => o.uid === gameState.selectedOperativeId
+    );
+    if (!op || op.hp <= 0) return;
+    const nextOrder: OrderState = op.order === 'engage' ? 'conceal' : 'engage';
+    handleDeclareOrder(op.uid, nextOrder);
   };
 
   const handleCommitMove = (preview: MovePreview) => {
@@ -382,6 +372,7 @@ export function App() {
                 ap: o.ap - apCost,
                 onGuard: false,
                 facing,
+                orderDeclaredThisActivation: true,
                 hasMovedThisActivation:
                   mode === 'move' || mode === 'fall_back'
                     ? true
@@ -421,6 +412,10 @@ export function App() {
         shooter.template.weapons.find((w) => w.id === prev.selectedWeaponId) ||
         shooter.template.weapons.find((w) => w.type === 'ranged');
       if (!weapon) return prev;
+
+      if (shooter.order === 'conceal' && !weapon.rules.includes('silent')) {
+        return prev;
+      }
 
       const extraPlasmaAp =
         weapon.isPlasma && shooter.shootCountThisActivation >= 1 ? 1 : 0;
@@ -483,6 +478,7 @@ export function App() {
                 ...o,
                 ap: o.ap - seq.apCost,
                 order: nextOrder,
+                orderDeclaredThisActivation: true,
                 shootCountThisActivation: o.shootCountThisActivation + 1,
                 facing: defender.x >= shooter.x ? 'right' : 'left',
               }
@@ -1109,6 +1105,12 @@ export function App() {
     (!activeOp!.activatedThisTurn || Boolean(activeOp!.isCounteracting)) &&
     activeOp!.hp > 0;
 
+  // KT3E Rule: Operative declares Conceal or Engage at the start of its activation BEFORE spending AP!
+  const canChangeOrderNow =
+    canActWithSelected &&
+    !activeOp!.isCounteracting &&
+    activeOp!.ap === activeOp!.maxAp;
+
   const engagedEnemies = activeOp
     ? getEnemiesInControlRange(activeOp, gameState.operatives)
     : [];
@@ -1116,6 +1118,28 @@ export function App() {
   const rangedWeapons = activeOp
     ? activeOp.template.weapons.filter((w) => w.type === 'ranged')
     : [];
+
+  const hasSilentWeapon = rangedWeapons.some((w) => w.rules.includes('silent'));
+  const selectableRangedWeapons =
+    activeOp && activeOp.order === 'conceal' && !canChangeOrderNow
+      ? rangedWeapons.filter((w) => w.rules.includes('silent'))
+      : rangedWeapons;
+
+  const activeOpInStorm = activeOp
+    ? isPointInStorm(activeOp.x, activeOp.y, activeOp.side, gameState.zoneTokens)
+    : false;
+  const anyEnemyInFriendlyStorm = activeOp
+    ? gameState.operatives.some(
+        (e) =>
+          e.hp > 0 &&
+          e.side !== activeOp.side &&
+          isPointInStorm(e.x, e.y, activeOp.side, gameState.zoneTokens)
+      )
+    : false;
+  const canConcealChargeNow =
+    Boolean(activeOp?.template.concealChargeAlways) ||
+    ((activeOp?.template.sprite.startsWith('sw_') ?? false) &&
+      (activeOpInStorm || anyEnemyInFriendlyStorm));
 
   const maxShoots = activeOp?.template.doubleShootOrFight ? 2 : 1;
   const maxFights = activeOp?.template.doubleShootOrFight ? 2 : 1;
@@ -1131,6 +1155,7 @@ export function App() {
     canActWithSelected &&
     activeOp!.ap >= 1 &&
     rangedWeapons.length > 0 &&
+    (activeOp!.order === 'engage' || hasSilentWeapon || canChangeOrderNow) &&
     activeOp!.shootCountThisActivation < maxShoots &&
     engagedEnemies.length === 0;
 
@@ -1141,6 +1166,7 @@ export function App() {
     !activeOp!.hasMovedThisActivation &&
     !activeOp!.hasDashedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
+    (activeOp!.order === 'engage' || canConcealChargeNow || canChangeOrderNow) &&
     engagedEnemies.length === 0;
 
   const canFight =
@@ -1436,18 +1462,60 @@ export function App() {
         <div className="deployment-phase-bar">
           <div className="strat-info-left">
             <strong>
-              📍 开局棋子部署阶段（
+              📍 开局部署与姿态声明（
               {(gameState.deployingSide ?? 'player') === 'player'
-                ? '蓝方底线 4" 部署区'
-                : '红方底线 4" 部署区'}
+                ? '蓝方底线 4" 掩体部署区'
+                : '红方底线 4" 掩体部署区'}
               ）
             </strong>
             <span className="strat-hint">
-              点选任意本方特工 → 点击地图高亮 4" 部署区空地自由摆放位置；右下按钮可修改该特工开局【▼隐蔽 / ▲交战】状态！
+              默认全员【▼隐蔽】贴掩体防首轮黑枪！点选特工后点击高亮区调整站位，或逐人声明开局【▼隐蔽 / ▲进攻】姿态。
             </span>
           </div>
 
           <div className="strat-btns-right">
+            <button
+              id="deploy-all-conceal-btn"
+              type="button"
+              className="cream-rivet-btn subtle"
+              onClick={() => {
+                sfx.playClick();
+                setGameState((p) =>
+                  p
+                    ? setTeamDeploymentOrder(
+                        p,
+                        p.deployingSide ?? 'player',
+                        'conceal'
+                      )
+                    : p
+                );
+              }}
+              title="将全体本方特工设为▼隐蔽状态（贴掩体免疫敌军平地远程黑枪）"
+            >
+              ▼ 全员隐蔽
+            </button>
+
+            <button
+              id="deploy-all-engage-btn"
+              type="button"
+              className="cream-rivet-btn subtle"
+              onClick={() => {
+                sfx.playClick();
+                setGameState((p) =>
+                  p
+                    ? setTeamDeploymentOrder(
+                        p,
+                        p.deployingSide ?? 'player',
+                        'engage'
+                      )
+                    : p
+                );
+              }}
+              title="将全体本方特工设为▲进攻状态（开局即可使用全部枪械开火）"
+            >
+              ▲ 全员进攻
+            </button>
+
             <button
               id="cycle-formation-btn"
               type="button"
@@ -1461,7 +1529,7 @@ export function App() {
                 );
               }}
             >
-              🔄 切换推荐阵型
+              🔄 切换阵型
             </button>
 
             <button
@@ -1598,6 +1666,13 @@ export function App() {
                 const dead = op.hp <= 0;
                 const selected = op.uid === gameState.selectedOperativeId;
                 const wgTags = getOperativeWargearTags(op.template);
+                const canQuickFlipOrder =
+                  !dead &&
+                  ((gameState.phase === 'deployment' &&
+                    (gameState.deployingSide ?? 'player') === 'player') ||
+                    (gameState.phase === 'firefight' &&
+                      selected &&
+                      canChangeOrderNow));
                 return (
                   <div
                     key={op.uid}
@@ -1614,7 +1689,24 @@ export function App() {
                     <div className="unit-row-info">
                       <div className="unit-row-top">
                         <strong>{op.template.shortName}</strong>
-                        <span className="unit-order-mini">
+                        <span
+                          className={`unit-order-mini ${
+                            canQuickFlipOrder ? 'clickable' : ''
+                          } ${op.order === 'engage' ? 'eng' : 'con'}`}
+                          onClick={(e) => {
+                            if (!canQuickFlipOrder) return;
+                            e.stopPropagation();
+                            handleDeclareOrder(
+                              op.uid,
+                              op.order === 'engage' ? 'conceal' : 'engage'
+                            );
+                          }}
+                          title={
+                            canQuickFlipOrder
+                              ? '点击切换【▼隐蔽 / ▲进攻】姿态'
+                              : undefined
+                          }
+                        >
                           {dead
                             ? '💀阵亡'
                             : op.isCounteracting
@@ -1622,7 +1714,7 @@ export function App() {
                             : op.activatedThisTurn
                             ? '✓已完毕'
                             : op.order === 'engage'
-                            ? '▲交战'
+                            ? '▲进攻'
                             : '▼隐蔽'}
                         </span>
                       </div>
@@ -1923,15 +2015,16 @@ export function App() {
       {activeOp &&
         gameState.phase === 'firefight' &&
         gameState.actionMode === 'shoot' &&
-        rangedWeapons.length > 0 && (
+        selectableRangedWeapons.length > 0 && (
           <div className="contextual-subtray">
             <span className="subtray-label">
               选择射击武器（点击地图绿圈敌军开火）：
             </span>
             <div className="subtray-pills">
-              {rangedWeapons.map((w) => {
+              {selectableRangedWeapons.map((w) => {
                 const chosen =
-                  (gameState.selectedWeaponId || rangedWeapons[0].id) === w.id;
+                  (gameState.selectedWeaponId ||
+                    selectableRangedWeapons[0].id) === w.id;
                 return (
                   <button
                     key={w.id}
@@ -1944,7 +2037,8 @@ export function App() {
                     }
                   >
                     🔫 {w.name} ({w.attacks}骰 {w.hit}+ 伤{w.dmgNormal}/
-                    {w.dmgCrit})
+                    {w.dmgCrit}
+                    {w.rules.includes('silent') ? ' · 🔇静默' : ''})
                   </button>
                 );
               })}
@@ -2350,6 +2444,58 @@ export function App() {
           </div>
         )}
 
+      {/* START-OF-ACTIVATION ORDER DECLARATION BAR (KT3E CONCEAL vs ENGAGE) */}
+      {activeOp &&
+        gameState.phase === 'firefight' &&
+        canChangeOrderNow &&
+        !activeOp.orderDeclaredThisActivation && (
+          <div id="activation-order-declare-bar" className="order-declare-bar">
+            <div className="order-declare-prompt">
+              <span className="order-declare-badge">🛡️ 激活姿态声明</span>
+              <span>
+                <strong>【{activeOp.template.shortName}】</strong>准备行动 —— 请声明本轮采取
+                <strong> ▼隐蔽 </strong>还是<strong> ▲进攻 </strong>
+                （消耗行动点后本轮锁定）：
+              </span>
+            </div>
+
+            <div className="order-declare-btns">
+              <button
+                id="declare-conceal-btn"
+                type="button"
+                className={`declare-order-btn conceal ${
+                  activeOp.order === 'conceal' ? 'active' : ''
+                }`}
+                onClick={() => handleDeclareOrder(activeOp.uid, 'conceal')}
+              >
+                <span className="dob-main">
+                  {activeOp.order === 'conceal' ? '✓ ' : ''}▼ 隐蔽潜行 (Conceal)
+                </span>
+                <span className="dob-sub">
+                  贴掩体免疫平地远程射击
+                  {canConcealChargeNow ? ' · 可直接隐蔽冲锋！' : ''}
+                </span>
+              </button>
+
+              <button
+                id="declare-engage-btn"
+                type="button"
+                className={`declare-order-btn engage ${
+                  activeOp.order === 'engage' ? 'active' : ''
+                }`}
+                onClick={() => handleDeclareOrder(activeOp.uid, 'engage')}
+              >
+                <span className="dob-main">
+                  {activeOp.order === 'engage' ? '✓ ' : ''}▲ 进攻交战 (Engage)
+                </span>
+                <span className="dob-sub">
+                  解锁全部远程枪械开火 & 常规冲锋肉搏
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* BOTTOM TACTICAL COMMAND DECK */}
       <footer className="battle-bottom-deck">
         <div className="selected-unit-bar">
@@ -2421,11 +2567,21 @@ export function App() {
                   gameState.phase === 'deployment'
                     ? activeOp.side !== (gameState.deployingSide ?? 'player') ||
                       !canControlActiveSide
-                    : !canActWithSelected
+                    : !canChangeOrderNow
                 }
                 onClick={handleToggleOrder}
+                title={
+                  gameState.phase === 'deployment' || canChangeOrderNow
+                    ? '点击声明该特工处于【▼隐蔽】或【▲进攻】状态'
+                    : '桌面规则：已消耗行动点，本轮激活内姿态已锁定'
+                }
               >
-                {activeOp.order === 'engage' ? '▲ 交战' : '▼ 隐蔽'}
+                {gameState.phase === 'firefight' &&
+                canActWithSelected &&
+                !canChangeOrderNow
+                  ? '🔒 '
+                  : ''}
+                {activeOp.order === 'engage' ? '▲ 进攻' : '▼ 隐蔽'}
               </button>
             </>
           ) : (
@@ -2510,22 +2666,45 @@ export function App() {
               setShowInteractTray(false);
               setGameState((p) => {
                 if (!p || !activeOp) return p;
-                const firstRanged = activeOp.template.weapons.find(
+                const silentWep = activeOp.template.weapons.find(
+                  (w) => w.type === 'ranged' && w.rules.includes('silent')
+                );
+                const anyRanged = activeOp.template.weapons.find(
                   (w) => w.type === 'ranged'
                 );
-                const autoEngage =
-                  firstRanged &&
-                  !firstRanged.rules.includes('silent') &&
-                  activeOp.order === 'conceal';
+                // If already spent AP in Conceal, only Silent weapon may fire; if at start of activation without Silent, declare Engage!
+                const chosenWep =
+                  activeOp.order === 'conceal' && (silentWep || !canChangeOrderNow)
+                    ? silentWep
+                    : anyRanged;
+                if (!chosenWep) return p;
+
+                const autoDeclareEngage =
+                  canChangeOrderNow &&
+                  activeOp.order === 'conceal' &&
+                  !chosenWep.rules.includes('silent');
+
                 return {
                   ...p,
                   actionMode: p.actionMode === 'shoot' ? 'idle' : 'shoot',
-                  selectedWeaponId: firstRanged?.id ?? null,
-                  operatives: autoEngage
+                  selectedWeaponId: chosenWep.id,
+                  operatives: autoDeclareEngage
                     ? p.operatives.map((o) =>
-                        o.uid === activeOp.uid ? { ...o, order: 'engage' } : o
+                        o.uid === activeOp.uid
+                          ? {
+                              ...o,
+                              order: 'engage',
+                              orderDeclaredThisActivation: true,
+                            }
+                          : o
                       )
                     : p.operatives,
+                  battleLog: autoDeclareEngage
+                    ? [
+                        ...p.battleLog,
+                        `🛡️ 激活声明：【${activeOp.template.shortName}】切换为【▲ 进攻状态】准备开火！`,
+                      ].slice(-40)
+                    : p.battleLog,
                 };
               });
             }}
@@ -2533,7 +2712,9 @@ export function App() {
             <span className="cmd-icon">🔫</span>
             <span className="cmd-title">射击</span>
             <span className="cmd-sub">
-              {activeOp?.template.doubleShootOrFight && !activeOp.isCounteracting
+              {activeOp?.order === 'conceal' && !canChangeOrderNow && hasSilentWeapon
+                ? '🔇静默 · 1点'
+                : activeOp?.template.doubleShootOrFight && !activeOp.isCounteracting
                 ? `1点 (${activeOp.shootCountThisActivation}/2)`
                 : '1点'}
             </span>
@@ -2549,20 +2730,46 @@ export function App() {
             onClick={() => {
               sfx.playClick();
               setShowInteractTray(false);
-              setGameState((p) =>
-                p
-                  ? {
-                      ...p,
-                      actionMode: p.actionMode === 'charge' ? 'idle' : 'charge',
-                    }
-                  : p
-              );
+              setGameState((p) => {
+                if (!p || !activeOp) return p;
+                const autoDeclareEngageForCharge =
+                  canChangeOrderNow &&
+                  activeOp.order === 'conceal' &&
+                  !canConcealChargeNow;
+                return {
+                  ...p,
+                  actionMode: p.actionMode === 'charge' ? 'idle' : 'charge',
+                  operatives: autoDeclareEngageForCharge
+                    ? p.operatives.map((o) =>
+                        o.uid === activeOp.uid
+                          ? {
+                              ...o,
+                              order: 'engage',
+                              orderDeclaredThisActivation: true,
+                            }
+                          : o
+                      )
+                    : p.operatives,
+                  battleLog: autoDeclareEngageForCharge
+                    ? [
+                        ...p.battleLog,
+                        `🛡️ 激活声明：【${activeOp.template.shortName}】高呼战吼切为【▲ 进攻状态】发起冲锋！`,
+                      ].slice(-40)
+                    : p.battleLog,
+                };
+              });
             }}
           >
             <span className="cmd-icon">⚔️</span>
             <span className="cmd-title">冲锋</span>
             <span className="cmd-sub">
-              {activeOp ? `${activeOp.template.move + 2}" 突进 · 1点` : '1点'}
+              {activeOp
+                ? `${activeOp.template.move + 2}" ${
+                    activeOp.order === 'conceal' && canConcealChargeNow
+                      ? '隐蔽突袭'
+                      : '突进'
+                  } · 1点`
+                : '1点'}
             </span>
           </button>
 

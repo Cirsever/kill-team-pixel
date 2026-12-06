@@ -453,6 +453,7 @@ export const ROSTER_WOLF_SCOUTS: RosterDefinition = {
       secondaryColor: '#c7bfb2',
       trimColor: '#5ec8f2',
       isBeastOrDrone: true,
+      concealChargeAlways: true,
       weapons: [
         {
           id: 'ws_wolf_fangs',
@@ -838,6 +839,7 @@ export const ROSTER_SW_STRIKE_PACK: RosterDefinition = {
       secondaryColor: '#d9dfe6',
       trimColor: '#ff5252',
       isBeastOrDrone: true,
+      concealChargeAlways: true,
       weapons: [
         {
           id: 'sw_titanium_jaws',
@@ -856,8 +858,8 @@ export const ROSTER_SW_STRIKE_PACK: RosterDefinition = {
           id: 'bionic_lope',
           name: '义体疾奔',
           nameEn: 'Bionic Predator',
-          triggerLabel: '8" 铁兽',
-          description: '4+ 强化机械护甲，高速锁死敌方重武器手。',
+          triggerLabel: '8" 隐蔽扑杀',
+          description: '4+ 强化机械护甲，可在【隐蔽】状态下直接发动高达 10" 的远距冲锋锁死敌方射手！',
         },
       ],
       uniqueActions: [],
@@ -870,8 +872,8 @@ export const ROSTER_SW_STRIKE_PACK: RosterDefinition = {
       nameEn: 'Howl of Fenris',
       type: 'strategy',
       cpCost: 1,
-      description: '本轮内，我方特工在冲锋后首次近战【劈砍】额外造成 +1 伤害，且周围 3" 敌军射击命中恶化！',
-      tabletopNote: '全军压上回合必开的冲锋号角。',
+      description: '本轮内，我方全体太空野狼冲锋距离额外 +1"，冲锋后首次近战【劈砍】+1 伤害，且周围 3" 敌军射击命中恶化！',
+      tabletopNote: '全军压上回合必开的冲锋号角，配合【▲进攻】声明直扑敌方枪线。',
     },
     {
       id: 'ploy_runic_wards',
