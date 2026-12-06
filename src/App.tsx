@@ -2030,11 +2030,17 @@ export function App() {
             </button>
 
             <button
+              id="open-mission-intel-btn"
               type="button"
               className="tacop-mini-card-btn"
               onClick={() => setShowMissionIntel(true)}
             >
-              🃏 {currentTeamForHud.tacOp.name.slice(0, 4)}{' '}
+              🃏{' '}
+              {gameState.mode === 'pvp' &&
+              !currentTeamForHud.tacOpRevealed &&
+              gameState.screen !== 'gameover'
+                ? '🔒暗牌'
+                : currentTeamForHud.tacOp.name.slice(0, 4)}{' '}
               {currentTeamForHud.score.tacVp}/6
             </button>
           </div>
@@ -2717,7 +2723,13 @@ export function App() {
                 {currentTeamForHud.score.critVp} / 6 VP
               </div>
               <div>
-                🃏 战术卡 ({currentTeamForHud.tacOp.name})：
+                🃏 战术卡 (
+                {gameState.mode === 'pvp' &&
+                !currentTeamForHud.tacOpRevealed &&
+                gameState.screen !== 'gameover'
+                  ? '🔒 已封存暗牌'
+                  : currentTeamForHud.tacOp.name}
+                )：
                 {currentTeamForHud.score.tacVp} / 6 VP
               </div>
               <div>
@@ -3730,20 +3742,32 @@ export function App() {
       {showMissionIntel && (
         <MissionIntelModal
           state={gameState}
-          onRevealTacOp={() =>
-            setGameState((p) =>
-              p
-                ? {
-                    ...p,
-                    stateVersion: p.stateVersion + 1,
-                    player: { ...p.player, tacOpRevealed: true },
-                    battleLog: [
-                      ...p.battleLog,
-                      `🃏 我方公开亮明战术暗牌：【${p.player.tacOp.name}】！`,
-                    ],
-                  }
-                : p
-            )
+          onRevealTacOp={(side = 'player') =>
+            setGameState((p) => {
+              if (!p) return p;
+              if (side === 'enemy') {
+                return {
+                  ...p,
+                  stateVersion: p.stateVersion + 1,
+                  enemy: { ...p.enemy, tacOpRevealed: true },
+                  battleLog: [
+                    ...p.battleLog,
+                    `🃏 🔴 2P 红方公开亮明机密战术暗牌：【${p.enemy.tacOp.name}】！`,
+                  ],
+                };
+              }
+              return {
+                ...p,
+                stateVersion: p.stateVersion + 1,
+                player: { ...p.player, tacOpRevealed: true },
+                battleLog: [
+                  ...p.battleLog,
+                  `🃏 ${
+                    p.mode === 'pvp' ? '🔵 1P 蓝方' : '我方'
+                  }公开亮明机密战术暗牌：【${p.player.tacOp.name}】！`,
+                ],
+              };
+            })
           }
           onClose={() => setShowMissionIntel(false)}
         />

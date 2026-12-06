@@ -1373,5 +1373,71 @@ describe('Per-Turn CP Economy, Multi-Ploy Stacking & 2.5D Two-Story Multi-Floor 
     expect(isOperativeOnVantage(switchedUp, st.killzone)).toBe(true);
     expect(switchedUp.ap).toBe(2);
   });
+
+  it('supports symmetric 1P Blue and 2P Red custom wargear, stances, equipment, and sealed secret cards in Hotseat PVP', () => {
+    const blueLeaderId = ROSTER_WOLF_SCOUTS.operatives[0].templateId;
+    const redNobId = ROSTER_KOMMANDOS.operatives[0].templateId;
+    const redFactionPool = getFactionEquipmentPool(ROSTER_KOMMANDOS.factionId);
+    expect(redFactionPool.length).toBeGreaterThan(0);
+    const redGearId = redFactionPool[0].id;
+
+    const pvpState = createInitialGameState({
+      mode: 'pvp',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_KOMMANDOS,
+      killzone: KILLZONES[1],
+      critOp: CRIT_OPS[2],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[3],
+      playerPrimaryOp: 'tac',
+      enemyPrimaryOp: 'kill',
+      playerEquipment: ['eq_smoke_grenade'],
+      enemyEquipment: ['eq_med_stimms', 'eq_climbing_rope'],
+      playerSquadCustom: {
+        [blueLeaderId]: {
+          initialOrder: 'engage',
+          personalGearIds: ['wg_wolftooth_necklace'],
+        },
+      },
+      enemySquadCustom: {
+        [redNobId]: {
+          initialOrder: 'engage',
+          personalGearIds: [redGearId],
+        },
+      },
+    });
+
+    // Both sides start in Deployment with their Tac Ops strictly unrevealed and zero secret leaks in battleLog
+    expect(pvpState.mode).toBe('pvp');
+    expect(pvpState.phase).toBe('deployment');
+    expect(pvpState.player.tacOpRevealed).toBe(false);
+    expect(pvpState.enemy.tacOpRevealed).toBe(false);
+    expect(pvpState.player.primaryOp).toBe('tac');
+    expect(pvpState.enemy.primaryOp).toBe('kill');
+    expect(
+      pvpState.battleLog.some(
+        (line) =>
+          line.includes(pvpState.player.tacOp.name) ||
+          line.includes(pvpState.enemy.tacOp.name)
+      )
+    ).toBe(false);
+
+    // Verify 2P Red custom equipment (+1 HP from eq_med_stimms), initial stance, and personal faction gear
+    expect(pvpState.enemy.equipment).toEqual([
+      'eq_med_stimms',
+      'eq_climbing_rope',
+    ]);
+    const deployedNob = pvpState.operatives.find(
+      (o) => o.side === 'enemy' && o.template.templateId === redNobId
+    )!;
+    expect(deployedNob.order).toBe('engage');
+    expect(deployedNob.personalGearIds).toContain(redGearId);
+    expect(deployedNob.maxHp).toBeGreaterThan(
+      ROSTER_KOMMANDOS.operatives[0].wounds
+    );
+  });
 });
+
 

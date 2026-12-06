@@ -1,5 +1,10 @@
-import React from 'react';
-import type { GameState, PloyCard, TeamRuntimeState } from '../types/game';
+import React, { useState } from 'react';
+import type {
+  GameState,
+  PloyCard,
+  TeamRuntimeState,
+  TeamSide,
+} from '../types/game';
 import { TABLETOP_CODEX } from '../data/missions';
 import { getTotalVp } from '../engine/gameLogic';
 
@@ -191,7 +196,7 @@ export const PloysModal: React.FC<PloysModalProps> = ({
 
 interface MissionIntelModalProps {
   state: GameState;
-  onRevealTacOp: () => void;
+  onRevealTacOp: (side?: TeamSide) => void;
   onClose: () => void;
 }
 
@@ -200,11 +205,99 @@ export const MissionIntelModal: React.FC<MissionIntelModalProps> = ({
   onRevealTacOp,
   onClose,
 }) => {
+  const [privatePeekSide, setPrivatePeekSide] = useState<TeamSide | null>(null);
   const pTeam = state.player;
   const eTeam = state.enemy;
+  const isPvpActive = state.mode === 'pvp' && state.screen !== 'gameover';
 
   const primaryLabel = (c: string) =>
-    c === 'crit' ? '主任务 (Crit Op)' : c === 'tac' ? '战术暗牌 (Tac Op)' : '歼灭行动 (Kill Op)';
+    c === 'crit'
+      ? '主任务 (Crit Op)'
+      : c === 'tac'
+      ? '机密战术暗牌 (Tac Op)'
+      : '歼灭行动 (Kill Op)';
+
+  const renderTacOpSection = (
+    team: TeamRuntimeState,
+    side: TeamSide,
+    sideTitle: string
+  ) => {
+    const canSeeSecret =
+      team.tacOpRevealed ||
+      state.screen === 'gameover' ||
+      (state.mode !== 'pvp' && side === 'player') ||
+      privatePeekSide === side;
+
+    return (
+      <div className="ops-card-panel tac-card" key={side}>
+        <div className="ops-card-head-flex">
+          <div>
+            <div className="ops-card-tag">
+              🃏 {sideTitle} ·{' '}
+              {canSeeSecret ? team.tacOp.archetypeName : '🔒 暗牌封存中'}
+            </div>
+            <h3>
+              {canSeeSecret
+                ? `${team.tacOp.name} (${team.tacOp.nameEn}) — ${team.score.tacVp}/6 VP`
+                : `🔒 已封存机密战术卡 — 当前已得 ${team.score.tacVp}/6 VP`}
+            </h3>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {isPvpActive && !team.tacOpRevealed && (
+              <button
+                id={`peek-tacop-${side}-btn`}
+                type="button"
+                className="cream-rivet-btn subtle"
+                onClick={() =>
+                  setPrivatePeekSide((cur) => (cur === side ? null : side))
+                }
+              >
+                {privatePeekSide === side
+                  ? '🙈 重新遮蔽暗牌'
+                  : '👁️ 本方私密查看'}
+              </button>
+            )}
+
+            {!team.tacOpRevealed ? (
+              (state.mode === 'pvp' || side === 'player') && (
+                <button
+                  id={`reveal-tacop-${side}-btn`}
+                  type="button"
+                  className="ploy-cast-btn"
+                  onClick={() => {
+                    setPrivatePeekSide(null);
+                    onRevealTacOp(side);
+                  }}
+                >
+                  📢 公开亮牌
+                </button>
+              )
+            ) : (
+              <span className="revealed-pill">已公开亮明</span>
+            )}
+          </div>
+        </div>
+
+        {canSeeSecret ? (
+          <>
+            <p>
+              <strong>亮牌时机：</strong>
+              {team.tacOp.revealCondition}
+            </p>
+            <p>
+              <strong>得分规则：</strong>
+              {team.tacOp.scoringDesc}
+            </p>
+          </>
+        ) : (
+          <p style={{ opacity: 0.86 }}>
+            🔒 同屏双人防窥保护中：请确认对方指挥官未看屏幕后，点击右上角「👁️ 本方私密查看」核对暗牌得分条件，或满足条件时点击「📢 公开亮牌」。
+          </p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="kt-modal-backdrop" onClick={onClose}>
@@ -219,42 +312,55 @@ export const MissionIntelModal: React.FC<MissionIntelModalProps> = ({
         </button>
         <div className="kt-crimson-banner">
           <span className="kt-rivet-dot" />
-          <span>🗺️ 杀戮区情报 & 21VP 任务卡组</span>
+          <span>🗺️ 杀戮区情报 &amp; 21VP 任务卡组</span>
           <span className="kt-rivet-dot" />
         </div>
 
         {/* 21VP Score Breakdown */}
         <div className="vp-summary-grid">
           <div className="vp-side-card player">
-            <div className="vp-side-head">我方 · {pTeam.roster.name}</div>
+            <div className="vp-side-head">
+              {state.mode === 'pvp' ? '🔵 1P 蓝方' : '我方'} · {pTeam.roster.name}
+            </div>
             <div className="vp-big">{getTotalVp(pTeam)} VP</div>
             <div className="vp-detail-line">
               主任务 {pTeam.score.critVp}/6 · 战术卡 {pTeam.score.tacVp}/6 · 歼灭{' '}
               {pTeam.score.killVp}/6
             </div>
             <div className="vp-secret-line">
-              🔒 终局主攻押注：【{primaryLabel(pTeam.primaryOp)}】(结算折半向上取整最高+3VP)
+              {!isPvpActive || privatePeekSide === 'player'
+                ? `🔓 主攻押注：【${primaryLabel(
+                    pTeam.primaryOp
+                  )}】(最高+3VP)`
+                : '🔒 秘密主攻押注：终局收官揭晓（点下方私密查看可核对）'}
             </div>
           </div>
 
           <div className="vp-side-card enemy">
-            <div className="vp-side-head">敌方 · {eTeam.roster.name}</div>
+            <div className="vp-side-head">
+              {state.mode === 'pvp' ? '🔴 2P 红方' : '敌方'} · {eTeam.roster.name}
+            </div>
             <div className="vp-big">{getTotalVp(eTeam)} VP</div>
             <div className="vp-detail-line">
               主任务 {eTeam.score.critVp}/6 · 战术卡 {eTeam.score.tacVp}/6 · 歼灭{' '}
               {eTeam.score.killVp}/6
             </div>
             <div className="vp-secret-line">
-              {state.screen === 'gameover'
-                ? `🔓 敌方主攻押注：【${primaryLabel(eTeam.primaryOp)}】`
-                : '🔒 敌方主攻押注：终局揭晓'}
+              {state.screen === 'gameover' ||
+              (isPvpActive && privatePeekSide === 'enemy')
+                ? `🔓 主攻押注：【${primaryLabel(
+                    eTeam.primaryOp
+                  )}】(最高+3VP)`
+                : '🔒 秘密主攻押注：终局收官揭晓'}
             </div>
           </div>
         </div>
 
         {/* Killzone Terrain Card */}
         <div className="ops-card-panel">
-          <div className="ops-card-tag">🗺️ 杀戮区地形规则 · {state.killzone.nameEn}</div>
+          <div className="ops-card-tag">
+            🗺️ 杀戮区地形规则 · {state.killzone.nameEn}
+          </div>
           <h3>{state.killzone.name}</h3>
           <p>{state.killzone.specialRuleSummary}</p>
           <div className="kt-coach-note">📖 {state.killzone.tabletopNote}</div>
@@ -262,44 +368,22 @@ export const MissionIntelModal: React.FC<MissionIntelModalProps> = ({
 
         {/* Crit Op Card */}
         <div className="ops-card-panel crit-card">
-          <div className="ops-card-tag">🚩 共有主题任务卡 · {state.critOp.nameEn}</div>
+          <div className="ops-card-tag">
+            🚩 共有主题任务卡 · {state.critOp.nameEn}
+          </div>
           <h3>{state.critOp.name}</h3>
           <p>{state.critOp.scoringRule}</p>
           <div className="kt-coach-note">📖 {state.critOp.tabletopNote}</div>
         </div>
 
-        {/* Tac Op Card */}
-        <div className="ops-card-panel tac-card">
-          <div className="ops-card-head-flex">
-            <div>
-              <div className="ops-card-tag">
-                🃏 我方专属机密战术卡 · {pTeam.tacOp.archetypeName}
-              </div>
-              <h3>
-                {pTeam.tacOp.name} ({pTeam.tacOp.nameEn}) — {pTeam.score.tacVp}/6 VP
-              </h3>
-            </div>
-            {!pTeam.tacOpRevealed ? (
-              <button
-                type="button"
-                className="ploy-cast-btn"
-                onClick={onRevealTacOp}
-              >
-                翻开亮牌
-              </button>
-            ) : (
-              <span className="revealed-pill">已亮明</span>
-            )}
-          </div>
-          <p>
-            <strong>亮牌时机：</strong>
-            {pTeam.tacOp.revealCondition}
-          </p>
-          <p>
-            <strong>得分规则：</strong>
-            {pTeam.tacOp.scoringDesc}
-          </p>
-        </div>
+        {/* Tac Op Card(s) */}
+        {renderTacOpSection(
+          pTeam,
+          'player',
+          state.mode === 'pvp' ? '🔵 1P 蓝方专属机密战术卡' : '我方专属机密战术卡'
+        )}
+        {state.mode === 'pvp' &&
+          renderTacOpSection(eTeam, 'enemy', '🔴 2P 红方专属机密战术卡')}
 
         <button className="kt-yellow-cta" onClick={onClose}>
           <span>关闭情报面板</span>

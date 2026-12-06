@@ -63,7 +63,12 @@ interface SetupScreenProps {
   onStartBattleState: (initialState: GameState) => void;
 }
 
-type SetupWizardStep = 'lobby' | 'squad' | 'mission';
+type SetupWizardStep =
+  | 'lobby'
+  | 'squad'
+  | 'pvp_handover'
+  | 'pvp_p2'
+  | 'mission';
 type ClockPresetId = 'standard_60_180' | 'long_90_300' | 'unlimited';
 
 const CLOCK_PRESETS: Record<ClockPresetId, MatchClockConfig> = {
@@ -88,7 +93,9 @@ const CLOCK_PRESETS: Record<ClockPresetId, MatchClockConfig> = {
 };
 
 export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) => {
-  // Mini-Program Chess/Go Competitive Flow: Lobby Hub -> Squad & Gear (Left/Right) -> Mission Roll & Tac Op
+  // Mini-Program Chess/Go Competitive Flow:
+  // - PVE / Online Room: Lobby -> Step 1 Squad -> Step 2 Mission Roll & Tac Op
+  // - Hotseat 2P (pvp): Lobby -> Step 1 (1P Blue Private) -> Handover Curtain -> Step 2 (2P Red Private) -> Step 3 Simultaneous Squad Reveal & Mission Roll!
   const [setupStep, setSetupStep] = useState<SetupWizardStep>('lobby');
   const [profile] = useState(() => loadCommanderProfile());
   const rankInfo = useMemo(() => getRankInfoFromElo(profile.elo), [profile.elo]);
@@ -105,10 +112,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     useState<FactionGroup['id']>('space_wolves');
   const [selectedRosterId, setSelectedRosterId] =
     useState<RosterDefinition['id']>('sw_wolf_scouts');
-  const [enemyRosterId, setEnemyRosterId] =
-    useState<RosterDefinition['id']>('pm_bubonic');
+  const [enemyFactionId, setEnemyFactionId] = useState<FactionGroup['id']>(
+    ROSTER_PLAGUE_MARINES.factionId
+  );
+  const [enemyRosterId, setEnemyRosterId] = useState<RosterDefinition['id']>(
+    ROSTER_PLAGUE_MARINES.id
+  );
 
-  // Step 2: Pre-game Roll Map & Roll Crit Op state
+  // Pre-game Roll Map & Roll Crit Op state
   const [killzoneId, setKillzoneId] = useState<KillzoneMap['id']>('volkus');
   const [critOpId, setCritOpId] = useState<CritOpCard['id']>('transmission');
   const [mapRollVal, setMapRollVal] = useState<number | undefined>(undefined);
@@ -117,7 +128,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
   const [rollingCrit, setRollingCrit] = useState<boolean>(false);
   const [manualMissionPick, setManualMissionPick] = useState<boolean>(false);
 
-  // Step 2: Tac Op & Secret Primary Bet
+  // Tac Op & Secret Primary Bet (1P Blue & 2P Red each configure theirs privately in Hotseat PVP!)
   const [selectedTacOpId, setSelectedTacOpId] =
     useState<TacOpCard['id']>('stalk_target');
   const [enemyTacOpId, setEnemyTacOpId] =
@@ -125,7 +136,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
   const [primaryOp, setPrimaryOp] = useState<PrimaryOpChoice>('crit');
   const [enemyPrimaryOp, setEnemyPrimaryOp] = useState<PrimaryOpChoice>('crit');
 
-  // Unified 4 EP Kill Team Equipment Pool (Universal Equipment 1EP each + Faction Equipment 1-2EP each)
+  // Unified 4 EP Kill Team Equipment Pool for 1P Blue AND 2P Red
   const [playerEquipment, setPlayerEquipment] = useState<EquipmentId[]>([
     'eq_smoke_grenade',
     'eq_purity_talisman',
@@ -133,7 +144,6 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
   const [squadCustomByRoster, setSquadCustomByRoster] = useState<
     Record<string, SquadCustomConfig>
   >({
-    // Default Space Wolves start with Wolfteeth Necklace + Purity Seal on top of Smoke + Comms (4/4 EP)!
     sw_wolf_scouts: {
       ws_pack_leader: {
         personalGearIds: ['sw_wolfteeth_necklace'],
@@ -156,6 +166,21 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     },
   });
 
+  const [enemyEquipment, setEnemyEquipment] = useState<EquipmentId[]>([
+    'eq_frag_pack',
+    'eq_climbing_rope',
+  ]);
+  const [enemySquadCustomByRoster, setEnemySquadCustomByRoster] = useState<
+    Record<string, SquadCustomConfig>
+  >({
+    pm_bubonic: {
+      pm_champion: {
+        personalGearIds: ['pm_bellow_bell'],
+        initialOrder: 'conceal',
+      },
+    },
+  });
+
   // Online Room PVP state
   const [roomHostCode, setRoomHostCode] = useState<string | null>(null);
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
@@ -167,6 +192,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
   );
   const [showCodex, setShowCodex] = useState(false);
 
+  const isEditingEnemy = mode === 'pvp' && setupStep === 'pvp_p2';
+
+  // ==================== 1P BLUE DERIVED ROSTER & EP ====================
   const basePlayerRoster = useMemo(
     () => ALL_ROSTERS.find((r) => r.id === selectedRosterId) || ALL_ROSTERS[0],
     [selectedRosterId]
@@ -214,11 +242,55 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     return map;
   }, [basePlayerRoster, activeSquadCustom]);
 
+  // ==================== 2P RED DERIVED ROSTER & EP ====================
   const enemyRoster = useMemo(
     () => ALL_ROSTERS.find((r) => r.id === enemyRosterId) || ALL_ROSTERS[2],
     [enemyRosterId]
   );
 
+  const activeEnemySquadCustom: SquadCustomConfig = useMemo(
+    () => enemySquadCustomByRoster[enemyRoster.id] ?? {},
+    [enemySquadCustomByRoster, enemyRoster.id]
+  );
+
+  const customizedEnemyRoster = useMemo(
+    () => applySquadCustomizationsToRoster(enemyRoster, activeEnemySquadCustom),
+    [enemyRoster, activeEnemySquadCustom]
+  );
+
+  const enemyFactionEquipmentPool = useMemo(
+    () => getFactionEquipmentPool(enemyRoster.factionId),
+    [enemyRoster.factionId]
+  );
+
+  const enemySpentFactionEp = useMemo(
+    () => getTotalSpentPersonalEp(enemyRoster, activeEnemySquadCustom),
+    [enemyRoster, activeEnemySquadCustom]
+  );
+
+  const enemyTotalSquadEp = useMemo(
+    () =>
+      getTotalSquadEpSpent(
+        enemyRoster,
+        activeEnemySquadCustom,
+        enemyEquipment.length
+      ),
+    [enemyRoster, activeEnemySquadCustom, enemyEquipment.length]
+  );
+
+  const enemyCarrierMapByGearId = useMemo(() => {
+    const map: Record<string, OperativeTemplate[]> = {};
+    for (const op of enemyRoster.operatives) {
+      const gIds = activeEnemySquadCustom[op.templateId]?.personalGearIds ?? [];
+      for (const gid of gIds) {
+        if (!map[gid]) map[gid] = [];
+        map[gid].push(op);
+      }
+    }
+    return map;
+  }, [enemyRoster, activeEnemySquadCustom]);
+
+  // ==================== TAC OPS & MISSION MEMOS ====================
   const availableTacOps = useMemo(
     () => TAC_OPS.filter((t) => basePlayerRoster.archetypes.includes(t.archetype)),
     [basePlayerRoster]
@@ -269,6 +341,25 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     return availableTacOps[0]?.id;
   }, [availableTacOps, killzoneId, critOpId]);
 
+  // Active Editing Bindings (seamlessly switches between 1P Blue in 'squad' and 2P Red in 'pvp_p2'!)
+  const curBaseRoster = isEditingEnemy ? enemyRoster : basePlayerRoster;
+  const curCustomRoster = isEditingEnemy ? customizedEnemyRoster : playerRoster;
+  const curSquadCustom = isEditingEnemy ? activeEnemySquadCustom : activeSquadCustom;
+  const curEquipment = isEditingEnemy ? enemyEquipment : playerEquipment;
+  const curFactionPool = isEditingEnemy
+    ? enemyFactionEquipmentPool
+    : factionEquipmentPool;
+  const curSpentFactionEp = isEditingEnemy ? enemySpentFactionEp : spentFactionEp;
+  const curTotalEp = isEditingEnemy ? enemyTotalSquadEp : totalSquadEp;
+  const curCarrierMap = isEditingEnemy
+    ? enemyCarrierMapByGearId
+    : carrierMapByGearId;
+  const curFactionId = isEditingEnemy ? enemyFactionId : selectedFactionId;
+  const curRosterId = isEditingEnemy ? enemyRosterId : selectedRosterId;
+  const curAvailableTacOps = isEditingEnemy ? availableEnemyTacOps : availableTacOps;
+  const curActiveTacOp = isEditingEnemy ? activeEnemyTacOp : activeTacOp;
+  const curPrimaryOp = isEditingEnemy ? enemyPrimaryOp : primaryOp;
+
   // ==================== D6 ROLL MAP & CRIT OP HANDLERS ====================
   const triggerRollKillzone = () => {
     if (rollingMap) return;
@@ -313,19 +404,23 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     }, 460);
   };
 
-  // ==================== UNIFIED 4 EP EQUIPMENT & LOADOUT HANDLERS ====================
+  // ==================== UNIFIED 4 EP EQUIPMENT & LOADOUT HANDLERS (1P BLUE & 2P RED) ====================
   const updateOperativeCustom = (
     templateId: string,
     updater: (
       prev: NonNullable<SquadCustomConfig[string]>
     ) => NonNullable<SquadCustomConfig[string]>
   ) => {
-    setSquadCustomByRoster((prevAll) => {
-      const curRosterCfg = prevAll[basePlayerRoster.id] ?? {};
+    const setter = isEditingEnemy
+      ? setEnemySquadCustomByRoster
+      : setSquadCustomByRoster;
+    const rosterKey = curBaseRoster.id;
+    setter((prevAll) => {
+      const curRosterCfg = prevAll[rosterKey] ?? {};
       const curOpCfg = curRosterCfg[templateId] ?? {};
       return {
         ...prevAll,
-        [basePlayerRoster.id]: {
+        [rosterKey]: {
           ...curRosterCfg,
           [templateId]: updater(curOpCfg),
         },
@@ -334,12 +429,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
   };
 
   const toggleUniversalEquipment = (id: EquipmentId) => {
-    setPlayerEquipment((prev) => {
+    const eqSetter = isEditingEnemy ? setEnemyEquipment : setPlayerEquipment;
+    eqSetter((prev) => {
       if (prev.includes(id)) {
         sfx.playClick();
         return prev.filter((x) => x !== id);
       }
-      if (spentFactionEp + prev.length + 1 > MAX_PERSONAL_EP) {
+      if (curSpentFactionEp + prev.length + 1 > MAX_PERSONAL_EP) {
         return prev;
       }
       sfx.playClick();
@@ -351,7 +447,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     const item = getPersonalWargearById(gearId);
     if (!item) return;
 
-    const currentCarriers = carrierMapByGearId[gearId] ?? [];
+    const currentCarriers = curCarrierMap[gearId] ?? [];
     if (currentCarriers.length > 0) {
       const targetOp = currentCarriers[currentCarriers.length - 1];
       sfx.playClick();
@@ -362,14 +458,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
       return;
     }
 
-    if (totalSquadEp + item.epCost > MAX_PERSONAL_EP) return;
+    if (curTotalEp + item.epCost > MAX_PERSONAL_EP) return;
 
-    const targetOp = basePlayerRoster.operatives.find((origOp, idx) => {
-      const custOp = playerRoster.operatives[idx] || origOp;
-      const curGear = activeSquadCustom[origOp.templateId]?.personalGearIds ?? [];
+    const targetOp = curBaseRoster.operatives.find((origOp, idx) => {
+      const custOp = curCustomRoster.operatives[idx] || origOp;
+      const curGear = curSquadCustom[origOp.templateId]?.personalGearIds ?? [];
       if (curGear.length >= 2 || curGear.includes(gearId)) return false;
       const pool = getAvailablePersonalWargearForOperative(
-        basePlayerRoster.factionId,
+        curBaseRoster.factionId,
         origOp,
         custOp.weapons
       );
@@ -386,7 +482,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
 
   const handleSelectWeaponOption = (templateId: string, optionId: string) => {
     sfx.playClick();
-    const origOp = basePlayerRoster.operatives.find(
+    const origOp = curBaseRoster.operatives.find(
       (o) => o.templateId === templateId
     );
     if (!origOp) return;
@@ -407,7 +503,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
   const handleTogglePersonalGear = (templateId: string, gearId: string) => {
     const item = getPersonalWargearById(gearId);
     if (!item) return;
-    const curIds = activeSquadCustom[templateId]?.personalGearIds ?? [];
+    const curIds = curSquadCustom[templateId]?.personalGearIds ?? [];
     const alreadyEquipped = curIds.includes(gearId);
 
     if (alreadyEquipped) {
@@ -419,7 +515,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
       return;
     }
 
-    if (totalSquadEp + item.epCost > MAX_PERSONAL_EP || curIds.length >= 2) {
+    if (curTotalEp + item.epCost > MAX_PERSONAL_EP || curIds.length >= 2) {
       return;
     }
 
@@ -440,20 +536,29 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
 
   const handleClearAllEquipment = () => {
     sfx.playClick();
-    setPlayerEquipment([]);
-    setSquadCustomByRoster((prev) => ({
-      ...prev,
-      [basePlayerRoster.id]: {},
-    }));
+    if (isEditingEnemy) {
+      setEnemyEquipment([]);
+      setEnemySquadCustomByRoster((prev) => ({
+        ...prev,
+        [curBaseRoster.id]: {},
+      }));
+    } else {
+      setPlayerEquipment([]);
+      setSquadCustomByRoster((prev) => ({
+        ...prev,
+        [curBaseRoster.id]: {},
+      }));
+    }
   };
 
   const handleRecommendFull4EpLoadout = () => {
     sfx.playStormOrBuff();
-    const ops = basePlayerRoster.operatives;
+    const ops = curBaseRoster.operatives;
     const nextCfg: SquadCustomConfig = {};
+    let recUniversal: EquipmentId[] = ['eq_smoke_grenade', 'eq_purity_talisman'];
 
-    if (basePlayerRoster.factionId === 'kommandos') {
-      setPlayerEquipment(['eq_smoke_grenade']); // 1 EP
+    if (curBaseRoster.factionId === 'kommandos') {
+      recUniversal = ['eq_smoke_grenade']; // 1 EP
       const breacha = ops.find((o) => o.templateId === 'ork_breacha') ?? ops[0];
       const rokkit = ops.find((o) => o.templateId === 'ork_rokkit') ?? ops[1];
       if (breacha) {
@@ -468,27 +573,27 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
           initialOrder: 'conceal',
         };
       }
-    } else if (basePlayerRoster.factionId === 'space_wolves') {
-      setPlayerEquipment(['eq_smoke_grenade', 'eq_purity_talisman']); // 2 EP
+    } else if (curBaseRoster.factionId === 'space_wolves') {
+      recUniversal = ['eq_smoke_grenade', 'eq_purity_talisman']; // 2 EP
       if (ops[0]) {
         nextCfg[ops[0].templateId] = {
-          personalGearIds: ['sw_wolfteeth_necklace'], // 1 EP Space Wolves Wolfteeth!
+          personalGearIds: ['sw_wolfteeth_necklace'],
           initialOrder: 'conceal',
         };
       }
       if (ops[1]) {
         nextCfg[ops[1].templateId] = {
-          personalGearIds: ['sw_purity_seal'], // 1 EP Space Wolves Purity Seal!
+          personalGearIds: ['sw_purity_seal'],
           initialOrder: 'conceal',
         };
       }
     } else {
-      setPlayerEquipment(['eq_smoke_grenade', 'eq_purity_talisman']); // 2 EP
+      recUniversal = ['eq_smoke_grenade', 'eq_purity_talisman']; // 2 EP
       let rem = 2;
       for (const op of ops) {
         if (rem <= 0) break;
         const pool = getAvailablePersonalWargearForOperative(
-          basePlayerRoster.factionId,
+          curBaseRoster.factionId,
           op
         );
         const pick = pool.find((g) => g.epCost <= rem);
@@ -502,24 +607,54 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
       }
     }
 
-    setSquadCustomByRoster((prev) => ({
-      ...prev,
-      [basePlayerRoster.id]: nextCfg,
-    }));
+    if (isEditingEnemy) {
+      setEnemyEquipment(recUniversal);
+      setEnemySquadCustomByRoster((prev) => ({
+        ...prev,
+        [curBaseRoster.id]: nextCfg,
+      }));
+    } else {
+      setPlayerEquipment(recUniversal);
+      setSquadCustomByRoster((prev) => ({
+        ...prev,
+        [curBaseRoster.id]: nextCfg,
+      }));
+    }
   };
 
   const handleSelectFactionGroup = (group: FactionGroup) => {
     sfx.playClick();
-    setSelectedFactionId(group.id);
     const firstRoster = group.rosters[0];
-    setSelectedRosterId(firstRoster.id);
     const validTac = TAC_OPS.find((t) =>
       firstRoster.archetypes.includes(t.archetype)
     );
+
+    if (isEditingEnemy) {
+      setEnemyFactionId(group.id);
+      setEnemyRosterId(firstRoster.id);
+      if (validTac) setEnemyTacOpId(validTac.id);
+      const savedSpent = getTotalSpentPersonalEp(
+        firstRoster,
+        enemySquadCustomByRoster[firstRoster.id] ?? {}
+      );
+      if (savedSpent + enemyEquipment.length > MAX_PERSONAL_EP) {
+        setEnemyEquipment((prev) =>
+          prev.slice(0, Math.max(0, MAX_PERSONAL_EP - savedSpent))
+        );
+      }
+      return;
+    }
+
+    setSelectedFactionId(group.id);
+    setSelectedRosterId(firstRoster.id);
     if (validTac) setSelectedTacOpId(validTac.id);
-    if (enemyRoster.factionId === group.id) {
+    // Only auto-rotate default AI opponent in PVE; in Hotseat PVP keep 2P Red independent for blind pick!
+    if (mode !== 'pvp' && enemyRoster.factionId === group.id) {
       const alt = ALL_ROSTERS.find((r) => r.factionId !== group.id);
-      if (alt) setEnemyRosterId(alt.id);
+      if (alt) {
+        setEnemyFactionId(alt.factionId);
+        setEnemyRosterId(alt.id);
+      }
     }
     const savedSpent = getTotalSpentPersonalEp(
       firstRoster,
@@ -769,8 +904,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
         playerPrimaryOp: primaryOp,
         enemyPrimaryOp: mode === 'pvp' ? enemyPrimaryOp : 'crit',
         playerEquipment,
-        enemyEquipment: ['eq_frag_pack', 'eq_climbing_rope'],
+        enemyEquipment:
+          mode === 'pvp'
+            ? enemyEquipment
+            : ['eq_frag_pack', 'eq_climbing_rope'],
         playerSquadCustom: activeSquadCustom,
+        enemySquadCustom:
+          mode === 'pvp' ? activeEnemySquadCustom : undefined,
         clockConfig: activeClockConfig,
       }),
       isRankedMatch: mode === 'pve' && isRankedMatch,
@@ -791,16 +931,29 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               className="cream-rivet-btn step-back-rivet"
               onClick={() => {
                 sfx.playClick();
-                setSetupStep(setupStep === 'mission' ? 'squad' : 'lobby');
+                if (mode === 'pvp') {
+                  // Never step directly backward into P1's secret configuration screen!
+                  setSetupStep('lobby');
+                } else {
+                  setSetupStep(setupStep === 'mission' ? 'squad' : 'lobby');
+                }
               }}
             >
-              ‹ {setupStep === 'mission' ? '返回编队' : '对弈大厅'}
+              ‹ {mode === 'pvp' ? '返回对弈大厅 (退出盲选)' : setupStep === 'mission' ? '返回编队' : '对弈大厅'}
             </button>
           )}
           <span className="crest-wings">🪽💀🪽</span>
           <h1>
             {setupStep === 'lobby'
               ? '杀戮小队 · 战棋对弈大厅'
+              : mode === 'pvp'
+              ? setupStep === 'squad'
+                ? '🔵 第 1 / 3 步 · 1P 蓝方私密配置（队伍 · 配装 · 机密暗牌 · 押注）'
+                : setupStep === 'pvp_handover'
+                ? '📱 设备交接防窥遮罩 · 请将手机交给 2P 红方'
+                : setupStep === 'pvp_p2'
+                ? '🔴 第 2 / 3 步 · 2P 红方私密配置（队伍 · 配装 · 机密暗牌 · 押注）'
+                : '🎲 第 3 / 3 步 · 双方阵容同时揭晓 & Roll 战区地图任务'
               : setupStep === 'squad'
               ? '第 1 / 2 步 · 选择队伍与配装'
               : '第 2 / 2 步 · 战区抽签与机密卡'}
@@ -820,28 +973,67 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
             >
               🏛️ 对弈大厅
             </button>
-            <button
-              id="nav-squad-btn"
-              type="button"
-              className={`mode-switch-btn ${setupStep === 'squad' ? 'active' : ''}`}
-              onClick={() => {
-                sfx.playClick();
-                setSetupStep('squad');
-              }}
-            >
-              🛠️ 编队军备 ({playerRoster.badgeIcon} {totalSquadEp}/4EP)
-            </button>
-            <button
-              id="nav-mission-btn"
-              type="button"
-              className={`mode-switch-btn ${setupStep === 'mission' ? 'active' : ''}`}
-              onClick={() => {
-                sfx.playClick();
-                setSetupStep('mission');
-              }}
-            >
-              🎲 战区抽签开战
-            </button>
+
+            {mode === 'pvp' && setupStep !== 'lobby' ? (
+              <>
+                <span
+                  className={`mode-switch-btn ${
+                    setupStep === 'squad' ? 'active' : ''
+                  }`}
+                >
+                  {setupStep === 'squad'
+                    ? '🔵 1P 蓝方配置中'
+                    : '🔵 1P 蓝方：🔒 已加密封存'}
+                </span>
+                <span
+                  className={`mode-switch-btn ${
+                    setupStep === 'pvp_handover' || setupStep === 'pvp_p2'
+                      ? 'active'
+                      : ''
+                  }`}
+                >
+                  {setupStep === 'mission'
+                    ? '🔴 2P 红方：🔒 已加密封存'
+                    : setupStep === 'pvp_p2'
+                    ? '🔴 2P 红方配置中'
+                    : '🔴 2P 红方待配置'}
+                </span>
+                <span
+                  className={`mode-switch-btn ${
+                    setupStep === 'mission' ? 'active' : ''
+                  }`}
+                >
+                  🎲 第3步：双方亮阵 & Roll地图
+                </span>
+              </>
+            ) : (
+              <>
+                <button
+                  id="nav-squad-btn"
+                  type="button"
+                  className={`mode-switch-btn ${setupStep === 'squad' ? 'active' : ''}`}
+                  onClick={() => {
+                    sfx.playClick();
+                    setMode('pve');
+                    setSetupStep('squad');
+                  }}
+                >
+                  🛠️ 编队军备 ({playerRoster.badgeIcon} {totalSquadEp}/4EP)
+                </button>
+                <button
+                  id="nav-mission-btn"
+                  type="button"
+                  className={`mode-switch-btn ${setupStep === 'mission' ? 'active' : ''}`}
+                  onClick={() => {
+                    sfx.playClick();
+                    if (mode === 'pvp') setMode('pve');
+                    setSetupStep('mission');
+                  }}
+                >
+                  🎲 战区抽签开战
+                </button>
+              </>
+            )}
           </div>
 
           <div className="setup-aux-btns">
@@ -882,61 +1074,120 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
           </div>
         </div>
 
-        {/* Show 3-stage wizard stepper when inside Squad or Mission steps */}
-        {setupStep !== 'lobby' && (
-          <div className="kt-wizard-stepper">
-            <button
-              type="button"
-              className={`kt-wiz-step ${setupStep === 'squad' ? 'current' : 'done'}`}
-              onClick={() => {
-                sfx.playClick();
-                setSetupStep('squad');
-              }}
-            >
-              <span className="wiz-num">{setupStep === 'squad' ? '1' : '✓'}</span>
-              <span className="wiz-txt">
-                <strong>① 选择队伍与队员配装</strong>
-                <small>左选阵营 · 右上配队员 · 右下配装备</small>
-              </span>
-            </button>
+        {/* Wizard Stepper: 3-Step Sequential Blind Flow in Hotseat PVP vs 2-Step Flow in PVE/Online */}
+        {setupStep !== 'lobby' &&
+          (mode === 'pvp' ? (
+            <div className="kt-wizard-stepper">
+              <div
+                className={`kt-wiz-step ${
+                  setupStep === 'squad' ? 'current' : 'done'
+                }`}
+              >
+                <span className="wiz-num">
+                  {setupStep === 'squad' ? '1' : '🔒'}
+                </span>
+                <span className="wiz-txt">
+                  <strong>① 1P 蓝方独立盲选配置</strong>
+                  <small>
+                    {setupStep === 'squad'
+                      ? '选队伍 · 配4EP军备 · 定机密卡与押注'
+                      : '已加密封存（第3步揭晓编制，暗牌全程保密）'}
+                  </small>
+                </span>
+              </div>
 
-            <span className="wiz-arrow">▸</span>
+              <span className="wiz-arrow">▸</span>
 
-            <button
-              type="button"
-              className={`kt-wiz-step ${setupStep === 'mission' ? 'current' : ''}`}
-              onClick={() => {
-                sfx.playClick();
-                setSetupStep('mission');
-              }}
-            >
-              <span className="wiz-num">2</span>
-              <span className="wiz-txt">
-                <strong>② Roll 地图/主任务 · 选机密卡</strong>
-                <small>双 D6 抽签 · 定棋钟与对手</small>
-              </span>
-            </button>
+              <div
+                className={`kt-wiz-step ${
+                  setupStep === 'pvp_handover' || setupStep === 'pvp_p2'
+                    ? 'current'
+                    : setupStep === 'mission'
+                    ? 'done'
+                    : 'upcoming'
+                }`}
+              >
+                <span className="wiz-num">
+                  {setupStep === 'mission' ? '🔒' : '2'}
+                </span>
+                <span className="wiz-txt">
+                  <strong>② 递交手机 · 2P 红方独立盲选</strong>
+                  <small>
+                    {setupStep === 'mission'
+                      ? '已加密封存（第3步揭晓编制，暗牌全程保密）'
+                      : '防窥交接设备 · 红方独立选队配装与暗牌'}
+                  </small>
+                </span>
+              </div>
 
-            <span className="wiz-arrow">▸</span>
+              <span className="wiz-arrow">▸</span>
 
-            <div className="kt-wiz-step upcoming">
-              <span className="wiz-num">3</span>
-              <span className="wiz-txt">
-                <strong>③ 掩体部署 · 落子交火</strong>
-                <small>支持悔棋 / 形势胜率 / 读秒对弈</small>
-              </span>
+              <div
+                className={`kt-wiz-step ${
+                  setupStep === 'mission' ? 'current' : 'upcoming'
+                }`}
+              >
+                <span className="wiz-num">3</span>
+                <span className="wiz-txt">
+                  <strong>③ 双方阵容同时公布 & Roll 地图任务</strong>
+                  <small>同时亮出队伍配装 · 机密卡与押注全程保密</small>
+                </span>
+              </div>
             </div>
-          </div>
-        )}
+          ) : (
+            <div className="kt-wizard-stepper">
+              <button
+                type="button"
+                className={`kt-wiz-step ${setupStep === 'squad' ? 'current' : 'done'}`}
+                onClick={() => {
+                  sfx.playClick();
+                  setSetupStep('squad');
+                }}
+              >
+                <span className="wiz-num">{setupStep === 'squad' ? '1' : '✓'}</span>
+                <span className="wiz-txt">
+                  <strong>① 选择队伍与队员配装</strong>
+                  <small>左选阵营 · 右上配队员 · 右下配装备</small>
+                </span>
+              </button>
 
-        {setupStep === 'squad' && (
+              <span className="wiz-arrow">▸</span>
+
+              <button
+                type="button"
+                className={`kt-wiz-step ${setupStep === 'mission' ? 'current' : ''}`}
+                onClick={() => {
+                  sfx.playClick();
+                  setSetupStep('mission');
+                }}
+              >
+                <span className="wiz-num">2</span>
+                <span className="wiz-txt">
+                  <strong>② Roll 地图/主任务 · 选机密卡</strong>
+                  <small>双 D6 抽签 · 定棋钟与对手</small>
+                </span>
+              </button>
+
+              <span className="wiz-arrow">▸</span>
+
+              <div className="kt-wiz-step upcoming">
+                <span className="wiz-num">3</span>
+                <span className="wiz-txt">
+                  <strong>③ 掩体部署 · 落子交火</strong>
+                  <small>支持悔棋 / 形势胜率 / 读秒对弈</small>
+                </span>
+              </div>
+            </div>
+          ))}
+
+        {(setupStep === 'squad' || setupStep === 'pvp_p2') && (
           <div className="setup-mobile-tabs">
             <button
               type="button"
               className={`mob-tab-btn ${mobileStep1Tab === 'team' ? 'active' : ''}`}
               onClick={() => setMobileStep1Tab('team')}
             >
-              1. 选择杀戮小队 ({playerRoster.badgeIcon})
+              1. 选择{isEditingEnemy ? '2P红方' : mode === 'pvp' ? '1P蓝方' : ''}杀戮小队 ({curCustomRoster.badgeIcon})
             </button>
             <button
               type="button"
@@ -945,7 +1196,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               }`}
               onClick={() => setMobileStep1Tab('loadout')}
             >
-              2. 队员与装备配置 ({totalSquadEp}/4EP)
+              2. 队员配装{mode === 'pvp' ? '与机密暗牌' : ''} ({curTotalEp}/4EP)
             </button>
           </div>
         )}
@@ -1023,6 +1274,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                   className="cream-rivet-btn"
                   onClick={() => {
                     sfx.playClick();
+                    setMode('pve');
                     setSetupStep('squad');
                   }}
                 >
@@ -1090,12 +1342,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               <div className="lmc-head">
                 <span className="lmc-icon">🤝</span>
                 <div>
-                  <div className="lmc-tag">好友切磋 · 同屏对弈 / 4位房号约战</div>
+                  <div className="lmc-tag">好友切磋 · 盲选交接同屏 / 4位房号约战</div>
                   <h3>好友对弈擂台</h3>
                 </div>
               </div>
               <p className="lmc-desc">
-                支持一部设备<strong>面对面双人同屏对弈</strong>（红蓝交替部署与落子、支持议和与投子认负），或创建 <strong>4 位数字房间号</strong> 邀请好友联机切磋！
+                同屏双人采用<strong>防偷窥三步盲选流程</strong>：1P 配置完队伍/军备/机密暗牌与押注后递交手机给 2P 独立配置，第 3 步<strong>同时揭晓双方阵容并共同 Roll 地图任务</strong>（机密卡与押注全程保密）！
               </p>
               <div className="lmc-btn-duo">
                 <button
@@ -1106,10 +1358,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                     sfx.playClick();
                     setMode('pvp');
                     setIsRankedMatch(false);
-                    setSetupStep('mission');
+                    setMobileStep1Tab('team');
+                    setSetupStep('squad');
                   }}
                 >
-                  ⚔️ 同屏双人对弈 ▸
+                  ⚔️ 同屏双人盲选对弈 ▸
                 </button>
                 <button
                   id="lobby-room-pvp-btn"
@@ -1185,9 +1438,33 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
         </main>
       )}
 
-      {/* ==================== VIEW 1: LEFT = SELECT TEAM, RIGHT = OPERATIVES ON TOP + 4EP GEAR BELOW ==================== */}
-      {setupStep === 'squad' && (
+      {/* ==================== VIEW 1 (AND PVP STEP 2): LEFT = SELECT TEAM, RIGHT = OPERATIVES + 4EP GEAR (+ SECRET CARDS IN PVP) ==================== */}
+      {(setupStep === 'squad' || setupStep === 'pvp_p2') && (
         <>
+          {mode === 'pvp' && (
+            <div
+              id={
+                isEditingEnemy
+                  ? 'pvp-red-privacy-banner'
+                  : 'pvp-blue-privacy-banner'
+              }
+              className={`pvp-privacy-banner ${isEditingEnemy ? 'red' : 'blue'}`}
+            >
+              <div className="pvp-pb-main">
+                <span className="pvp-pb-badge">
+                  {isEditingEnemy
+                    ? '🔴 第 2 / 3 步 · 2P 红方指挥官私密配置'
+                    : '🔵 第 1 / 3 步 · 1P 蓝方指挥官私密配置'}
+                </span>
+                <strong>
+                  {isEditingEnemy
+                    ? '1P 蓝方配置已加密封存 🔒 请 2P 红方独立完成【选队 · 4EP配装 · 机密战术暗牌 · 秘密押注】，完成后双方阵容将在第 3 步同时揭晓！'
+                    : '请勿让 2P 红方看屏 👀 请 1P 蓝方独立完成【选队 · 4EP配装 · 机密战术暗牌 · 秘密押注】，点击底部按钮封存后再将手机递交给对方！'}
+                </strong>
+              </div>
+            </div>
+          )}
+
           <main className="setup-columns step1-lr-grid">
             {/* LEFT COLUMN: Choose Specific Kill Team */}
             <section
@@ -1196,14 +1473,16 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               }`}
             >
               <div className="col-section-banner">
-                <span>① 选择具体杀戮小队 · SELECT KILL TEAM</span>
+                <span>
+                  ① 选择{isEditingEnemy ? ' 2P 红方' : mode === 'pvp' ? ' 1P 蓝方' : ''}具体杀戮小队 · SELECT KILL TEAM
+                </span>
               </div>
 
               <div className="faction-card-stack">
                 {FACTION_GROUPS.map((group) => {
-                  const isSelected = selectedFactionId === group.id;
+                  const isSelected = curFactionId === group.id;
                   const activeGroupRoster = isSelected
-                    ? playerRoster
+                    ? curCustomRoster
                     : group.rosters[0];
                   const repOperative = activeGroupRoster.operatives[0];
                   const emblemUrl = getFactionEmblemDataUrl(
@@ -1254,15 +1533,20 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                                   id={`roster-variant-${r.id}`}
                                   type="button"
                                   className={`variant-pill-btn ${
-                                    selectedRosterId === r.id ? 'active' : ''
+                                    curRosterId === r.id ? 'active' : ''
                                   }`}
                                   onClick={() => {
                                     sfx.playClick();
-                                    setSelectedRosterId(r.id);
                                     const vt = TAC_OPS.find((t) =>
                                       r.archetypes.includes(t.archetype)
                                     );
-                                    if (vt) setSelectedTacOpId(vt.id);
+                                    if (isEditingEnemy) {
+                                      setEnemyRosterId(r.id);
+                                      if (vt) setEnemyTacOpId(vt.id);
+                                    } else {
+                                      setSelectedRosterId(r.id);
+                                      if (vt) setSelectedTacOpId(vt.id);
+                                    }
                                   }}
                                 >
                                   {r.badgeIcon}{' '}
@@ -1289,15 +1573,15 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               <div className="setup-rule-callout" style={{ marginTop: 10 }}>
                 <div className="callout-head">
                   <strong>
-                    {playerRoster.badgeIcon} {playerRoster.name} · 阵营核心规则
+                    {curCustomRoster.badgeIcon} {curCustomRoster.name} · 阵营核心规则
                   </strong>
                 </div>
-                <p>{playerRoster.factionRuleDesc}</p>
-                <div className="kt-coach-note">📖 {playerRoster.tabletopIntro}</div>
+                <p>{curCustomRoster.factionRuleDesc}</p>
+                <div className="kt-coach-note">📖 {curCustomRoster.tabletopIntro}</div>
               </div>
             </section>
 
-            {/* RIGHT COLUMN: TOP = PER-OPERATIVE CONFIG, BOTTOM = FACTION & UNIVERSAL EQUIPMENT (4 EP) */}
+            {/* RIGHT COLUMN: TOP = PER-OPERATIVE CONFIG, MIDDLE = 4 EP GEAR, BOTTOM (IN PVP) = SECRET TAC OP & PRIMARY BET */}
             <section
               className={`setup-col ${
                 mobileStep1Tab === 'loadout' ? 'mob-show' : 'mob-hide'
@@ -1305,12 +1589,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
             >
               <div className="col-section-banner">
                 <span>
-                  ② 单队配置：队员武备与挂载在上方 · 阵营与通用装备库在下方（
-                  {totalSquadEp}/{MAX_PERSONAL_EP} EP）
+                  ② {isEditingEnemy ? '2P 红方' : mode === 'pvp' ? '1P 蓝方' : ''}单队配置：队员武备在上方 · 阵营与通用装备库在下方（
+                  {curTotalEp}/{MAX_PERSONAL_EP} EP）
                 </span>
               </div>
 
-              {/* TOP SECTION (Per User Request #1!): PER-OPERATIVE WEAPONS, PERSONAL WARGEAR & STANCE */}
+              {/* TOP SECTION: PER-OPERATIVE WEAPONS, PERSONAL WARGEAR & STANCE */}
               <div
                 id="squad-loadout-customizer"
                 className="setup-config-card squad-customizer-card"
@@ -1319,7 +1603,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 <div className="customizer-top-bar">
                   <div>
                     <div className="customizer-title">
-                      👥 队员配置（{playerRoster.operatives.length} 名出战特工 · 点击头像查看完整属性卡）
+                      👥 队员配置（{curCustomRoster.operatives.length} 名出战特工 · 点击头像查看完整属性卡）
                     </div>
                     <div className="customizer-sub">
                       逐一调整队员主副武器、挂载本队专属圣物装备（如太空野狼的狼牙项链/纯洁符印、兽人的捆绑炸药包等）与开局姿态
@@ -1333,13 +1617,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                           <i
                             key={i}
                             className={`ep-pip-dot ${
-                              i < totalSquadEp ? 'used' : ''
+                              i < curTotalEp ? 'used' : ''
                             }`}
                           />
                         ))}
                       </span>
                       <strong>
-                        军备 {totalSquadEp}/{MAX_PERSONAL_EP} EP
+                        军备 {curTotalEp}/{MAX_PERSONAL_EP} EP
                       </strong>
                     </div>
                     <button
@@ -1362,15 +1646,15 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 </div>
 
                 <div className="op-custom-list">
-                  {basePlayerRoster.operatives.map((origOp, idx) => {
-                    const custOp = playerRoster.operatives[idx] || origOp;
-                    const opCfg = activeSquadCustom[origOp.templateId] ?? {};
+                  {curBaseRoster.operatives.map((origOp, idx) => {
+                    const custOp = curCustomRoster.operatives[idx] || origOp;
+                    const opCfg = curSquadCustom[origOp.templateId] ?? {};
                     const selectedWepOpt = opCfg.weaponOptionId ?? 'default';
                     const equippedIds = opCfg.personalGearIds ?? [];
                     const initOrder: OrderState = opCfg.initialOrder ?? 'conceal';
                     const weaponOptions = getOperativeWeaponOptions(origOp);
                     const availableGear = getAvailablePersonalWargearForOperative(
-                      basePlayerRoster.factionId,
+                      curBaseRoster.factionId,
                       origOp,
                       custOp.weapons
                     );
@@ -1392,7 +1676,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                             title="点击查看完整数据卡"
                           >
                             <img
-                              src={getOperativeDataUrl(custOp, true)}
+                              src={getOperativeDataUrl(custOp, !isEditingEnemy)}
                               alt={custOp.shortName}
                               className="kt-chibi-img op-custom-avatar"
                             />
@@ -1501,7 +1785,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                                 const isEquipped = equippedIds.includes(gItem.id);
                                 const cantAfford =
                                   !isEquipped &&
-                                  (totalSquadEp + gItem.epCost >
+                                  (curTotalEp + gItem.epCost >
                                     MAX_PERSONAL_EP ||
                                     equippedIds.length >= 2);
                                 return (
@@ -1552,23 +1836,23 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 </div>
               </div>
 
-              {/* BOTTOM SECTION: UNIFIED 4 EP EQUIPMENT SHELF (FACTION EXCLUSIVE + UNIVERSAL) */}
+              {/* MIDDLE SECTION: UNIFIED 4 EP EQUIPMENT SHELF (FACTION EXCLUSIVE + UNIVERSAL) */}
               <div className="setup-config-card ep-master-card">
                 <div className="eq-sub-block">
                   <div className="eq-sub-header">
                     <span>
-                      ⚔️ 【{basePlayerRoster.name.split(' · ')[0]}】阵营专属装备总览（点击可快捷配发给队员）
+                      ⚔️ 【{curBaseRoster.name.split(' · ')[0]}】阵营专属装备总览（点击可快捷配发给队员）
                     </span>
-                    <span className="eq-sub-count">已占 {spentFactionEp} EP</span>
+                    <span className="eq-sub-count">已占 {curSpentFactionEp} EP</span>
                   </div>
 
                   <div className="faction-eq-shelf-grid">
-                    {factionEquipmentPool.map((fItem) => {
-                      const carriers = carrierMapByGearId[fItem.id] ?? [];
+                    {curFactionPool.map((fItem) => {
+                      const carriers = curCarrierMap[fItem.id] ?? [];
                       const isMounted = carriers.length > 0;
                       const cantAfford =
                         !isMounted &&
-                        totalSquadEp + fItem.epCost > MAX_PERSONAL_EP;
+                        curTotalEp + fItem.epCost > MAX_PERSONAL_EP;
                       return (
                         <button
                           key={fItem.id}
@@ -1605,15 +1889,15 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                   <div className="eq-sub-header">
                     <span>🛠️ 战区通用装备 · UNIVERSAL EQUIPMENT（全队共享 · 每件 1 EP）</span>
                     <span className="eq-sub-count">
-                      已占 {playerEquipment.length} EP
+                      已占 {curEquipment.length} EP
                     </span>
                   </div>
 
                   <div className="universal-eq-compact-grid">
                     {EQUIPMENT_CARDS.map((eq) => {
-                      const chosen = playerEquipment.includes(eq.id);
+                      const chosen = curEquipment.includes(eq.id);
                       const cantAfford =
-                        !chosen && totalSquadEp + 1 > MAX_PERSONAL_EP;
+                        !chosen && curTotalEp + 1 > MAX_PERSONAL_EP;
                       const meta = getEquipmentRichMeta(eq.id);
                       return (
                         <button
@@ -1642,24 +1926,109 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                   </div>
                 </div>
               </div>
+
+              {/* PVP ONLY: PRIVATE SECRET TAC OP & SECRET PRIMARY OP BET (LOCKED BEFORE HANDOVER!) */}
+              {mode === 'pvp' && (
+                <div
+                  id="pvp-secret-cards-config"
+                  className="setup-config-card pvp-secret-pick-card"
+                >
+                  <div className="col-section-banner" style={{ marginBottom: 8 }}>
+                    <span>
+                      ③ 私密暗牌：{isEditingEnemy ? '🔴 2P 红方' : '🔵 1P 蓝方'}【机密战术卡 · TAC OP】与【秘密主攻押注】
+                    </span>
+                  </div>
+                  <p className="pvp-secret-hint">
+                    🔒 以下两项暗牌属于<strong>绝对机密情报</strong>：下一步双方同时亮出队伍编制时<strong>不会公布暗牌内容</strong>，对局中在主动翻开前与第 4 回合终局结算前均对对手严格保密！
+                  </p>
+
+                  <div className="crit-cards-grid">
+                    {curAvailableTacOps.map((to) => (
+                      <button
+                        key={to.id}
+                        id={`pvp-tacop-${to.id}`}
+                        type="button"
+                        className={`crit-choice-card tac ${
+                          curActiveTacOp.id === to.id ? 'active' : ''
+                        }`}
+                        onClick={() => {
+                          sfx.playClick();
+                          if (isEditingEnemy) {
+                            setEnemyTacOpId(to.id);
+                          } else {
+                            setSelectedTacOpId(to.id);
+                          }
+                        }}
+                      >
+                        <div className="feq-card-top">
+                          <span className="tac-arch-tag">{to.archetypeName}</span>
+                          {curActiveTacOp.id === to.id && (
+                            <span className="tac-rec-badge">🔒 已选暗牌</span>
+                          )}
+                        </div>
+                        <div className="crit-choice-name">🃏 {to.name}</div>
+                        <div className="crit-choice-desc">{to.scoringDesc}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="primary-op-bet-row">
+                    <span>
+                      ⭐ 秘密主攻押注（终局结算时该路线得分额外 +50%，最高 +3VP）：
+                    </span>
+                    <div className="diff-pills">
+                      {(
+                        [
+                          ['crit', '🔒 押注主要任务'],
+                          ['tac', '🔒 押注机密战术卡'],
+                          ['kill', '🔒 押注歼灭路线'],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          id={`pvp-primary-${val}`}
+                          type="button"
+                          className={`mini-pill ${
+                            curPrimaryOp === val ? 'active' : ''
+                          }`}
+                          onClick={() => {
+                            sfx.playClick();
+                            if (isEditingEnemy) {
+                              setEnemyPrimaryOp(val);
+                            } else {
+                              setPrimaryOp(val);
+                            }
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </section>
           </main>
 
-          {/* STEP 1 FOOTER */}
+          {/* STEP 1 / PVP STEP 2 FOOTER */}
           <footer className="setup-bottom-bar">
             <div className="squad-preview-header">
               <span>
-                小队预览（{playerRoster.name} · {playerRoster.operatives.length}{' '}
-                人 · 军备 {totalSquadEp}/{MAX_PERSONAL_EP} EP）——{' '}
-                <em>点击任意 Q 版队员查看完整技能卡</em>
+                {isEditingEnemy ? '🔴 2P 红方' : mode === 'pvp' ? '🔵 1P 蓝方' : ''}小队预览（
+                {curCustomRoster.name} · {curCustomRoster.operatives.length} 人 · 军备{' '}
+                {curTotalEp}/{MAX_PERSONAL_EP} EP
+                {mode === 'pvp'
+                  ? ` · 暗牌【${curActiveTacOp.name}】`
+                  : ''}
+                ）—— <em>点击任意 Q 版队员查看完整技能卡</em>
               </span>
             </div>
 
             <div className="squad-preview-strip">
-              {playerRoster.operatives.map((op) => {
+              {curCustomRoster.operatives.map((op) => {
                 const wgTags = getOperativeWargearTags(op);
                 const initOrder =
-                  activeSquadCustom[op.templateId]?.initialOrder ?? 'conceal';
+                  curSquadCustom[op.templateId]?.initialOrder ?? 'conceal';
                 return (
                   <button
                     key={op.templateId}
@@ -1678,7 +2047,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                       {initOrder === 'engage' ? '▲进攻' : '▼隐蔽'}
                     </span>
                     <img
-                      src={getOperativeDataUrl(op, true)}
+                      src={getOperativeDataUrl(op, !isEditingEnemy)}
                       alt={op.shortName}
                       className="kt-chibi-img squad-portrait-img"
                     />
@@ -1691,120 +2060,419 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               })}
             </div>
 
-            <button
-              id="go-step2-mission-btn"
-              type="button"
-              className="kt-yellow-cta launch-btn"
-              onClick={() => {
-                sfx.playClick();
-                setSetupStep('mission');
-              }}
-            >
-              <span>
-                🛡️ 确认小队与配装 · 下一步：Roll 地图与任务卡 ▸
-              </span>
-            </button>
+            {mode === 'pvp' && setupStep === 'squad' ? (
+              <button
+                id="go-pvp-handover-btn"
+                type="button"
+                className="kt-yellow-cta launch-btn"
+                onClick={() => {
+                  sfx.playStormOrBuff();
+                  setMobileStep1Tab('team');
+                  setSetupStep('pvp_handover');
+                }}
+              >
+                <span>
+                  🔒 锁定 1P 蓝方全部配置 · 递交手机给 2P 红方 ▸
+                </span>
+              </button>
+            ) : mode === 'pvp' && setupStep === 'pvp_p2' ? (
+              <button
+                id="lock-pvp-p2-go-step3-btn"
+                type="button"
+                className="kt-yellow-cta launch-btn"
+                onClick={() => {
+                  sfx.playStormOrBuff();
+                  setSetupStep('mission');
+                }}
+              >
+                <span>
+                  🔒 锁定 2P 红方全部配置 · 下一步：同时公布双方阵容 & Roll 地图任务 ▸
+                </span>
+              </button>
+            ) : (
+              <button
+                id="go-step2-mission-btn"
+                type="button"
+                className="kt-yellow-cta launch-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  setSetupStep('mission');
+                }}
+              >
+                <span>
+                  🛡️ 确认小队与配装 · 下一步：Roll 地图与任务卡 ▸
+                </span>
+              </button>
+            )}
           </footer>
         </>
       )}
 
-      {/* ==================== VIEW 2: ROLL MAP & CRIT OP, MATCH CLOCK & PICK TAC OP ==================== */}
-      {setupStep === 'mission' && (
-        <>
-          <div className="step2-locked-squad-bar">
-            <div className="locked-squad-left">
-              <img
-                src={getFactionHeroDataUrl(
-                  basePlayerRoster.factionId,
-                  playerRoster.operatives[0]
-                )}
-                alt={playerRoster.name}
-                className="kt-chibi-img locked-squad-avatar"
-              />
-              <div>
-                <div className="locked-squad-title">
-                  出战小队：{playerRoster.badgeIcon} {playerRoster.name}（
-                  {mode === 'pve'
-                    ? isRankedMatch
-                      ? `段位排位 · ${rankInfo.danLabel}`
-                      : 'PVE 自由演练'
-                    : mode === 'pvp'
-                    ? '同屏双人对弈'
-                    : '4位房号联机约战'}
-                  ）
-                </div>
-                <div className="locked-squad-eq">
-                  已配军备 ({totalSquadEp}/{MAX_PERSONAL_EP} EP)：
-                  {playerEquipment.map((eqId) => {
-                    const m = getEquipmentRichMeta(eqId);
-                    return (
-                      <span key={eqId} className="locked-eq-pill">
-                        {m.card.icon}
-                        {m.card.name}
-                      </span>
-                    );
-                  })}
-                  {Object.entries(carrierMapByGearId).map(([gid, ops]) => {
-                    const gm = getPersonalWargearById(gid);
-                    return gm ? (
-                      <span key={gid} className="locked-eq-pill faction">
-                        {gm.icon}
-                        {gm.name}({ops.map((o) => o.shortName).join('/')})
-                      </span>
-                    ) : null;
-                  })}
-                  {totalSquadEp === 0 && <span>未携带额外装备</span>}
-                </div>
+      {/* ==================== INTERSTITIAL PRIVACY CURTAIN: HAND DEVICE FROM 1P BLUE TO 2P RED ==================== */}
+      {setupStep === 'pvp_handover' && (
+        <main className="pvp-handover-stage">
+          <div className="pvp-handover-curtain">
+            <div className="phc-seal-icon">📱🔒</div>
+            <span className="phc-step-pill">
+              同屏双人防窥交接 · PASS &amp; PLAY PRIVACY SHIELD
+            </span>
+            <h2>🔵 1P 蓝方全部配置与暗牌已加密封存！</h2>
+            <p className="phc-lead">
+              请现在将手机 / 平板递交给 <strong>🔴 2P 红方指挥官</strong>。
+              <br />
+              当前页面已完全隐藏 1P 蓝方所选的队伍、配装、机密战术卡与主攻押注。
+            </p>
+
+            <div className="phc-sealed-grid">
+              <div className="phc-sealed-item">
+                <span>🛡️ 1P 出战小队与队员武备</span>
+                <strong>🔒 已封存（第 3 步同时亮阵）</strong>
+              </div>
+              <div className="phc-sealed-item">
+                <span>🎒 1P 阵营圣物与通用装备</span>
+                <strong>🔒 已封存（第 3 步同时亮阵）</strong>
+              </div>
+              <div className="phc-sealed-item secret">
+                <span>🃏 1P 机密战术卡 (Tac Op)</span>
+                <strong>🔒 绝密暗牌（对局翻开前不公开）</strong>
+              </div>
+              <div className="phc-sealed-item secret">
+                <span>⭐ 1P 秘密主攻押注 (Primary Bet)</span>
+                <strong>🔒 绝密押注（第 4 回合终局揭晓）</strong>
               </div>
             </div>
 
-            <div className="step2-bar-right-btns">
-              {/* 3-Stage Chess/Go Match Clock Presets (Step Time + Reserve Bank -> 10s Blitz!) */}
-              <div className="clock-toggle-pills">
-                <button
-                  type="button"
-                  className={`mini-pill ${
-                    clockPreset === 'standard_60_180' ? 'active' : ''
-                  }`}
-                  onClick={() => setClockPreset('standard_60_180')}
-                  title="默认每步 1分00秒 + 全场 3分00秒 备用时；备用时耗尽后强制进入每步 10秒 快棋读秒！"
-                >
-                  ⏱️ 标准棋钟 (1分+备3分→10s快棋)
-                </button>
-                <button
-                  type="button"
-                  className={`mini-pill ${
-                    clockPreset === 'long_90_300' ? 'active' : ''
-                  }`}
-                  onClick={() => setClockPreset('long_90_300')}
-                  title="每步 1分30秒 + 全场 5分00秒 备用时；备用时耗尽后强制进入每步 10秒 快棋读秒！"
-                >
-                  🕰️ 长考慢棋 (1分30+备5分→10s快棋)
-                </button>
-                <button
-                  type="button"
-                  className={`mini-pill ${
-                    clockPreset === 'unlimited' ? 'active' : ''
-                  }`}
-                  onClick={() => setClockPreset('unlimited')}
-                >
-                  ♾️ 休闲无限时
-                </button>
-              </div>
+            <div className="phc-actions">
+              <button
+                id="unlock-pvp-p2-btn"
+                type="button"
+                className="kt-yellow-cta launch-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  setMobileStep1Tab('team');
+                  setSetupStep('pvp_p2');
+                }}
+              >
+                <span>🔴 我是 2P 红方指挥官 · 解锁开始红方独立配置 ▸</span>
+              </button>
 
               <button
-                id="back-to-step1-btn"
+                id="abort-pvp-blind-btn"
                 type="button"
                 className="cream-rivet-btn"
                 onClick={() => {
                   sfx.playClick();
-                  setSetupStep('squad');
+                  setSetupStep('lobby');
                 }}
               >
-                ‹ 修改队伍与装备
+                ↺ 放弃本轮双人盲选 · 返回对弈大厅
               </button>
             </div>
           </div>
+        </main>
+      )}
+
+      {/* ==================== VIEW 2 / PVP STEP 3: SIMULTANEOUS ROSTER REVEAL (PVP) + ROLL MAP & CRIT OP ==================== */}
+      {setupStep === 'mission' && (
+        <>
+          {mode === 'pvp' ? (
+            <section
+              id="pvp-simultaneous-reveal-panel"
+              className="pvp-simultaneous-reveal-panel"
+            >
+              <div className="pvp-sr-header">
+                <div>
+                  <span className="pvp-sr-kicker">
+                    ⚔️ 第 3 / 3 步 · 双方明牌编制同时揭晓（SIMULTANEOUS ROSTER REVEAL）
+                  </span>
+                  <h3>
+                    蓝红双方出战小队、队员武备与 4EP 军备现已同时公布！双方【机密战术卡】与【秘密主攻押注】继续严格保密 🔒
+                  </h3>
+                </div>
+                <button
+                  id="restart-pvp-blind-top-btn"
+                  type="button"
+                  className="cream-rivet-btn"
+                  onClick={() => {
+                    sfx.playClick();
+                    setMobileStep1Tab('team');
+                    setSetupStep('squad');
+                  }}
+                >
+                  ↺ 重新盲选双方队伍与暗牌
+                </button>
+              </div>
+
+              <div className="pvp-simultaneous-reveal-grid">
+                {/* 1P BLUE REVEALED ROSTER */}
+                <div className="pvp-reveal-side-card blue">
+                  <div className="prs-head">
+                    <img
+                      src={getFactionHeroDataUrl(
+                        basePlayerRoster.factionId,
+                        playerRoster.operatives[0]
+                      )}
+                      alt={playerRoster.name}
+                      className="kt-chibi-img locked-squad-avatar"
+                    />
+                    <div className="prs-title-wrap">
+                      <div className="prs-side-tag">🔵 1P 蓝方出战小队</div>
+                      <div className="prs-team-name">
+                        {playerRoster.badgeIcon} {playerRoster.name}
+                      </div>
+                      <div className="locked-squad-eq">
+                        明牌军备 ({totalSquadEp}/{MAX_PERSONAL_EP} EP)：
+                        {playerEquipment.map((eqId) => {
+                          const m = getEquipmentRichMeta(eqId);
+                          return (
+                            <span key={eqId} className="locked-eq-pill">
+                              {m.card.icon}
+                              {m.card.name}
+                            </span>
+                          );
+                        })}
+                        {Object.entries(carrierMapByGearId).map(([gid, ops]) => {
+                          const gm = getPersonalWargearById(gid);
+                          return gm ? (
+                            <span key={gid} className="locked-eq-pill faction">
+                              {gm.icon}
+                              {gm.name}({ops.map((o) => o.shortName).join('/')})
+                            </span>
+                          ) : null;
+                        })}
+                        {totalSquadEp === 0 && <span>未携带额外装备</span>}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="prs-ops-row">
+                    {playerRoster.operatives.map((op) => {
+                      const initOrder =
+                        activeSquadCustom[op.templateId]?.initialOrder ??
+                        'conceal';
+                      return (
+                        <button
+                          key={op.templateId}
+                          type="button"
+                          className="prs-op-chip"
+                          onClick={() => {
+                            sfx.playClick();
+                            setInspectTemplate(op);
+                          }}
+                          title="点击查看 1P 蓝方该特工数据卡"
+                        >
+                          <img
+                            src={getOperativeDataUrl(op, true)}
+                            alt={op.shortName}
+                            className="kt-chibi-img prs-op-img"
+                          />
+                          <span>{op.shortName}</span>
+                          <em
+                            className={
+                              initOrder === 'engage' ? 'eng' : 'con'
+                            }
+                          >
+                            {initOrder === 'engage' ? '▲攻' : '▼隐'}
+                          </em>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="prs-secret-masks">
+                    <span className="prs-mask-pill">
+                      🃏 机密战术卡：🔒 已封存暗牌
+                    </span>
+                    <span className="prs-mask-pill">
+                      ⭐ 秘密主攻押注：🔒 终局揭晓
+                    </span>
+                  </div>
+                </div>
+
+                {/* 2P RED REVEALED ROSTER */}
+                <div className="pvp-reveal-side-card red">
+                  <div className="prs-head">
+                    <img
+                      src={getFactionHeroDataUrl(
+                        enemyRoster.factionId,
+                        customizedEnemyRoster.operatives[0]
+                      )}
+                      alt={customizedEnemyRoster.name}
+                      className="kt-chibi-img locked-squad-avatar"
+                    />
+                    <div className="prs-title-wrap">
+                      <div className="prs-side-tag red">🔴 2P 红方出战小队</div>
+                      <div className="prs-team-name">
+                        {customizedEnemyRoster.badgeIcon}{' '}
+                        {customizedEnemyRoster.name}
+                      </div>
+                      <div className="locked-squad-eq">
+                        明牌军备 ({enemyTotalSquadEp}/{MAX_PERSONAL_EP} EP)：
+                        {enemyEquipment.map((eqId) => {
+                          const m = getEquipmentRichMeta(eqId);
+                          return (
+                            <span key={eqId} className="locked-eq-pill">
+                              {m.card.icon}
+                              {m.card.name}
+                            </span>
+                          );
+                        })}
+                        {Object.entries(enemyCarrierMapByGearId).map(
+                          ([gid, ops]) => {
+                            const gm = getPersonalWargearById(gid);
+                            return gm ? (
+                              <span key={gid} className="locked-eq-pill faction">
+                                {gm.icon}
+                                {gm.name}(
+                                {ops.map((o) => o.shortName).join('/')})
+                              </span>
+                            ) : null;
+                          }
+                        )}
+                        {enemyTotalSquadEp === 0 && <span>未携带额外装备</span>}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="prs-ops-row">
+                    {customizedEnemyRoster.operatives.map((op) => {
+                      const initOrder =
+                        activeEnemySquadCustom[op.templateId]?.initialOrder ??
+                        'conceal';
+                      return (
+                        <button
+                          key={op.templateId}
+                          type="button"
+                          className="prs-op-chip"
+                          onClick={() => {
+                            sfx.playClick();
+                            setInspectTemplate(op);
+                          }}
+                          title="点击查看 2P 红方该特工数据卡"
+                        >
+                          <img
+                            src={getOperativeDataUrl(op, false)}
+                            alt={op.shortName}
+                            className="kt-chibi-img prs-op-img"
+                          />
+                          <span>{op.shortName}</span>
+                          <em
+                            className={
+                              initOrder === 'engage' ? 'eng' : 'con'
+                            }
+                          >
+                            {initOrder === 'engage' ? '▲攻' : '▼隐'}
+                          </em>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="prs-secret-masks">
+                    <span className="prs-mask-pill">
+                      🃏 机密战术卡：🔒 已封存暗牌
+                    </span>
+                    <span className="prs-mask-pill">
+                      ⭐ 秘密主攻押注：🔒 终局揭晓
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <div className="step2-locked-squad-bar">
+              <div className="locked-squad-left">
+                <img
+                  src={getFactionHeroDataUrl(
+                    basePlayerRoster.factionId,
+                    playerRoster.operatives[0]
+                  )}
+                  alt={playerRoster.name}
+                  className="kt-chibi-img locked-squad-avatar"
+                />
+                <div>
+                  <div className="locked-squad-title">
+                    出战小队：{playerRoster.badgeIcon} {playerRoster.name}（
+                    {mode === 'pve'
+                      ? isRankedMatch
+                        ? `段位排位 · ${rankInfo.danLabel}`
+                        : 'PVE 自由演练'
+                      : '4位房号联机约战'}
+                    ）
+                  </div>
+                  <div className="locked-squad-eq">
+                    已配军备 ({totalSquadEp}/{MAX_PERSONAL_EP} EP)：
+                    {playerEquipment.map((eqId) => {
+                      const m = getEquipmentRichMeta(eqId);
+                      return (
+                        <span key={eqId} className="locked-eq-pill">
+                          {m.card.icon}
+                          {m.card.name}
+                        </span>
+                      );
+                    })}
+                    {Object.entries(carrierMapByGearId).map(([gid, ops]) => {
+                      const gm = getPersonalWargearById(gid);
+                      return gm ? (
+                        <span key={gid} className="locked-eq-pill faction">
+                          {gm.icon}
+                          {gm.name}({ops.map((o) => o.shortName).join('/')})
+                        </span>
+                      ) : null;
+                    })}
+                    {totalSquadEp === 0 && <span>未携带额外装备</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="step2-bar-right-btns">
+                {/* 3-Stage Chess/Go Match Clock Presets (Step Time + Reserve Bank -> 10s Blitz!) */}
+                <div className="clock-toggle-pills">
+                  <button
+                    type="button"
+                    className={`mini-pill ${
+                      clockPreset === 'standard_60_180' ? 'active' : ''
+                    }`}
+                    onClick={() => setClockPreset('standard_60_180')}
+                    title="默认每步 1分00秒 + 全场 3分00秒 备用时；备用时耗尽后强制进入每步 10秒 快棋读秒！"
+                  >
+                    ⏱️ 标准棋钟 (1分+备3分→10s快棋)
+                  </button>
+                  <button
+                    type="button"
+                    className={`mini-pill ${
+                      clockPreset === 'long_90_300' ? 'active' : ''
+                    }`}
+                    onClick={() => setClockPreset('long_90_300')}
+                    title="每步 1分30秒 + 全场 5分00秒 备用时；备用时耗尽后强制进入每步 10秒 快棋读秒！"
+                  >
+                    🕰️ 长考慢棋 (1分30+备5分→10s快棋)
+                  </button>
+                  <button
+                    type="button"
+                    className={`mini-pill ${
+                      clockPreset === 'unlimited' ? 'active' : ''
+                    }`}
+                    onClick={() => setClockPreset('unlimited')}
+                  >
+                    ♾️ 休闲无限时
+                  </button>
+                </div>
+
+                <button
+                  id="back-to-step1-btn"
+                  type="button"
+                  className="cream-rivet-btn"
+                  onClick={() => {
+                    sfx.playClick();
+                    setSetupStep('squad');
+                  }}
+                >
+                  ‹ 修改队伍与装备
+                </button>
+              </div>
+            </div>
+          )}
 
           {mode === 'online_pvp' && (
             <div className="online-room-bar" style={{ margin: '8px 12px 0' }}>
@@ -1846,10 +2514,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
           )}
 
           <main className="setup-columns step2-lr-grid">
-            {/* LEFT: Dual D6 Roll Map & Crit Op + Opponent */}
+            {/* LEFT: Dual D6 Roll Map & Crit Op (+ AI Opponent in PVE only) */}
             <section className="setup-col mob-show">
               <div className="col-section-banner">
-                <span>① 赛前战区抽签：Roll 杀戮区地图 & Roll 主要任务卡</span>
+                <span>① 赛前战区公开抽签：Roll 杀戮区地图 &amp; Roll 公共主要任务卡</span>
               </div>
 
               <div className="setup-config-card mission-roll-arena">
@@ -2054,34 +2722,30 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 )}
               </div>
 
-              {mode !== 'online_pvp' && (
+              {mode === 'pve' && (
                 <div className="setup-config-card">
                   <div className="config-label-row">
-                    <span>
-                      🎯 {mode === 'pve' ? '匹配对手阵容与棋力档位' : '2P 红方对战小队'}
-                    </span>
-                    {mode === 'pve' && (
-                      <div className="diff-pills">
-                        <button
-                          type="button"
-                          className={`mini-pill ${
-                            aiDifficulty === 'recruit' ? 'active' : ''
-                          }`}
-                          onClick={() => setAiDifficulty('recruit')}
-                        >
-                          初级棋力 AI
-                        </button>
-                        <button
-                          type="button"
-                          className={`mini-pill ${
-                            aiDifficulty === 'veteran' ? 'active' : ''
-                          }`}
-                          onClick={() => setAiDifficulty('veteran')}
-                        >
-                          高段老兵 AI
-                        </button>
-                      </div>
-                    )}
+                    <span>🎯 匹配对手阵容与棋力档位</span>
+                    <div className="diff-pills">
+                      <button
+                        type="button"
+                        className={`mini-pill ${
+                          aiDifficulty === 'recruit' ? 'active' : ''
+                        }`}
+                        onClick={() => setAiDifficulty('recruit')}
+                      >
+                        初级棋力 AI
+                      </button>
+                      <button
+                        type="button"
+                        className={`mini-pill ${
+                          aiDifficulty === 'veteran' ? 'active' : ''
+                        }`}
+                        onClick={() => setAiDifficulty('veteran')}
+                      >
+                        高段老兵 AI
+                      </button>
+                    </div>
                   </div>
 
                   <div className="enemy-roster-chips">
@@ -2094,6 +2758,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                         }`}
                         onClick={() => {
                           sfx.playClick();
+                          setEnemyFactionId(r.factionId);
                           setEnemyRosterId(r.id);
                           const vt = TAC_OPS.find((t) =>
                             r.archetypes.includes(t.archetype)
@@ -2105,139 +2770,183 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                       </button>
                     ))}
                   </div>
-
-                  {mode === 'pvp' && (
-                    <div className="primary-op-bet-row">
-                      <span>🔴 2P 红方机密卡与押注：</span>
-                      <div className="diff-pills">
-                        {availableEnemyTacOps.map((et) => (
-                          <button
-                            key={et.id}
-                            type="button"
-                            className={`mini-pill ${
-                              activeEnemyTacOp.id === et.id ? 'active' : ''
-                            }`}
-                            onClick={() => setEnemyTacOpId(et.id)}
-                          >
-                            🃏{et.name.slice(0, 4)}
-                          </button>
-                        ))}
-                        {(
-                          [
-                            ['crit', '主任务'],
-                            ['tac', '机密卡'],
-                            ['kill', '歼灭'],
-                          ] as const
-                        ).map(([val, lbl]) => (
-                          <button
-                            key={val}
-                            type="button"
-                            className={`mini-pill ${
-                              enemyPrimaryOp === val ? 'active' : ''
-                            }`}
-                            onClick={() => setEnemyPrimaryOp(val)}
-                          >
-                            🔒{lbl}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
             </section>
 
-            {/* RIGHT: Active Tac Op & Primary Op */}
+            {/* RIGHT: Match Clock + Secret Card Seal Summary in PVP, or Tac Op Picker in PVE/Online */}
             <section className="setup-col mob-show">
-              <div className="col-section-banner">
-                <span>② 主动选择我方【机密战术卡 · TAC OP】与主攻押注</span>
-              </div>
-
-              <div className="setup-config-card">
-                <div className="config-label-row">
-                  <span>
-                    🃏 我方专属【机密战术卡 · TAC OP】（满分 6VP · 玩家主动挑选）
-                  </span>
-                </div>
-                <p className="mission-roll-intro" style={{ color: '#cfd8e6' }}>
-                  结合左侧抽出的【{activeKillzone.name}】地形与敌方【{enemyRoster.name}】特点，主动选择一张机密得分路线：
-                </p>
-
-                <div className="crit-cards-grid">
-                  {availableTacOps.map((to) => {
-                    const isRec = to.id === recommendedTacOpId;
-                    return (
-                      <button
-                        key={to.id}
-                        type="button"
-                        className={`crit-choice-card tac ${
-                          activeTacOp.id === to.id ? 'active' : ''
-                        }`}
-                        onClick={() => {
-                          sfx.playClick();
-                          setSelectedTacOpId(to.id);
-                        }}
-                      >
-                        <div className="feq-card-top">
-                          <span className="tac-arch-tag">{to.archetypeName}</span>
-                          {isRec && (
-                            <span className="tac-rec-badge">⭐ 战区契合推荐</span>
-                          )}
-                        </div>
-                        <div className="crit-choice-name">{to.name}</div>
-                        <div className="crit-choice-desc">{to.scoringDesc}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="primary-op-bet-row">
-                  <span>🔒 秘密主攻押注（终局该项额外加成 +50%，最高 +3VP）：</span>
-                  <div className="diff-pills">
-                    {(
-                      [
-                        ['crit', '押注主任务'],
-                        ['tac', '押注机密卡'],
-                        ['kill', '押注歼灭分'],
-                      ] as const
-                    ).map(([val, label]) => (
-                      <button
-                        key={val}
-                        type="button"
-                        className={`mini-pill ${
-                          primaryOp === val ? 'active' : ''
-                        }`}
-                        onClick={() => setPrimaryOp(val)}
-                      >
-                        {label}
-                      </button>
-                    ))}
+              {mode === 'pvp' ? (
+                <>
+                  <div className="col-section-banner">
+                    <span>② 设定对弈棋钟 &amp; 核对同屏双人暗牌保密规则</span>
                   </div>
-                </div>
-              </div>
 
-              <div className="setup-rule-callout">
-                <div className="callout-head">
-                  <strong>♟️ 对弈规则说明（融合战锤 KT × 象棋/围棋对局体验）</strong>
-                </div>
-                <p>
-                  局内配备<strong>实时局势胜率天平条</strong>、<strong>敌方上一手起止箭头标记</strong>、<strong>↩️ 悔棋撤回</strong>、<strong>💬 快捷战术喊话</strong>及<strong>🤝 议和 / 🏳️ 投子认负</strong>，让你像下一盘精妙快棋一样畅玩暗黑战棋对决！
-                </p>
-              </div>
+                  <div className="setup-config-card">
+                    <div className="config-label-row">
+                      <span>⏱️ 三段式对弈棋钟设定（步时 + 全场备用时 → 10s 快棋）</span>
+                    </div>
+                    <div className="crit-cards-grid">
+                      <button
+                        type="button"
+                        className={`crit-choice-card ${
+                          clockPreset === 'standard_60_180' ? 'active' : ''
+                        }`}
+                        onClick={() => setClockPreset('standard_60_180')}
+                      >
+                        <div className="tac-arch-tag">推荐竞技档</div>
+                        <div className="crit-choice-name">
+                          ⏱️ 标准棋钟（1分 + 备3分）
+                        </div>
+                        <div className="crit-choice-desc">
+                          每步基础思考 60 秒 + 全场 3 分钟备用时间；备用时耗尽后进入每步 10 秒快棋读秒。
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`crit-choice-card ${
+                          clockPreset === 'long_90_300' ? 'active' : ''
+                        }`}
+                        onClick={() => setClockPreset('long_90_300')}
+                      >
+                        <div className="tac-arch-tag">深度推演档</div>
+                        <div className="crit-choice-name">
+                          🕰️ 长考慢棋（1分30 + 备5分）
+                        </div>
+                        <div className="crit-choice-desc">
+                          每步基础思考 90 秒 + 全场 5 分钟备用时间；备用时耗尽后进入每步 10 秒快棋读秒。
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`crit-choice-card ${
+                          clockPreset === 'unlimited' ? 'active' : ''
+                        }`}
+                        onClick={() => setClockPreset('unlimited')}
+                      >
+                        <div className="tac-arch-tag">面基教学档</div>
+                        <div className="crit-choice-name">♾️ 休闲无限时</div>
+                        <div className="crit-choice-desc">
+                          关闭倒计时读秒，适合好友同屏边聊战术边推演。
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="setup-rule-callout">
+                    <div className="callout-head">
+                      <strong>🔒 同屏双人防窥与交替部署机制说明</strong>
+                    </div>
+                    <p>
+                      1. <strong>暗牌全程防窥</strong>：开战后顶部与侧栏均默认遮蔽未亮明的【机密战术卡】与【秘密主攻押注】；轮到本方行动时，可点开<strong>「🃏 任务情报」</strong>弹窗私密核对或正式宣告亮牌得分。
+                      <br />
+                      2. <strong>4&quot; 部署区交替布子</strong>：进入战场后由蓝红双方轮流在各自起始区摆棋并确认隐蔽/进攻姿态，全部就位后打响第 1 回合！
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="col-section-banner">
+                    <span>② 主动选择我方【机密战术卡 · TAC OP】与主攻押注</span>
+                  </div>
+
+                  <div className="setup-config-card">
+                    <div className="config-label-row">
+                      <span>
+                        🃏 我方专属【机密战术卡 · TAC OP】（满分 6VP · 玩家主动挑选）
+                      </span>
+                    </div>
+                    <p className="mission-roll-intro" style={{ color: '#cfd8e6' }}>
+                      结合左侧抽出的【{activeKillzone.name}】地形与敌方【{enemyRoster.name}】特点，主动选择一张机密得分路线：
+                    </p>
+
+                    <div className="crit-cards-grid">
+                      {availableTacOps.map((to) => {
+                        const isRec = to.id === recommendedTacOpId;
+                        return (
+                          <button
+                            key={to.id}
+                            type="button"
+                            className={`crit-choice-card tac ${
+                              activeTacOp.id === to.id ? 'active' : ''
+                            }`}
+                            onClick={() => {
+                              sfx.playClick();
+                              setSelectedTacOpId(to.id);
+                            }}
+                          >
+                            <div className="feq-card-top">
+                              <span className="tac-arch-tag">{to.archetypeName}</span>
+                              {isRec && (
+                                <span className="tac-rec-badge">⭐ 战区契合推荐</span>
+                              )}
+                            </div>
+                            <div className="crit-choice-name">{to.name}</div>
+                            <div className="crit-choice-desc">{to.scoringDesc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="primary-op-bet-row">
+                      <span>🔒 秘密主攻押注（终局该项额外加成 +50%，最高 +3VP）：</span>
+                      <div className="diff-pills">
+                        {(
+                          [
+                            ['crit', '押注主任务'],
+                            ['tac', '押注机密卡'],
+                            ['kill', '押注歼灭分'],
+                          ] as const
+                        ).map(([val, label]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            className={`mini-pill ${
+                              primaryOp === val ? 'active' : ''
+                            }`}
+                            onClick={() => setPrimaryOp(val)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="setup-rule-callout">
+                    <div className="callout-head">
+                      <strong>♟️ 对弈规则说明（融合战锤 KT × 象棋/围棋对局体验）</strong>
+                    </div>
+                    <p>
+                      局内配备<strong>实时局势胜率天平条</strong>、<strong>敌方上一手起止箭头标记</strong>、<strong>↩️ 悔棋撤回</strong>、<strong>💬 快捷战术喊话</strong>及<strong>🤝 议和 / 🏳️ 投子认负</strong>，让你像下一盘精妙快棋一样畅玩暗黑战棋对决！
+                    </p>
+                  </div>
+                </>
+              )}
             </section>
           </main>
 
           {mode !== 'online_pvp' && (
             <footer className="setup-bottom-bar step2-footer-row">
               <button
+                id={
+                  mode === 'pvp'
+                    ? 'restart-pvp-blind-setup-btn'
+                    : 'step2-back-squad-btn'
+                }
                 type="button"
                 className="cream-rivet-btn step2-back-btn"
                 onClick={() => {
                   sfx.playClick();
+                  setMobileStep1Tab('team');
                   setSetupStep('squad');
                 }}
               >
-                ‹ 上一步：调整队伍与装备
+                {mode === 'pvp'
+                  ? '↺ 重新盲选双方队伍与暗牌'
+                  : '‹ 上一步：调整队伍与装备'}
               </button>
 
               <button
@@ -2246,22 +2955,33 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 className="kt-yellow-cta launch-btn"
                 onClick={() => handleLaunch(false)}
               >
-                <span>⚔️ 摆盘入座 · 进入杀戮区开局对弈 ▸</span>
+                <span>
+                  {mode === 'pvp'
+                    ? '⚔️ 双方确认战区与主任务 · 进入杀戮区交替部署 ▸'
+                    : '⚔️ 摆盘入座 · 进入杀戮区开局对弈 ▸'}
+                </span>
               </button>
             </footer>
           )}
         </>
       )}
 
-      {inspectTemplate && (
-        <OperativeDetailModal
-          template={inspectTemplate}
-          factionLabel={playerRoster.name}
-          bannerColor={playerRoster.themeColor}
-          teamEquipment={playerEquipment}
-          onClose={() => setInspectTemplate(null)}
-        />
-      )}
+      {inspectTemplate && (() => {
+        const isEnemyInspect =
+          isEditingEnemy ||
+          customizedEnemyRoster.operatives.includes(inspectTemplate);
+        const modalRoster = isEnemyInspect ? customizedEnemyRoster : playerRoster;
+        const modalEq = isEnemyInspect ? enemyEquipment : playerEquipment;
+        return (
+          <OperativeDetailModal
+            template={inspectTemplate}
+            factionLabel={modalRoster.name}
+            bannerColor={modalRoster.themeColor}
+            teamEquipment={modalEq}
+            onClose={() => setInspectTemplate(null)}
+          />
+        );
+      })()}
 
       {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
     </div>

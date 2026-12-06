@@ -5446,3 +5446,342 @@ button:disabled {
   color: #cde2f7;
 }
 
+/* ==================== HOTSEAT 2P SEQUENTIAL BLIND SETUP & SIMULTANEOUS REVEAL ==================== */
+/* Fix parchment card header contrast spotted in screenshot */
+.mission-roll-arena .config-label-row {
+  color: #221b11;
+}
+
+.mission-roll-arena .config-label-row > span {
+  color: #221b11;
+  font-weight: 900;
+}
+
+.pvp-privacy-banner {
+  margin: 10px 12px 0;
+  padding: 9px 13px;
+  border-radius: 8px;
+  border: 2px solid #4fa3e3;
+  background: linear-gradient(90deg, #163350 0%, #1d2838 100%);
+  color: #eef7ff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.pvp-privacy-banner.red {
+  border-color: #ef6b5b;
+  background: linear-gradient(90deg, #4f1c1c 0%, #2b1d24 100%);
+  color: #fff2ef;
+}
+
+.pvp-pb-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.pvp-pb-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #2368a2;
+  border: 1px solid #7ec8ff;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.pvp-privacy-banner.red .pvp-pb-badge {
+  background: #a52a22;
+  border-color: #ff9c8f;
+}
+
+.pvp-secret-pick-card {
+  border: 2px solid #d4af37;
+  background: linear-gradient(180deg, #212936 0%, #19202b 100%);
+}
+
+.pvp-secret-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #dce7f5;
+  background: rgba(242, 200, 53, 0.1);
+  border: 1px solid rgba(242, 200, 53, 0.35);
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+
+.pvp-secret-hint strong {
+  color: #ffe27a;
+}
+
+/* Handover Interstitial Curtain */
+.pvp-handover-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 26px 14px 36px;
+  min-height: 62vh;
+}
+
+.pvp-handover-curtain {
+  max-width: 660px;
+  width: 100%;
+  background: linear-gradient(180deg, #1d2633 0%, #141a24 100%);
+  border: 3px solid #f2c835;
+  border-radius: 12px;
+  padding: 24px 22px;
+  text-align: center;
+  color: #f4efe0;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+.phc-seal-icon {
+  font-size: 40px;
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+
+.phc-step-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(242, 200, 53, 0.16);
+  border: 1px solid rgba(242, 200, 53, 0.55);
+  color: #ffe27a;
+  margin-bottom: 10px;
+}
+
+.pvp-handover-curtain h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.phc-lead {
+  margin: 0 auto 16px;
+  max-width: 540px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #d6e2f0;
+}
+
+.phc-lead strong {
+  color: #ff8f80;
+}
+
+.phc-sealed-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 9px;
+  margin-bottom: 20px;
+  text-align: left;
+}
+
+.phc-sealed-item {
+  background: #232d3d;
+  border: 1.5px solid #42536b;
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.phc-sealed-item.secret {
+  background: #292435;
+  border-color: #8b6fc9;
+}
+
+.phc-sealed-item span {
+  font-size: 11.5px;
+  color: #b7c6da;
+  font-weight: 700;
+}
+
+.phc-sealed-item strong {
+  font-size: 12.5px;
+  color: #ffe48f;
+  font-weight: 900;
+}
+
+.phc-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.phc-actions .launch-btn {
+  width: 100%;
+  max-width: 460px;
+}
+
+/* Step 3 Simultaneous Roster Reveal Panel */
+.pvp-simultaneous-reveal-panel {
+  margin: 10px 12px 0;
+  padding: 12px 13px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #1d2634 0%, #161d28 100%);
+  border: 2px solid #d4af37;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.pvp-sr-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #344256;
+}
+
+.pvp-sr-kicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  color: #ffe07d;
+  letter-spacing: 0.03em;
+}
+
+.pvp-sr-header h3 {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 900;
+  color: #f5efe0;
+}
+
+.pvp-simultaneous-reveal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+}
+
+.pvp-reveal-side-card {
+  border-radius: 8px;
+  padding: 10px 11px;
+  background: #1c2c3f;
+  border: 2px solid #4a90d9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pvp-reveal-side-card.red {
+  background: #351e22;
+  border-color: #e05d50;
+}
+
+.prs-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prs-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.prs-side-tag {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #215f9a;
+  color: #e9f6ff;
+  margin-bottom: 2px;
+}
+
+.prs-side-tag.red {
+  background: #9e2b23;
+  color: #fff0ee;
+}
+
+.prs-team-name {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #ffffff;
+  margin-bottom: 3px;
+}
+
+.prs-ops-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.prs-op-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 16, 23, 0.55);
+  color: #f3ede0;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.prs-op-chip:hover {
+  border-color: #ffd54f;
+}
+
+.prs-op-img {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: #1e242e;
+}
+
+.prs-op-chip em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.prs-op-chip em.con {
+  background: #1b5978;
+  color: #dff5ff;
+}
+
+.prs-op-chip em.eng {
+  background: #ad3222;
+  color: #fff0ec;
+}
+
+.prs-secret-masks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.18);
+}
+
+.prs-mask-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(15, 19, 26, 0.65);
+  border: 1px solid rgba(255, 218, 106, 0.4);
+  color: #ffe28a;
+}
+
+
