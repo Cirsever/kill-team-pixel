@@ -21,10 +21,16 @@ import {
 import {
   applySquadCustomizationsToRoster,
   getAvailablePersonalWargearForOperative,
+  getFactionEquipmentPool,
   getTotalSpentPersonalEp,
+  getTotalSquadEpSpent,
   resolveCritOpFromD6,
   resolveKillzoneFromD6,
 } from '../data/loadouts';
+import {
+  HD_FACTION_HERO_URLS,
+  HD_OPERATIVE_SPRITE_URLS,
+} from '../assets/hdPixelSprites';
 import {
   computeFreeMovePreview,
   evaluateShootingTarget,
@@ -1054,5 +1060,29 @@ describe('Pre-Game D6 Roll, Per-Operative Wargear Configurator & Conceal/Engage 
     expect(stormCheck.valid).toBe(true);
     expect(stormCheck.obscured).toBe(true);
   });
+
+  it('provides distinct Faction Equipment for all 6 factions, unified 4 EP Squad Equipment math, and 100% Q-version Chibi sprite coverage', () => {
+    for (const fg of FACTION_GROUPS) {
+      const fPool = getFactionEquipmentPool(fg.id);
+      expect(fPool.length).toBeGreaterThanOrEqual(4);
+      expect(HD_FACTION_HERO_URLS[fg.id]).toMatch(/^data:image\/webp;base64,/);
+    }
+
+    for (const roster of ALL_ROSTERS) {
+      for (const op of roster.operatives) {
+        expect(HD_OPERATIVE_SPRITE_URLS[op.sprite]).toMatch(
+          /^data:image\/webp;base64,/
+        );
+      }
+    }
+
+    const totalEp = getTotalSquadEpSpent(
+      ROSTER_KOMMANDOS,
+      { ork_breacha: { personalGearIds: ['ork_dynamite'] } },
+      2 // 2 universal equipment items (1 EP each) + 2 EP dynamite = 4 EP
+    );
+    expect(totalEp).toBe(4);
+  });
 });
+
 

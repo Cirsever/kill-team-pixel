@@ -49,10 +49,11 @@ button:disabled {
   opacity: 0.46;
 }
 
-.kt-pixel-img {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+.kt-pixel-img,
+.kt-chibi-img {
+  image-rendering: auto;
   object-fit: contain;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.22));
 }
 
 /* ==================== SETUP SCREEN ==================== */
@@ -3883,5 +3884,387 @@ button:disabled {
   color: #8f2316;
   border-color: #d47163;
 }
+
+/* ==================== 2-PAGE GUIDED KT WIZARD & UNIFIED 4 EP LOADOUT ==================== */
+.step-back-rivet {
+  position: absolute;
+  left: 14px;
+  font-size: 12.5px;
+  padding: 5px 10px;
+}
+
+.setup-crest-row {
+  position: relative;
+}
+
+.kt-wizard-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #343e4e;
+}
+
+.kt-wiz-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #171c24;
+  border: 2px solid #394455;
+  border-radius: 8px;
+  padding: 5px 11px;
+  color: #a9b5c6;
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.kt-wiz-step.current {
+  background: linear-gradient(180deg, #2e4158 0%, #213042 100%);
+  border-color: var(--gold-cta);
+  color: #fff6dc;
+  box-shadow: 0 0 0 1px rgba(242, 200, 53, 0.35);
+}
+
+.kt-wiz-step.done {
+  background: #1e352b;
+  border-color: #52c98a;
+  color: #d7ffea;
+  cursor: pointer;
+}
+
+.kt-wiz-step.upcoming {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.wiz-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #2f3948;
+  color: #dce6f4;
+  font-size: 12.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kt-wiz-step.current .wiz-num {
+  background: var(--gold-cta);
+  color: #191c22;
+}
+
+.kt-wiz-step.done .wiz-num {
+  background: #43b579;
+  color: #ffffff;
+}
+
+.wiz-txt {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.wiz-txt strong {
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.wiz-txt small {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.wiz-arrow {
+  color: #7c899c;
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.setup-guide-strip {
+  margin-top: 8px;
+  padding: 7px 12px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, #1b364d 0%, #243347 100%);
+  border: 1.5px solid #5bc4f0;
+  color: #eaf7ff;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.setup-guide-strip strong {
+  color: #ffe27a;
+}
+
+@media (min-width: 960px) {
+  .setup-columns.step1-lr-grid {
+    grid-template-columns: 0.92fr 1.08fr;
+    align-items: start;
+  }
+  .setup-columns.step2-lr-grid {
+    grid-template-columns: 1.06fr 0.94fr;
+    align-items: start;
+  }
+}
+
+.faction-card-check-box {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 2.5px solid #1e232b;
+  background: #333a45;
+  color: #182114;
+  font-size: 14px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.faction-card-check-box.checked {
+  background: #8ee84e;
+  border-color: #1c2418;
+}
+
+.faction-hero-sprite {
+  width: 86px;
+  height: 86px;
+  margin-right: 14px;
+}
+
+.squad-portrait-img {
+  width: 58px;
+  height: 58px;
+}
+
+.ep-master-card {
+  background: #222935;
+  border-color: #596982;
+}
+
+.ep-master-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1.5px solid #3c485c;
+}
+
+.ep-master-title {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #ffe58f;
+}
+
+.ep-master-sub {
+  font-size: 12px;
+  color: #d6e1f0;
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+.ep-pips-and-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ep-pips-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #151b24;
+  border: 1.5px solid #64b5f6;
+  color: #e8f5ff;
+  font-size: 12px;
+}
+
+.ep-dots-row {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.ep-pip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #394556;
+  border: 1px solid #6b7c94;
+}
+
+.ep-pip-dot.used {
+  background: #ffd54f;
+  border-color: #fff3c4;
+  box-shadow: 0 0 6px rgba(255, 213, 79, 0.7);
+}
+
+.eq-sub-block {
+  background: rgba(18, 23, 31, 0.52);
+  border: 1.5px solid #3a4659;
+  border-radius: 7px;
+  padding: 9px 10px;
+}
+
+.eq-sub-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #f4e6c1;
+}
+
+.eq-sub-count {
+  font-size: 11.5px;
+  color: #9ad8ff;
+  white-space: nowrap;
+}
+
+.faction-eq-shelf-grid,
+.universal-eq-compact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 7px;
+}
+
+.feq-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 3px;
+}
+
+.tac-arch-tag.feq-ep {
+  background: #6b3410;
+  color: #ffe8c2;
+}
+
+.feq-carrier-tag {
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #1f6e3c;
+  color: #eafff0;
+}
+
+.ueq-kind-note {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #5c5340;
+}
+
+.tac-rec-badge {
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #216e3a;
+  color: #ebfff1;
+}
+
+/* Page 2 Locked Squad Summary Bar */
+.step2-locked-squad-bar {
+  margin: 10px 12px 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #1f2b3a 0%, #293547 100%);
+  border: 2px solid #536680;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.locked-squad-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.locked-squad-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 7px;
+  background: var(--parchment);
+  border: 2px solid #181c24;
+  padding: 2px;
+}
+
+.locked-squad-title {
+  font-size: 14px;
+  font-weight: 900;
+  color: #fff4d4;
+}
+
+.locked-squad-eq {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: #cbd7e8;
+}
+
+.locked-eq-pill {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #2b4766;
+  border: 1px solid #64a9e8;
+  color: #eaf6ff;
+  font-weight: 800;
+}
+
+.locked-eq-pill.faction {
+  background: #5c3818;
+  border-color: #dfa055;
+  color: #fff0d6;
+}
+
+.step2-footer-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
+.step2-back-btn {
+  padding: 11px 16px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+@keyframes pulseRollCta {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(242, 200, 53, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(242, 200, 53, 0);
+  }
+}
+
+.roll-both-cta.pulse-cta {
+  animation: pulseRollCta 1.8s infinite;
+}
+
 
 

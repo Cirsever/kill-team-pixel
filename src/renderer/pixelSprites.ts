@@ -134,17 +134,21 @@ export function getOperativePixelCanvas(
   if (cached) return cached;
 
   if (hdImg) {
-    const BOX = 112;
+    const BOX = 160;
     const hdCanvas = document.createElement('canvas');
     hdCanvas.width = BOX;
     hdCanvas.height = BOX;
     const hCtx = hdCanvas.getContext('2d')!;
-    hCtx.imageSmoothingEnabled = false;
-    const scale = Math.min((BOX - 4) / hdImg.naturalWidth, (BOX - 6) / hdImg.naturalHeight);
+    hCtx.imageSmoothingEnabled = true;
+    hCtx.imageSmoothingQuality = 'high';
+    const scale = Math.min(
+      (BOX - 4) / hdImg.naturalWidth,
+      (BOX - 6) / hdImg.naturalHeight
+    );
     const dw = Math.max(1, Math.round(hdImg.naturalWidth * scale));
     const dh = Math.max(1, Math.round(hdImg.naturalHeight * scale));
     const dx = Math.round((BOX - dw) / 2);
-    const dy = Math.round(BOX - dh - 2 - (frame === 1 ? 2 : 0));
+    const dy = Math.round(BOX - dh - 2 - (frame === 1 ? 3 : 0));
     hCtx.drawImage(hdImg, dx, dy, dw, dh);
     spriteCache.set(key, hdCanvas);
     return hdCanvas;
@@ -533,72 +537,70 @@ export function getFactionHeroDataUrl(
   return HD_FACTION_HERO_URLS[factionId] || getOperativeDataUrl(fallbackTmpl, true);
 }
 
-// Crisp Pixel Faction Emblem generator for Faction Selection Cards
+// Smooth Bold-Outlined Vector Cartoon Faction Emblems (matching Q-version card style!)
 const emblemCache = new Map<string, string>();
-export function getFactionEmblemDataUrl(emblem: FactionGroup['emblemType'], color: string): string {
+export function getFactionEmblemDataUrl(
+  emblem: FactionGroup['emblemType'],
+  color: string
+): string {
   const key = `${emblem}_${color}`;
   if (emblemCache.has(key)) return emblemCache.get(key)!;
 
-  const c = document.createElement('canvas');
-  c.width = 20;
-  c.height = 20;
-  const ctx = c.getContext('2d')!;
-  ctx.imageSmoothingEnabled = false;
-
+  let innerSvg = '';
   if (emblem === 'wolf') {
-    // Space Wolves Snarling Wolf Head Crest!
-    px(ctx, 4, 3, 3, 4, color);
-    px(ctx, 11, 3, 3, 4, color);
-    px(ctx, 4, 6, 11, 8, color);
-    px(ctx, 8, 9, 9, 4, color);
-    px(ctx, 6, 13, 8, 4, color);
-    px(ctx, 11, 8, 2, 2, '#7fd8ff'); // ice eye
-    px(ctx, 13, 13, 3, 1, '#f5eedc'); // fangs
+    innerSvg = `
+      <path d="M12 10 L18 22 L28 18 L38 10 L41 24 L52 30 L42 38 L44 50 L26 48 L14 42 Z" fill="${color}" stroke="#181b22" stroke-width="4" stroke-linejoin="round"/>
+      <circle cx="34" cy="27" r="3.2" fill="#7be3ff" stroke="#181b22" stroke-width="1.8"/>
+      <path d="M34 38 L38 43 L41 37" fill="#faf4e4" stroke="#181b22" stroke-width="2" stroke-linejoin="round"/>
+    `;
   } else if (emblem === 'aquila') {
-    // Angels of Death / Ultramarines Shield Wing Emblem
-    px(ctx, 3, 3, 14, 11, color);
-    px(ctx, 5, 14, 10, 3, color);
-    px(ctx, 8, 17, 4, 2, color);
-    px(ctx, 6, 5, 2, 6, '#f5eedc');
-    px(ctx, 12, 5, 2, 6, '#f5eedc');
-    px(ctx, 7, 10, 6, 2, '#f5eedc');
-    px(ctx, 9, 4, 2, 4, '#f5eedc');
+    // Classic Ultramarines / Angels of Death U-Shield Crest (like reference image.png top card!)
+    innerSvg = `
+      <path d="M12 12 H52 V32 C52 45 40 54 32 56 C24 54 12 45 12 32 Z" fill="${color}" stroke="#181b22" stroke-width="4" stroke-linejoin="round"/>
+      <path d="M21 19 V31 C21 38 26 43 32 43 C38 43 43 38 43 31 V19 H37 V31 C37 34.5 35 37 32 37 C29 37 27 34.5 27 31 V19 Z" fill="#faf4e4" stroke="#181b22" stroke-width="2.2"/>
+      <path d="M32 14 V25 M27 19 H37" stroke="#faf4e4" stroke-width="3.2" stroke-linecap="round"/>
+    `;
   } else if (emblem === 'nurgle') {
-    // Nurgle Tri-lobe Biohazard Mark
-    px(ctx, 8, 3, 4, 4, color);
-    px(ctx, 4, 10, 4, 4, color);
-    px(ctx, 12, 10, 4, 4, color);
-    px(ctx, 7, 7, 6, 5, color);
-    px(ctx, 9, 4, 2, 2, '#d8f0a8');
-    px(ctx, 5, 11, 2, 2, '#d8f0a8');
-    px(ctx, 13, 11, 2, 2, '#d8f0a8');
+    // Nurgle Tri-Lobe Mark (like reference image.png 2nd card!)
+    innerSvg = `
+      <circle cx="32" cy="18" r="10" fill="${color}" stroke="#181b22" stroke-width="4"/>
+      <circle cx="20" cy="39" r="10" fill="${color}" stroke="#181b22" stroke-width="4"/>
+      <circle cx="44" cy="39" r="10" fill="${color}" stroke="#181b22" stroke-width="4"/>
+      <circle cx="32" cy="32" r="9" fill="${color}"/>
+      <circle cx="32" cy="18" r="4" fill="#d9f0a5" stroke="#181b22" stroke-width="2"/>
+      <circle cx="20" cy="39" r="4" fill="#d9f0a5" stroke="#181b22" stroke-width="2"/>
+      <circle cx="44" cy="39" r="4" fill="#d9f0a5" stroke="#181b22" stroke-width="2"/>
+    `;
   } else if (emblem === 'mechanicus') {
-    // Cog Mechanicum + Skull
-    px(ctx, 5, 5, 10, 10, '#30363d');
-    px(ctx, 9, 2, 2, 16, '#30363d');
-    px(ctx, 2, 9, 16, 2, '#30363d');
-    px(ctx, 7, 7, 6, 5, '#f5eedc');
-    px(ctx, 7, 7, 3, 5, '#24282e');
-    px(ctx, 8, 12, 4, 2, '#f5eedc');
+    // Cog Mechanicum (like reference image.png 3rd card!)
+    innerSvg = `
+      <circle cx="32" cy="32" r="17" fill="#323842" stroke="#181b22" stroke-width="4"/>
+      <path d="M32 8 V56 M8 32 H56 M15 15 L49 49 M49 15 L15 49" stroke="#181b22" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="16" fill="${color}" stroke="#181b22" stroke-width="3.5"/>
+      <circle cx="32" cy="30" r="8.5" fill="#faf4e4" stroke="#181b22" stroke-width="2.5"/>
+      <path d="M32 21.5 A8.5 8.5 0 0 0 32 38.5 Z" fill="#232730"/>
+      <rect x="27" y="37" width="10" height="6" rx="1.5" fill="#faf4e4" stroke="#181b22" stroke-width="2"/>
+    `;
   } else if (emblem === 'ork') {
-    // Horned Ork Skull
-    px(ctx, 4, 4, 3, 4, '#364a2a');
-    px(ctx, 13, 4, 3, 4, '#364a2a');
-    px(ctx, 5, 6, 10, 9, '#364a2a');
-    px(ctx, 7, 9, 2, 2, '#f5eedc');
-    px(ctx, 11, 9, 2, 2, '#f5eedc');
-    px(ctx, 6, 13, 2, 3, '#f5eedc');
-    px(ctx, 12, 13, 2, 3, '#f5eedc');
+    // Horned Ork Shield / Skull (like reference image.png 4th card!)
+    innerSvg = `
+      <path d="M12 14 L22 20 H42 L52 14 L49 38 L38 52 H26 L15 38 Z" fill="#364a2a" stroke="#181b22" stroke-width="4" stroke-linejoin="round"/>
+      <polygon points="22,28 29,31 23,34" fill="#faf4e4"/>
+      <polygon points="42,28 35,31 41,34" fill="#faf4e4"/>
+      <path d="M22 44 L26 37 L30 44 M34 44 L38 37 L42 44" fill="#faf4e4" stroke="#181b22" stroke-width="1.8" stroke-linejoin="round"/>
+    `;
   } else {
     // T'au Empire Sept Crest
-    px(ctx, 4, 4, 12, 12, color);
-    px(ctx, 7, 6, 6, 6, '#f5eedc');
-    px(ctx, 9, 11, 2, 6, '#f5eedc');
-    px(ctx, 9, 7, 2, 2, color);
+    innerSvg = `
+      <circle cx="32" cy="32" r="20" fill="${color}" stroke="#181b22" stroke-width="4"/>
+      <circle cx="32" cy="25" r="8" fill="#faf4e4" stroke="#181b22" stroke-width="2.8"/>
+      <path d="M20 43 C24 36 40 36 44 43" fill="none" stroke="#faf4e4" stroke-width="4.5" stroke-linecap="round"/>
+      <line x1="32" y1="33" x2="32" y2="50" stroke="#faf4e4" stroke-width="4" stroke-linecap="round"/>
+    `;
   }
 
-  const outlined = applyPixelOutline(c, '#1c1f24');
-  const url = outlined.toDataURL();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${innerSvg}</svg>`;
+  const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
   emblemCache.set(key, url);
   return url;
 }

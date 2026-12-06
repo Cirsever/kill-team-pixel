@@ -692,76 +692,244 @@ export const PERSONAL_WARGEAR_POOL: PersonalWargearItem[] = [
     },
   },
 
-  // ---- 其他四大阵营通用精工个人挂件 ----
+  // ---- 死亡天使 (Angels of Death) 4 种星际战士阵营专属圣物装备 ----
   {
-    id: 'uni_krak_grenade',
-    name: '战术穿甲手雷',
-    nameEn: 'Krak Grenade',
+    id: 'aod_purity_seals',
+    name: '战团纯洁圣印',
+    nameEn: 'Chapter Purity Seals',
+    icon: '📜',
+    epCost: 1,
+    factions: ['angels_of_death'],
+    shortEffect: '远程与近战均获「平衡 (免费重投1骰)」',
+    detailDesc:
+      '加封帝皇祝圣羊皮火漆印，令该星际战士携带的所有远程与近战武器均获得「平衡 Balanced」重投词条！',
+    meleeAddRules: ['balanced'],
+    rangedAddRules: ['balanced'],
+  },
+  {
+    id: 'aod_auspex_optics',
+    name: '精工鸟卜瞄具',
+    nameEn: 'Auspex Targeter',
+    icon: '🔭',
+    epCost: 1,
+    factions: ['angels_of_death'],
+    requiresRanged: true,
+    shortEffect: '远程获「探寻轻掩体」&「精准 1」',
+    detailDesc:
+      '全息热成像锁敌目镜，使该星际战士远程武器获得「探寻轻掩体 (无视轻掩体隐蔽)」与「精准 1」！',
+    rangedAddRules: ['seek_light', 'accurate_1'],
+  },
+  {
+    id: 'aod_tilting_shield',
+    name: '骑士荣耀小肩盾',
+    nameEn: 'Tilting Shield',
+    icon: '🛡️',
+    epCost: 1,
+    factions: ['angels_of_death'],
+    shortEffect: '最大生命值 +2 HP',
+    detailDesc: '精工陶钢骑士徽记肩盾，令该星际战士开局最大生命值额外 +2 HP！',
+    bonusWounds: 2,
+  },
+  {
+    id: 'aod_krak_grenade',
+    name: '阿斯塔特穿甲雷',
+    nameEn: 'Astartes Krak Grenade',
     icon: '💣',
     epCost: 1,
-    factions: ['angels_of_death', 'plague_marines', 'hunter_clade', 'pathfinders'],
-    nonBeastOnly: true,
-    shortEffect: '主动1AP · 6"投掷 · 4~6点穿甲爆破伤',
-    detailDesc: '为该特工单独配发一枚反装甲穿甲雷（1AP, 射程6", 造成 4~6 点爆破伤，每局限1次）。',
+    factions: ['angels_of_death'],
+    shortEffect: '主动1AP · 6"投掷 · 4~6点破甲爆破伤',
+    detailDesc:
+      '为该星际战士配发一枚高爆穿甲手雷（1AP, 射程6", 造成 4~6 点爆破伤，每局限1次）。',
     extraUniqueAction: {
-      id: 'ua_uni_krak',
-      name: '投掷战术穿甲雷',
+      id: 'ua_aod_krak',
+      name: '投掷阿斯塔特穿甲雷',
       nameEn: 'Throw Krak Grenade',
       apCost: 1,
       range: 6,
       oncePerBattle: true,
-      description: '向 6" 内投掷反装甲手雷，造成 4~6 点高爆伤害！',
-      tabletopNote: '单兵反重甲利器。',
+      description: '向 6" 内敌军投掷反装甲穿甲雷，造成 4~6 点高爆伤害！',
+      tabletopNote: '星际战士标准单兵反重甲装备。',
+      effectType: 'aoe_attack',
+    },
+  },
+
+  // ---- 死亡守卫 (Plague Marines) 4 种纳垢赐福阵营专属装备 ----
+  {
+    id: 'pm_blight_grenade',
+    name: '枯萎脓毒手雷',
+    nameEn: 'Blight Grenade',
+    icon: '☣️',
+    epCost: 1,
+    factions: ['plague_marines'],
+    shortEffect: '主动1AP · 6"投掷 · 4~6点剧毒腐蚀爆破',
+    detailDesc:
+      '灌满纳垢脓液的腐化手雷（1AP, 射程6", 对落点周围敌军造成 4~6 点腐蚀爆破伤害，每局限1次）！',
+    extraUniqueAction: {
+      id: 'ua_pm_blight_krak',
+      name: '投掷枯萎脓毒雷',
+      nameEn: 'Throw Blight Grenade',
+      apCost: 1,
+      range: 6,
+      oncePerBattle: true,
+      description: '向 6" 内投掷枯萎脓毒雷，造成 4~6 点腐蚀爆破伤害！',
+      tabletopNote: '死亡守卫标志性阵营爆破物。',
       effectType: 'aoe_attack',
     },
   },
   {
-    id: 'uni_ceramite_plate',
-    name: '强化护甲插板',
-    nameEn: 'Reinforced Armour Plate',
-    icon: '🛡️',
+    id: 'pm_plague_bell',
+    name: '纳垢腐钟圣物',
+    nameEn: 'Plague Bell',
+    icon: '🔔',
     epCost: 1,
-    factions: ['angels_of_death', 'plague_marines', 'hunter_clade', 'pathfinders'],
-    shortEffect: '最大生命值 +2 HP',
-    detailDesc: '加装精工陶钢插板或赐福护甲，令该特工开局最大生命值 +2 HP！',
-    bonusWounds: 2,
+    factions: ['plague_marines'],
+    shortEffect: '基础移动力 +1"（弥补重甲腿短！）',
+    detailDesc:
+      '敲响腐朽丧钟鼓舞步伐，使该瘟疫战士基础移动力 +1"（从 5" 提升至 6"，抢点冲锋质变）！',
+    bonusMove: 1,
   },
   {
-    id: 'uni_targeter_optics',
-    name: '全息探寻瞄具',
-    nameEn: 'Targeter Optics',
-    icon: '🔭',
+    id: 'pm_virulent_filth',
+    name: '剧毒腐败涂刃',
+    nameEn: 'Virulent Filth',
+    icon: '🧪',
     epCost: 1,
-    factions: ['angels_of_death', 'plague_marines', 'hunter_clade', 'pathfinders'],
+    factions: ['plague_marines'],
+    shortEffect: '近战暴击伤 +1 & 获「致命 5+」',
+    detailDesc:
+      '在瘟疫刀斧上涂满浓缩腐毒，令该特工近战武器暴击伤害 +1 且投出 5+ 即判暴击！',
+    meleeCritDmgBonus: 1,
+    meleeAddRules: ['lethal_5'],
+  },
+  {
+    id: 'pm_nurglings',
+    name: '护主纳垢灵小鬼',
+    nameEn: 'Nurgling Companion',
+    icon: '🪰',
+    epCost: 1,
+    factions: ['plague_marines'],
+    shortEffect: '最大生命值 +2 HP',
+    detailDesc: '嬉笑缠绕在脚边的纳垢灵替主人挡灾，令该瘟疫战士最大生命值 +2 HP！',
+    bonusWounds: 2,
+  },
+
+  // ---- 机械神教猎杀支队 (Hunter Clade) 4 种火星圣物装备 ----
+  {
+    id: 'adm_servo_skull',
+    name: '索敌伺服颅骨',
+    nameEn: 'Command Uplink & Servo-Skull',
+    icon: '💀',
+    epCost: 1,
+    factions: ['hunter_clade'],
     requiresRanged: true,
     shortEffect: '远程获「探寻轻掩体」&「精准 1」',
-    detailDesc: '辅助热成像锁敌仪，使该特工远程武器获得「探寻轻掩体 (无视轻掩体隐蔽)」与「精准 1」！',
+    detailDesc:
+      '悬浮在肩头的侦察伺服颅骨实时共享弹道，使该特工远程武器获得「探寻轻掩体」与「精准 1」！',
     rangedAddRules: ['seek_light', 'accurate_1'],
   },
   {
-    id: 'uni_mono_edge',
-    name: '高频精工刃口',
-    nameEn: 'Master-Crafted Edge',
-    icon: '⚔️',
+    id: 'adm_mechadendrite',
+    name: '液压机动机械肢',
+    nameEn: 'Servo-Mechadendrite',
+    icon: '🦾',
     epCost: 1,
-    factions: ['angels_of_death', 'plague_marines', 'hunter_clade', 'pathfinders'],
-    shortEffect: '近战暴击伤 +1 & 获「平衡」重投',
-    detailDesc: '单分子研磨或剧毒涂抹，令该特工近战武器暴击伤害 +1 且获得「平衡 (免费重投1骰)」！',
-    meleeCritDmgBonus: 1,
-    meleeAddRules: ['balanced'],
+    factions: ['hunter_clade'],
+    shortEffect: '移动力 +1" · 攀爬制高点免惩罚',
+    detailDesc: '加装背部辅助攀爬机械爪，令该护教军移动力 +1" 且登上二层高台免除额外消耗！',
+    bonusMove: 1,
+    grantOptimisedGait: true,
   },
   {
-    id: 'uni_servo_booster',
-    name: '机动伺服推进器',
-    nameEn: 'Servo-Booster',
+    id: 'adm_arc_capacitor',
+    name: '超频电弧电容',
+    nameEn: 'Overcharged Capacitor',
+    icon: '⚡',
+    epCost: 1,
+    factions: ['hunter_clade'],
+    shortEffect: '远程伤害 +1 & 近战暴击伤害 +1',
+    detailDesc: '欧姆尼赛亚高压电容超频，令该特工远程武器伤害 +1、近战暴击伤害 +1！',
+    rangedDmgBonus: 1,
+    meleeCritDmgBonus: 1,
+  },
+  {
+    id: 'adm_refractor_plate',
+    name: '火星偏折装甲板',
+    nameEn: 'Refractor Plate',
+    icon: '🛡️',
+    epCost: 1,
+    factions: ['hunter_clade'],
+    shortEffect: '最大生命值 +2 HP',
+    detailDesc: '铸造世界精炼护甲插板，令该机械神教特工最大生命值 +2 HP！',
+    bonusWounds: 2,
+  },
+
+  // ---- 钛帝国探路者 (Pathfinders) 4 种高科技阵营专属装备 ----
+  {
+    id: 'tau_high_cap_cell',
+    name: '高能脉冲过载芯',
+    nameEn: 'High-Intensity Marker/Cell',
+    icon: '🔋',
+    epCost: 1,
+    factions: ['pathfinders'],
+    requiresRanged: true,
+    shortEffect: '该特工远程普通/暴击伤害均 +1',
+    detailDesc: '实验型等离子高能电池，使该探路者或无人机的远程武器普通与暴击伤害双双 +1！',
+    rangedDmgBonus: 1,
+  },
+  {
+    id: 'tau_target_lock',
+    name: '多光谱锁敌瞄具',
+    nameEn: 'Target Analysis Optic',
+    icon: '🎯',
+    epCost: 1,
+    factions: ['pathfinders'],
+    requiresRanged: true,
+    shortEffect: '远程获「探寻轻掩体」&「平衡」重投',
+    detailDesc: '穿透烟尘的多光谱传感器，赋予该特工远程武器「探寻轻掩体」与「平衡」重投！',
+    rangedAddRules: ['seek_light', 'balanced'],
+  },
+  {
+    id: 'tau_grav_pack',
+    name: '反重力微调喷包',
+    nameEn: 'Grav-Inhibitor Booster',
     icon: '💨',
     epCost: 1,
-    factions: ['angels_of_death', 'plague_marines', 'hunter_clade', 'pathfinders'],
-    shortEffect: '基础移动力 +1"',
-    detailDesc: '腿部伺服液压超频或疾行赐福，令该特工基础移动距离 +1"！',
+    factions: ['pathfinders'],
+    shortEffect: '移动力 +1" · 攀爬二层高台免惩罚',
+    detailDesc: '轻型反重力辅助喷口，使该探路者移动距离 +1" 且瞬间跃上制高点免除攀爬惩罚！',
     bonusMove: 1,
+    grantOptimisedGait: true,
+  },
+  {
+    id: 'tau_photon_grenade',
+    name: '光子震荡手雷',
+    nameEn: 'Photon Grenade',
+    icon: '💥',
+    epCost: 1,
+    factions: ['pathfinders'],
+    nonBeastOnly: true,
+    shortEffect: '主动1AP · 6"投掷 · 震慑敌军 -1APL',
+    detailDesc:
+      '强光音爆反冲锋手雷（1AP, 射程6"）：造成 2~4 点震荡伤并削减敌方突击手 -1 点行动点 (APL)！',
+    extraUniqueAction: {
+      id: 'ua_ork_stun_grenade',
+      name: '投掷光子震荡雷',
+      nameEn: 'Throw Photon Grenade',
+      apCost: 1,
+      range: 6,
+      oncePerBattle: true,
+      description: '对 6" 内落点周围敌军造成 2~4 点冲击伤并削减 1 点行动点 (APL -1)！',
+      tabletopNote: '探路者防近战突脸的保命神器。',
+      effectType: 'aoe_attack',
+    },
   },
 ];
+
+export function getFactionEquipmentPool(factionId: FactionId): PersonalWargearItem[] {
+  return PERSONAL_WARGEAR_POOL.filter(
+    (item) => item.factions === 'all' || item.factions.includes(factionId)
+  );
+}
 
 export function getPersonalWargearById(id: string): PersonalWargearItem | undefined {
   return PERSONAL_WARGEAR_POOL.find((item) => item.id === id);
@@ -796,6 +964,14 @@ export function getTotalSpentPersonalEp(
     }
   }
   return total;
+}
+
+export function getTotalSquadEpSpent(
+  roster: RosterDefinition,
+  config: SquadCustomConfig,
+  universalEquipmentCount: number
+): number {
+  return universalEquipmentCount + getTotalSpentPersonalEp(roster, config);
 }
 
 export function applySquadCustomizationsToRoster(

@@ -834,7 +834,7 @@ export const ROSTER_SW_STRIKE_PACK: RosterDefinition = {
       save: 4,
       wounds: 10,
       baseSize: '60x35mm',
-      sprite: 'fenrisian_wolf',
+      sprite: 'cyber_wolf',
       primaryColor: '#5e656e',
       secondaryColor: '#d9dfe6',
       trimColor: '#ff5252',

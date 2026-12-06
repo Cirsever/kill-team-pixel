@@ -1486,7 +1486,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           false,
           op.activatedThisTurn && !op.isCounteracting ? 0 : animFrame
         );
-        const drawSize = 52;
+        const drawSize = 54;
 
         if (op.activatedThisTurn && !isSelected && !op.isCounteracting) {
           ctx.globalAlpha = 0.72;
@@ -1495,8 +1495,9 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.filter = 'brightness(2.2)';
         }
 
-        // Strictly nearest-neighbor ONLY for pixel-art character sprite!
-        ctx.imageSmoothingEnabled = false;
+        // Smooth high-quality vector/bicubic sampling for 2D Chibi sticker sprites!
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         if (op.facing === 'left') {
           ctx.save();
           ctx.translate(ox, oy - 14);
@@ -1512,7 +1513,6 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             drawSize
           );
         }
-        ctx.imageSmoothingEnabled = true;
         ctx.filter = 'none';
         ctx.globalAlpha = 1;
 

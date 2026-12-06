@@ -98,6 +98,7 @@ export type SpriteArchetype =
   | 'sw_trapmaster'
   | 'sw_fangbearer'
   | 'fenrisian_wolf'
+  | 'cyber_wolf'
   | 'sw_wg_leader'
   | 'sw_rune_priest'
   | 'sw_headtaker'
