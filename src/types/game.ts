@@ -562,17 +562,55 @@ export interface TutorialState {
   completedSteps: number[];
 }
 
+export interface LastMoveTrace {
+  side: TeamSide;
+  opName: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  actionLabel: string;
+}
+
+export interface PuzzleMeta {
+  id: string;
+  title: string;
+  difficultyLabel: string;
+  goalDesc: string;
+  hintText: string;
+  targetEnemyTemplateId?: string;
+  targetObjectiveId?: 'A' | 'B' | 'C';
+  requireAllEnemiesSlain?: boolean;
+}
+
+export interface ChatBubbleState {
+  side: TeamSide;
+  speakerName: string;
+  text: string;
+  createdAt: number;
+}
+
 export type GameOverReason =
   | 'wipeout_enemy'
   | 'wipeout_player'
   | 'mutual_wipeout'
-  | 'turns_completed';
+  | 'turns_completed'
+  | 'resign_player'
+  | 'resign_enemy'
+  | 'agreed_draw'
+  | 'puzzle_solved'
+  | 'puzzle_failed';
 
 export interface GameState {
   screen: 'setup' | 'battle' | 'gameover';
   mode: GameMode;
   onlineRole?: TeamSide; // 'player' (Host Blue) or 'enemy' (Guest Red) when mode === 'online_pvp'
   roomCode?: string;
+  isRankedMatch?: boolean;
+  turnClockSeconds?: number; // e.g. 45s step byo-yomi clock when > 0
+  puzzleMeta?: PuzzleMeta;
+  lastMoveTrace?: LastMoveTrace | null;
+  chatBubble?: ChatBubbleState | null;
   stateVersion: number;
   aiDifficulty: AiDifficulty;
   coachMode: boolean;

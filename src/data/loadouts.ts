@@ -612,7 +612,33 @@ export const PERSONAL_WARGEAR_POOL: PersonalWargearItem[] = [
     rangedDmgBonus: 1,
   },
 
-  // ---- 太空野狼 (Space Wolves) 5 种芬里斯个人圣物挂件 ----
+  // ---- 太空野狼 (Space Wolves) 专属圣物与芬里斯阵营装备 ----
+  {
+    id: 'sw_wolfteeth_necklace',
+    name: '芬里斯狼牙项链',
+    nameEn: 'Wolfteeth Necklace',
+    icon: '📿',
+    epCost: 1,
+    factions: ['space_wolves'],
+    shortEffect: '该特工近战与远程均获「平衡 (免费重投1骰)」',
+    detailDesc:
+      '太空野狼标志性阵营圣物！串联极地巨狼利齿的猎手项链，令佩戴者的所有远程与近战武器均获得「平衡 Balanced（每次攻击免费重投 1 颗骰子）」！',
+    meleeAddRules: ['balanced'],
+    rangedAddRules: ['balanced'],
+  },
+  {
+    id: 'sw_purity_seal',
+    name: '鲁斯纯洁符印',
+    nameEn: 'Oath & Purity Seal',
+    icon: '📜',
+    epCost: 1,
+    factions: ['space_wolves'],
+    shortEffect: '生命上限 +1 HP & 近战暴击伤害 +1',
+    detailDesc:
+      '铭刻芬里斯狩猎誓言的纯洁火漆圣印，赋予该太空野狼 +1 最大生命值，且近战暴击伤害额外 +1！',
+    bonusWounds: 1,
+    meleeCritDmgBonus: 1,
+  },
   {
     id: 'sw_frost_stone',
     name: '寒霜符文砺石',

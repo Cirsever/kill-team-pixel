@@ -13,6 +13,7 @@ import {
   applyDamageToOperative,
   checkTriggersAfterMoveOrDoor,
   commitStrategyPhaseToFirefight,
+  computeMatchAdvantage,
   confirmDeploymentPhase,
   confirmInitiativeChoice,
   cycleDeploymentFormation,
@@ -26,6 +27,7 @@ import {
   performObjectiveMissionAction,
   performUniqueActionImmediate,
   repositionDeploymentOperative,
+  resignOrDrawMatch,
   resolvePostActionLifecycle,
   rollInitiativeDice,
   setTeamDeploymentOrder,
@@ -71,6 +73,14 @@ import {
   getOperativeWargearTags,
   getUniqueActionRichMeta,
 } from './data/equipment';
+import {
+  ENDGAME_PUZZLES,
+  QUICK_CHAT_PHRASES,
+  getRankInfoFromElo,
+  loadCommanderProfile,
+  pickAiReplyPhrase,
+  recordMatchOutcomeToProfile,
+} from './data/matchmaking';
 import { getOperativeDataUrl } from './renderer/pixelSprites';
 import './index.css';
 
@@ -85,7 +95,215 @@ export function App() {
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
 
+  // Chess / Go Competitive Match State: Undo Stack, Byo-yomi Clock, Quick Chat, Puzzle Hint & ELO Settlement
+  const [undoStack, setUndoStack] = useState<GameState[]>([]);
+  const [undosRemaining, setUndosRemaining] = useState<number>(2);
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(0);
+  const [showQuickChat, setShowQuickChat] = useState<boolean>(false);
+  const [showPuzzleHint, setShowPuzzleHint] = useState<boolean>(false);
+  const [eloDeltaSummary, setEloDeltaSummary] = useState<{
+    beforeElo: number;
+    afterElo: number;
+    delta: number;
+    danLabel: string;
+    title: string;
+    badgeIcon: string;
+  } | null>(null);
+
   const lastPushedVersionRef = useRef<number>(0);
+  const recordedGameOverRef = useRef<boolean>(false);
+
+  const pushUndoSnapshot = useCallback((snapshot: GameState | null) => {
+    if (!snapshot || snapshot.mode === 'online_pvp' || snapshot.screen !== 'battle') {
+      return;
+    }
+    setUndoStack((prev) => [
+      ...prev.slice(-5),
+      {
+        ...snapshot,
+        shootingModal: null,
+        meleeModal: null,
+      },
+    ]);
+  }, []);
+
+  const handleUndoMove = useCallback(() => {
+    sfx.playClick();
+    setShowInteractTray(false);
+    setUndoStack((prevStack) => {
+      if (prevStack.length === 0) return prevStack;
+      const restored = prevStack[prevStack.length - 1];
+      setUndosRemaining((rem) =>
+        restored.isRankedMatch ? Math.max(0, rem - 1) : rem
+      );
+      setGameState((cur) => ({
+        ...restored,
+        stateVersion: (cur?.stateVersion ?? restored.stateVersion) + 1,
+        shootingModal: null,
+        meleeModal: null,
+        aiBanner: null,
+        battleLog: [
+          ...restored.battleLog,
+          '↩️ 发动【悔棋】撤回上一手落子，重新推演战术！',
+        ].slice(-40),
+      }));
+      return prevStack.slice(0, -1);
+    });
+  }, []);
+
+  const handleSendQuickChat = useCallback((phrase: string) => {
+    sfx.playClick();
+    setShowQuickChat(false);
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const actingSide: TeamSide =
+        prev.mode === 'pvp'
+          ? prev.activeTurnSide
+          : prev.mode === 'online_pvp'
+          ? prev.onlineRole ?? 'player'
+          : 'player';
+      const speaker =
+        actingSide === 'player'
+          ? `蓝方 · ${prev.player.roster.name.split(' · ')[0]}`
+          : `红方 · ${prev.enemy.roster.name.split(' · ')[0]}`;
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        chatBubble: {
+          side: actingSide,
+          speakerName: speaker,
+          text: phrase,
+          createdAt: Date.now(),
+        },
+      };
+    });
+
+    // Witty AI Opponent Quick-Chat Reply in PVE!
+    setTimeout(() => {
+      setGameState((prev) => {
+        if (!prev || prev.mode !== 'pve' || prev.screen !== 'battle') return prev;
+        const reply = pickAiReplyPhrase(phrase, prev.activeTurnSide);
+        return {
+          ...prev,
+          chatBubble: {
+            side: 'enemy',
+            speakerName: `红方 · ${prev.enemy.roster.name.split(' · ')[0]}`,
+            text: reply,
+            createdAt: Date.now(),
+          },
+        };
+      });
+    }, 1250);
+  }, []);
+
+  // Auto-hide floating quick-chat bubble after 3.8s
+  useEffect(() => {
+    if (!gameState?.chatBubble) return;
+    const t = setTimeout(() => {
+      setGameState((prev) =>
+        prev && prev.chatBubble ? { ...prev, chatBubble: null } : prev
+      );
+    }, 3800);
+    return () => clearTimeout(t);
+  }, [gameState?.chatBubble]);
+
+  // Tick & Reset 1s Byo-yomi Step Clock in Firefight Phase
+  const clockLimit = gameState?.turnClockSeconds ?? 0;
+  const clockActive =
+    Boolean(gameState) &&
+    gameState?.screen === 'battle' &&
+    gameState?.phase === 'firefight' &&
+    clockLimit > 0 &&
+    !gameState?.shootingModal &&
+    !gameState?.meleeModal;
+  const clockTurnKey = `${gameState?.turningPoint ?? 0}_${
+    gameState?.activeTurnSide ?? ''
+  }_${gameState?.selectedOperativeId ?? ''}`;
+
+  useEffect(() => {
+    if (!clockActive) return;
+    let remaining = clockLimit;
+    const initTimer = setTimeout(() => setTurnSecondsLeft(clockLimit), 0);
+    const timer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        remaining = clockLimit;
+        setTurnSecondsLeft(clockLimit);
+        setGameState((prev) => {
+          if (
+            !prev ||
+            prev.screen !== 'battle' ||
+            prev.phase !== 'firefight' ||
+            !prev.selectedOperativeId ||
+            (prev.mode === 'pve' && prev.activeTurnSide !== 'player')
+          ) {
+            return prev;
+          }
+          const next = advanceTurnAfterActivation(
+            prev,
+            prev.selectedOperativeId,
+            prev.isCounteractWindow
+          );
+          return {
+            ...next,
+            battleLog: [
+              ...next.battleLog,
+              '⏰ 步时读秒耗尽，当前特工自动待命轮换下一手！',
+            ].slice(-40),
+          };
+        });
+      } else {
+        setTurnSecondsLeft(remaining);
+      }
+    }, 1000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(timer);
+    };
+  }, [clockActive, clockLimit, clockTurnKey]);
+
+  // Record Commander ELO / Puzzle Clear exactly once when entering Game Over
+  useEffect(() => {
+    if (!gameState || gameState.screen !== 'gameover') {
+      return;
+    }
+    if (recordedGameOverRef.current) return;
+    recordedGameOverRef.current = true;
+
+    if (gameState.mode === 'pve' && (gameState.isRankedMatch || gameState.puzzleMeta)) {
+      const before = loadCommanderProfile();
+      const pVp = getTotalVp(gameState.player);
+      const eVp = getTotalVp(gameState.enemy);
+      const reason = gameState.gameOverReason;
+      const outcome: 'win' | 'loss' | 'draw' =
+        reason === 'puzzle_solved' || reason === 'resign_enemy'
+          ? 'win'
+          : reason === 'puzzle_failed' || reason === 'resign_player'
+          ? 'loss'
+          : reason === 'agreed_draw'
+          ? 'draw'
+          : pVp > eVp
+          ? 'win'
+          : pVp < eVp
+          ? 'loss'
+          : 'draw';
+
+      const { updated, eloDelta } = recordMatchOutcomeToProfile(
+        outcome,
+        gameState.aiDifficulty,
+        gameState.puzzleMeta?.id
+      );
+      const nextRank = getRankInfoFromElo(updated.elo);
+      setEloDeltaSummary({
+        beforeElo: before.elo,
+        afterElo: updated.elo,
+        delta: eloDelta,
+        danLabel: nextRank.danLabel,
+        title: nextRank.title,
+        badgeIcon: nextRank.badgeIcon,
+      });
+    }
+  }, [gameState]);
 
   // Sync Online Room PVP State (Push local updates & Poll remote updates)
   useEffect(() => {
@@ -338,6 +556,7 @@ export function App() {
 
   const handleCommitMove = (preview: MovePreview) => {
     if (!preview.valid) return;
+    pushUndoSnapshot(gameState);
     sfx.playMove();
     setGameState((prev) => {
       if (!prev || !prev.selectedOperativeId) return prev;
@@ -363,6 +582,15 @@ export function App() {
         ...nextState,
         stateVersion: nextState.stateVersion + 1,
         actionMode: mode === 'charge' ? 'fight' : 'idle',
+        lastMoveTrace: {
+          side: op.side,
+          opName: op.template.shortName,
+          fromX: op.x,
+          fromY: op.y,
+          toX: preview.destX,
+          toY: preview.destY,
+          actionLabel: actionName,
+        },
         operatives: nextState.operatives.map((o) =>
           o.uid === op.uid
             ? {
@@ -454,6 +682,7 @@ export function App() {
   };
 
   const handleConfirmLockShoot = () => {
+    pushUndoSnapshot(gameState);
     setGameState((prev) => {
       if (!prev || !prev.shootingModal) return prev;
       const seq = prev.shootingModal;
@@ -818,6 +1047,7 @@ export function App() {
   };
 
   const handleConfirmLockMelee = () => {
+    pushUndoSnapshot(gameState);
     setGameState((prev) => {
       if (!prev || !prev.meleeModal) return prev;
       const duel = prev.meleeModal;
@@ -1009,6 +1239,7 @@ export function App() {
   };
 
   const handleActivatePloy = (ploy: PloyCard) => {
+    pushUndoSnapshot(gameState);
     sfx.playStormOrBuff();
     setGameState((prev) => {
       if (!prev) return prev;
@@ -1073,6 +1304,12 @@ export function App() {
       <SetupScreen
         onStartBattleState={(st) => {
           lastPushedVersionRef.current = st.stateVersion;
+          recordedGameOverRef.current = false;
+          setUndoStack([]);
+          setUndosRemaining(st.isRankedMatch ? 2 : 99);
+          setEloDeltaSummary(null);
+          setShowQuickChat(false);
+          setShowPuzzleHint(false);
           setMinimizeGameOverModal(false);
           setGameState(st);
         }}
@@ -1211,6 +1448,8 @@ export function App() {
     (o) => o.side === currentTeamForHud.side && o.hp > 0
   ).length;
 
+  const matchAdv = computeMatchAdvantage(gameState);
+
   return (
     <div className="battle-app-shell">
       {/* TOP BAR */}
@@ -1225,7 +1464,9 @@ export function App() {
             <span className="eagle-icon">🦅</span>
             <div>
               <div className="mission-name-main">
-                {gameState.killzone.name}
+                {gameState.puzzleMeta
+                  ? `🧩 ${gameState.puzzleMeta.title}`
+                  : gameState.killzone.name}
                 {gameState.roomCode ? ` · 房间[${gameState.roomCode}]` : ''}
               </div>
               <div className="mission-sub-link">
@@ -1309,9 +1550,9 @@ export function App() {
               type="button"
               className="cream-rivet-btn subtle"
               onClick={() => setGameState(null)}
-              title="返回军备室重选队伍与地图"
+              title="返回对弈大厅重选模式与编队"
             >
-              ↺ 重选
+              🏛️ 大厅
             </button>
           </div>
         </div>
@@ -1331,6 +1572,8 @@ export function App() {
             <div className="tp-label">
               {gameState.screen === 'gameover'
                 ? '🏁 战役已结束'
+                : gameState.puzzleMeta
+                ? `实战残局闯关 · ${gameState.puzzleMeta.difficultyLabel}`
                 : gameState.phase === 'deployment'
                 ? '战前准备 · 开局部署'
                 : `第 ${gameState.turningPoint} / 4 轮 · ${
@@ -1353,10 +1596,10 @@ export function App() {
                 : gameState.isCounteractWindow
                 ? '⚡ 反制行动窗口 (1AP)'
                 : gameState.activeTurnSide === 'player'
-                ? '蓝方激活行动'
+                ? '蓝方落子行动'
                 : gameState.mode === 'pve'
-                ? '敌方 AI 行动中...'
-                : '红方激活行动'}
+                ? '敌方 AI 思考落子...'
+                : '红方落子行动'}
             </div>
           </div>
 
@@ -1367,6 +1610,132 @@ export function App() {
             <span className="score-team-name">
               红 · {gameState.enemy.roster.name.split(' · ')[0]}
             </span>
+          </div>
+        </div>
+
+        {/* Go-Style Live Win-Rate Bar + Chinese-Chess 4-Action Match Strip */}
+        <div className="chess-match-strip">
+          <div className="winrate-meter-wrap">
+            <div className="winrate-labels">
+              <span className="wr-blue">🔵 {matchAdv.playerWinPct}%</span>
+              <span className="wr-mid">⚖️ 形势判断：{matchAdv.statusLabel}</span>
+              <span className="wr-red">{100 - matchAdv.playerWinPct}% 🔴</span>
+            </div>
+            <div className="winrate-bar-track">
+              <div
+                className="winrate-bar-blue"
+                style={{ width: `${matchAdv.playerWinPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="chess-tools-btns">
+            {(gameState.turnClockSeconds ?? 0) > 0 &&
+              gameState.phase === 'firefight' &&
+              gameState.screen === 'battle' && (
+                <span
+                  className={`byoyomi-clock-pill ${
+                    turnSecondsLeft <= 10 ? 'urgent' : ''
+                  }`}
+                  title="步时读秒棋钟：每次特工行动限时倒计时"
+                >
+                  ⏱️ 读秒 {turnSecondsLeft}s
+                </span>
+              )}
+
+            <button
+              id="chess-undo-btn"
+              type="button"
+              className="chess-tool-btn"
+              disabled={
+                gameState.screen !== 'battle' ||
+                gameState.mode === 'online_pvp' ||
+                undoStack.length === 0 ||
+                (Boolean(gameState.isRankedMatch) && undosRemaining <= 0)
+              }
+              onClick={handleUndoMove}
+              title={
+                gameState.mode === 'online_pvp'
+                  ? '联机房间约战不可悔棋'
+                  : gameState.isRankedMatch
+                  ? `排位赛剩余悔棋次数：${undosRemaining} 次`
+                  : '撤回上一手落子重新推演'
+              }
+            >
+              ↩️ 悔棋
+              {gameState.isRankedMatch ? `(${undosRemaining})` : ''}
+            </button>
+
+            <div className="quick-chat-anchor">
+              <button
+                id="chess-chat-btn"
+                type="button"
+                className={`chess-tool-btn ${showQuickChat ? 'active' : ''}`}
+                disabled={gameState.screen !== 'battle'}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowQuickChat((v) => !v);
+                }}
+              >
+                💬 喊话
+              </button>
+              {showQuickChat && (
+                <div className="quick-chat-popover">
+                  {QUICK_CHAT_PHRASES.map((ph, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className="qc-phrase-btn"
+                      onClick={() => handleSendQuickChat(ph)}
+                    >
+                      {ph}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {!gameState.puzzleMeta && (
+              <button
+                id="chess-draw-btn"
+                type="button"
+                className="chess-tool-btn"
+                disabled={gameState.screen !== 'battle'}
+                onClick={() => {
+                  sfx.playClick();
+                  setGameState((p) =>
+                    p ? resignOrDrawMatch(p, 'agreed_draw') : p
+                  );
+                }}
+                title="双方握手言和，以协议平局结束本局"
+              >
+                🤝 议和
+              </button>
+            )}
+
+            <button
+              id="chess-resign-btn"
+              type="button"
+              className="chess-tool-btn danger"
+              disabled={gameState.screen !== 'battle'}
+              onClick={() => {
+                sfx.playClick();
+                setGameState((p) => {
+                  if (!p) return p;
+                  if (p.puzzleMeta) {
+                    return finalizeBattle(p, 'puzzle_failed');
+                  }
+                  const resignOutcome =
+                    p.mode === 'pvp' && p.activeTurnSide === 'enemy'
+                      ? 'resign_enemy'
+                      : 'resign_player';
+                  return resignOrDrawMatch(p, resignOutcome);
+                });
+              }}
+              title="投子认负，提前收官进入结算面板"
+            >
+              🏳️ 认输
+            </button>
           </div>
         </div>
 
@@ -1431,6 +1800,66 @@ export function App() {
         </div>
       </header>
 
+      {/* FLOATING QUICK-CHAT SPEECH BUBBLE */}
+      {gameState.chatBubble && (
+        <div
+          className={`floating-chat-bubble ${
+            gameState.chatBubble.side === 'player' ? 'blue' : 'red'
+          }`}
+        >
+          <strong>💬 {gameState.chatBubble.speakerName}：</strong>
+          <span>「{gameState.chatBubble.text}」</span>
+        </div>
+      )}
+
+      {/* ENDGAME PUZZLE GOAL & HINT BANNER */}
+      {gameState.puzzleMeta && gameState.screen === 'battle' && (
+        <div className="puzzle-goal-banner">
+          <div className="pzb-main-row">
+            <div className="pzb-goal-text">
+              <span className="pzb-badge">🧩 残局目标</span>
+              <strong>{gameState.puzzleMeta.goalDesc}</strong>
+            </div>
+            <div className="strat-btns-right">
+              <button
+                id="puzzle-hint-btn"
+                type="button"
+                className="cream-rivet-btn subtle"
+                onClick={() => {
+                  sfx.playClick();
+                  setShowPuzzleHint((v) => !v);
+                }}
+              >
+                💡 {showPuzzleHint ? '收起锦囊' : '破局锦囊'}
+              </button>
+              <button
+                id="puzzle-retry-top-btn"
+                type="button"
+                className="ploy-cast-btn"
+                onClick={() => {
+                  sfx.playStormOrBuff();
+                  const def = ENDGAME_PUZZLES.find(
+                    (x) => x.meta.id === gameState.puzzleMeta?.id
+                  );
+                  if (def) {
+                    const fresh = def.buildState();
+                    recordedGameOverRef.current = false;
+                    setUndoStack([]);
+                    setEloDeltaSummary(null);
+                    setGameState({ ...fresh, turnClockSeconds: 0 });
+                  }
+                }}
+              >
+                ↺ 重新摆盘
+              </button>
+            </div>
+          </div>
+          {showPuzzleHint && (
+            <div className="pzb-hint-drawer">{gameState.puzzleMeta.hintText}</div>
+          )}
+        </div>
+      )}
+
       {/* MINIMIZED GAME OVER STICKY BANNER WHEN INSPECTING FINAL BOARD */}
       {gameState.screen === 'gameover' && minimizeGameOverModal && (
         <div className="gameover-top-banner">
@@ -1451,7 +1880,7 @@ export function App() {
               className="cream-rivet-btn"
               onClick={() => setGameState(null)}
             >
-              ↺ 返回军备室
+              🏛️ 返回对弈大厅
             </button>
           </div>
         </div>
@@ -1827,6 +2256,7 @@ export function App() {
             }}
             onCommitUniqueActionAt={(x, y, targetUid) => {
               if (!activeOp || !gameState.selectedUniqueActionId) return;
+              pushUndoSnapshot(gameState);
               sfx.playStormOrBuff();
               setGameState((prev) => {
                 if (!prev || !prev.selectedUniqueActionId) return prev;
@@ -1846,6 +2276,7 @@ export function App() {
             }}
             onCommitEquipmentAt={(x, y) => {
               if (!activeOp) return;
+              pushUndoSnapshot(gameState);
               sfx.playExplosion();
               const eqMap: Record<string, EquipmentId> = {
                 throw_smoke: 'eq_smoke_grenade',
@@ -2178,6 +2609,7 @@ export function App() {
                     onClick={() => {
                       setShowInteractTray(false);
                       if (ua.effectType === 'squig_boom') {
+                        pushUndoSnapshot(gameState);
                         sfx.playExplosion();
                         setGameState((p) =>
                           p
@@ -2242,6 +2674,7 @@ export function App() {
                       onClick={() => {
                         setShowInteractTray(false);
                         if (eqId === 'eq_med_stimms') {
+                          pushUndoSnapshot(gameState);
                           sfx.playStormOrBuff();
                           setGameState((p) =>
                             p
@@ -2290,6 +2723,7 @@ export function App() {
                   className="wargear-tray-card mission"
                   disabled={activeOp.ap < 1}
                   onClick={() => {
+                    pushUndoSnapshot(gameState);
                     sfx.playStormOrBuff();
                     setShowInteractTray(false);
                     setGameState((p) =>
@@ -2323,6 +2757,7 @@ export function App() {
                   className="wargear-tray-card mission"
                   disabled={activeOp.ap < 1}
                   onClick={() => {
+                    pushUndoSnapshot(gameState);
                     sfx.playClick();
                     setShowInteractTray(false);
                     setGameState((p) =>
@@ -2405,6 +2840,7 @@ export function App() {
                     className="wargear-tray-card basic"
                     disabled={activeOp.ap < 1 || activeOp.onGuard}
                     onClick={() => {
+                      pushUndoSnapshot(gameState);
                       sfx.playClick();
                       setShowInteractTray(false);
                       setGameState((p) =>
@@ -2854,6 +3290,7 @@ export function App() {
             className="cmd-card-btn lime"
             disabled={!canActWithSelected}
             onClick={() => {
+              pushUndoSnapshot(gameState);
               sfx.playClick();
               setShowInteractTray(false);
               if (activeOp) {
@@ -3011,7 +3448,7 @@ export function App() {
 
       {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
 
-      {/* GAME OVER VICTORY SUMMARY MODAL WITH EXPLICIT END-REASON EXPLANATION */}
+      {/* GAME OVER VICTORY SUMMARY MODAL WITH EXPLICIT END-REASON & ELO SETTLEMENT */}
       {gameState.screen === 'gameover' && !minimizeGameOverModal && (
         <div className="kt-modal-backdrop">
           <div
@@ -3022,13 +3459,23 @@ export function App() {
             <div className="kt-winged-skull">🪽 💀 🪽</div>
             <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
               <span className="kt-rivet-dot" />
-              <span>🏆 战役结束结算说明 · BATTLE REPORT</span>
+              <span>🏆 对弈收官结算说明 · BATTLE REPORT</span>
               <span className="kt-rivet-dot" />
             </div>
 
             <div className="gameover-reason-banner">
               <div className="gameover-reason-tag">
-                {gameState.gameOverReason === 'wipeout_enemy'
+                {gameState.gameOverReason === 'puzzle_solved'
+                  ? '🧩 终局触发原因：达成实战残局一击破局目标！'
+                  : gameState.gameOverReason === 'puzzle_failed'
+                  ? '⚠️ 终局触发原因：残局关键特工阵亡或主动重开'
+                  : gameState.gameOverReason === 'resign_player'
+                  ? '🏳️ 终局触发原因：蓝方指挥官主动投子认负'
+                  : gameState.gameOverReason === 'resign_enemy'
+                  ? '🏳️ 终局触发原因：红方指挥官主动投子认负'
+                  : gameState.gameOverReason === 'agreed_draw'
+                  ? '🤝 终局触发原因：双方指挥官握手协议和棋'
+                  : gameState.gameOverReason === 'wipeout_enemy'
                   ? '⚔️ 终局触发原因：敌方小队全员阵亡（战场清剿提前结束）'
                   : gameState.gameOverReason === 'wipeout_player'
                   ? '💀 终局触发原因：我方小队全员阵亡（部队覆灭提前结束）'
@@ -3041,8 +3488,41 @@ export function App() {
               </p>
             </div>
 
+            {eloDeltaSummary && (
+              <div
+                className={`gameover-elo-banner ${
+                  eloDeltaSummary.delta > 0
+                    ? 'gain'
+                    : eloDeltaSummary.delta < 0
+                    ? 'loss'
+                    : 'even'
+                }`}
+              >
+                <span className="ge-badge">
+                  {eloDeltaSummary.badgeIcon} {eloDeltaSummary.danLabel} ·{' '}
+                  {eloDeltaSummary.title}
+                </span>
+                <strong>
+                  棋力积分：{eloDeltaSummary.beforeElo} → {eloDeltaSummary.afterElo}{' '}
+                  (
+                  {eloDeltaSummary.delta >= 0
+                    ? `+${eloDeltaSummary.delta}`
+                    : eloDeltaSummary.delta}
+                  )
+                </strong>
+              </div>
+            )}
+
             <h2 className="gameover-headline">
-              {getTotalVp(gameState.player) > getTotalVp(gameState.enemy)
+              {gameState.gameOverReason === 'puzzle_solved' ||
+              gameState.gameOverReason === 'resign_enemy'
+                ? '🏆 妙手破局 —— 蓝方杀戮小队获胜！'
+                : gameState.gameOverReason === 'puzzle_failed' ||
+                  gameState.gameOverReason === 'resign_player'
+                ? '🩸 惜败收官 —— 红方杀戮小队获胜！'
+                : gameState.gameOverReason === 'agreed_draw'
+                ? '🤝 握手言和 —— 协议平局！'
+                : getTotalVp(gameState.player) > getTotalVp(gameState.enemy)
                 ? '🏆 帝皇见证 —— 蓝方杀戮小队获胜！'
                 : getTotalVp(gameState.player) < getTotalVp(gameState.enemy)
                 ? '🩸 血战终局 —— 红方杀戮小队获胜！'
@@ -3102,7 +3582,7 @@ export function App() {
             </div>
 
             <div className="kt-coach-note" style={{ marginBottom: 14 }}>
-              🎓 <strong>桌面胜负结算规则说明：</strong>战锤 Kill Team 标准对局在<strong>完成第 4 转折点</strong>或<strong>任意一方全员阵亡</strong>时立即结束；双方亮出开局暗选的主攻方向（获得对应分项 50% 向上取整奖励，最高 +3VP），最终由<strong>总胜利点 (VP) 更高的一方获胜</strong>！
+              🎓 <strong>对弈收官规则说明：</strong>标准对局在<strong>完成第 4 转折点</strong>、<strong>任意一方全员阵亡</strong>或<strong>主动议和/认输</strong>时收官；排位对弈与残局闯关会自动记录至指挥官棋力档案！
             </div>
 
             <div className="stage-btn-pair">
@@ -3112,15 +3592,40 @@ export function App() {
                 className="cream-rivet-btn cancel-half-btn"
                 onClick={() => setMinimizeGameOverModal(true)}
               >
-                🗺️ 查看终局战场
+                🗺️ 复盘终局棋盘
               </button>
+
+              {gameState.puzzleMeta && (
+                <button
+                  id="gameover-retry-puzzle-btn"
+                  type="button"
+                  className="ploy-cast-btn"
+                  onClick={() => {
+                    sfx.playStormOrBuff();
+                    const def = ENDGAME_PUZZLES.find(
+                      (x) => x.meta.id === gameState.puzzleMeta?.id
+                    );
+                    if (def) {
+                      const fresh = def.buildState();
+                      recordedGameOverRef.current = false;
+                      setUndoStack([]);
+                      setEloDeltaSummary(null);
+                      setMinimizeGameOverModal(false);
+                      setGameState({ ...fresh, turnClockSeconds: 0 });
+                    }
+                  }}
+                >
+                  🔄 再闯一次本残局
+                </button>
+              )}
+
               <button
                 id="gameover-return-setup-btn"
                 type="button"
                 className="kt-yellow-cta"
                 onClick={() => setGameState(null)}
               >
-                <span>🛡️ 返回军备室 · 开启新战役</span>
+                <span>🏛️ 返回对弈大厅</span>
               </button>
             </div>
           </div>

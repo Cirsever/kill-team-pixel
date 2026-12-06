@@ -1516,7 +1516,11 @@ export function finalizeBattle(
 
   const reason: GameOverReason =
     explicitReason ??
-    (alivePlayerCount === 0 && aliveEnemyCount === 0
+    (state.puzzleMeta && aliveEnemyCount === 0
+      ? 'puzzle_solved'
+      : state.puzzleMeta && alivePlayerCount === 0
+      ? 'puzzle_failed'
+      : alivePlayerCount === 0 && aliveEnemyCount === 0
       ? 'mutual_wipeout'
       : aliveEnemyCount === 0
       ? 'wipeout_enemy'
@@ -1524,11 +1528,34 @@ export function finalizeBattle(
       ? 'wipeout_player'
       : 'turns_completed');
 
+  if (reason === 'puzzle_solved') {
+    finalPlayer.score.critVp = Math.max(finalPlayer.score.critVp, 6);
+    finalPlayer.score.primaryBonusVp = 3;
+  } else if (reason === 'resign_player') {
+    finalEnemy.score.critVp = Math.max(finalEnemy.score.critVp, 6);
+    finalEnemy.score.primaryBonusVp = 3;
+    finalPlayer.score.primaryBonusVp = 0;
+  } else if (reason === 'resign_enemy') {
+    finalPlayer.score.critVp = Math.max(finalPlayer.score.critVp, 6);
+    finalPlayer.score.primaryBonusVp = 3;
+    finalEnemy.score.primaryBonusVp = 0;
+  }
+
   const pTotal = getTotalVp(finalPlayer);
   const eTotal = getTotalVp(finalEnemy);
 
   const reasonCauseText =
-    reason === 'wipeout_enemy'
+    reason === 'puzzle_solved'
+      ? `🎉 完美破局！你成功达成了残局【${state.puzzleMeta?.title}】的全部战术目标！`
+      : reason === 'puzzle_failed'
+      ? `⚠️ 残局挑战未竟：核心特工阵亡或未能在本回合达成破局条件，可随时悔棋或重新挑战！`
+      : reason === 'resign_player'
+      ? `🏳️ 蓝方指挥官主动投子认负，本局提前收官！`
+      : reason === 'resign_enemy'
+      ? `🏳️ 红方指挥官投子认负，蓝方不战而屈人之兵！`
+      : reason === 'agreed_draw'
+      ? `🤝 双方指挥官握手言和，协议平局收官！`
+      : reason === 'wipeout_enemy'
       ? `第 ${state.turningPoint} 轮战场清剿：红方杀戮小队全员阵亡（0 存活），战斗提前结束！`
       : reason === 'wipeout_player'
       ? `第 ${state.turningPoint} 轮部队覆灭：蓝方杀戮小队全员阵亡（0 存活），战斗提前结束！`
@@ -1537,7 +1564,17 @@ export function finalizeBattle(
       : `全部 4 个转折点（Turning Points 1–4）交火与占点任务圆满完成，进入终局计分！`;
 
   const scoreVerdictText =
-    pTotal > eTotal
+    reason === 'puzzle_solved'
+      ? '恭喜通关本道战锤实战残局（首次通关额外奖励 +15 棋力分）！'
+      : reason === 'puzzle_failed'
+      ? '请查看上方破局锦囊，再试一手即可轻松攻克！'
+      : reason === 'agreed_draw'
+      ? `双方以 ${pTotal} VP : ${eTotal} VP 协议和棋！`
+      : reason === 'resign_player'
+      ? `红方获判本局对弈胜利！`
+      : reason === 'resign_enemy'
+      ? `蓝方获判本局对弈胜利！`
+      : pTotal > eTotal
       ? `按战锤 Kill Team 桌面规则揭晓暗牌结算总胜利点，蓝方以 ${pTotal} VP : ${eTotal} VP 赢得本场战役胜利！`
       : pTotal < eTotal
       ? `按战锤 Kill Team 桌面规则揭晓暗牌结算总胜利点，红方以 ${eTotal} VP : ${pTotal} VP 赢得本场战役胜利！`
@@ -1546,7 +1583,13 @@ export function finalizeBattle(
   const gameOverSummary = `${reasonCauseText} ${scoreVerdictText}`;
 
   const verdictShort =
-    pTotal > eTotal
+    reason === 'puzzle_solved' || reason === 'resign_enemy'
+      ? '🏆 蓝方获胜！'
+      : reason === 'puzzle_failed' || reason === 'resign_player'
+      ? '💀 红方获胜！'
+      : reason === 'agreed_draw'
+      ? '🤝 协议平局！'
+      : pTotal > eTotal
       ? '🏆 蓝方获胜！'
       : pTotal < eTotal
       ? '💀 红方获胜！'
@@ -1566,18 +1609,81 @@ export function finalizeBattle(
     aiBanner: null,
     battleLog: [
       ...state.battleLog,
-      `🏁【战役结束】${reasonCauseText}`,
-      `📊 终局暗牌揭晓：蓝方主攻奖励 +${pBonus} VP，红方主攻奖励 +${eBonus} VP → 最终比分 ${pTotal} : ${eTotal}（${verdictShort}）`,
+      `🏁【对局结束】${reasonCauseText}`,
+      `📊 终局结算：最终比分 ${pTotal} : ${eTotal}（${verdictShort}）`,
     ].slice(-40),
     stateVersion: state.stateVersion + 1,
   };
 }
 
+export function resignOrDrawMatch(
+  state: GameState,
+  outcome: 'resign_player' | 'resign_enemy' | 'agreed_draw'
+): GameState {
+  if (state.screen === 'gameover') return state;
+  return finalizeBattle(state, outcome);
+}
+
+/**
+ * Go / Chess Mini-Program style live positional evaluation ("AI 形势判断"):
+ * Combines current VP, objective control, surviving wounds ratio, and unspent AP into a 12%..88% win-rate bar!
+ */
+export function computeMatchAdvantage(state: GameState): {
+  playerWinPct: number;
+  statusLabel: string;
+} {
+  const pVp = getTotalVp(state.player);
+  const eVp = getTotalVp(state.enemy);
+  const vpDiff = (pVp - eVp) * 6.5;
+
+  const pHp = state.operatives
+    .filter((o) => o.side === 'player' && o.hp > 0)
+    .reduce((acc, o) => acc + o.hp, 0);
+  const pMax = Math.max(
+    1,
+    state.operatives
+      .filter((o) => o.side === 'player')
+      .reduce((acc, o) => acc + o.maxHp, 0)
+  );
+  const eHp = state.operatives
+    .filter((o) => o.side === 'enemy' && o.hp > 0)
+    .reduce((acc, o) => acc + o.hp, 0);
+  const eMax = Math.max(
+    1,
+    state.operatives
+      .filter((o) => o.side === 'enemy')
+      .reduce((acc, o) => acc + o.maxHp, 0)
+  );
+  const hpDiff = ((pHp / pMax) - (eHp / eMax)) * 32;
+
+  let objDiff = 0;
+  for (const obj of state.killzone.objectives) {
+    const info = getObjectiveControlInfo(obj, state.operatives, state.critOp.id);
+    if (info.controlledBy === 'player') objDiff += 5.5;
+    else if (info.controlledBy === 'enemy') objDiff -= 5.5;
+  }
+
+  const rawPct = Math.round(50 + vpDiff + hpDiff + objDiff);
+  const playerWinPct = Math.max(10, Math.min(90, rawPct));
+
+  const statusLabel =
+    playerWinPct >= 68
+      ? '蓝方胜势'
+      : playerWinPct >= 55
+      ? '蓝方小优'
+      : playerWinPct <= 32
+      ? '红方胜势'
+      : playerWinPct <= 45
+      ? '红方小优'
+      : '两军均势';
+
+  return { playerWinPct, statusLabel };
+}
+
 /**
  * Central post-action lifecycle guard:
- * 1. Immediately ends the battle if either side has 0 surviving operatives.
- * 2. Automatically ends the current operative's activation if they were slain mid-activation
- *    (e.g. killed in melee retaliation, Haywire Mine, Guard Overwatch, or Squig self-detonation),
+ * 1. Immediately ends the battle if either side has 0 surviving operatives (or puzzle objective solved).
+ * 2. Automatically ends the current operative's activation if they were slain mid-activation,
  *    preventing any dead-operative UI soft-lock!
  * 3. Resumes or completes PVE AI operative activation when an AI-initiated combat modal closes.
  */
@@ -1588,6 +1694,30 @@ export function resolvePostActionLifecycle(
 ): GameState {
   if (state.screen === 'gameover' || state.phase === 'battle_end') {
     return state;
+  }
+
+  // Endgame Puzzle instant-victory check!
+  if (state.puzzleMeta) {
+    const pm = state.puzzleMeta;
+    if (pm.targetObjectiveId) {
+      const targetObj = state.killzone.objectives.find(
+        (o) => o.id === pm.targetObjectiveId
+      );
+      if (
+        targetObj?.transmittedThisTurnPlayer ||
+        state.player.score.critVp > state.enemy.score.critVp
+      ) {
+        return finalizeBattle(state, 'puzzle_solved');
+      }
+    }
+    if (pm.targetEnemyTemplateId) {
+      const targetEnemy = state.operatives.find(
+        (o) => o.side === 'enemy' && o.template.templateId === pm.targetEnemyTemplateId
+      );
+      if (targetEnemy && targetEnemy.hp <= 0) {
+        return finalizeBattle(state, 'puzzle_solved');
+      }
+    }
   }
 
   const alivePlayer = state.operatives.filter(
@@ -2377,10 +2507,28 @@ export function executeSingleAiActivation(
       ? `敌方【${actor.template.shortName}】：${actionSummaries.join(' → ')}`
       : `敌方【${actor.template.shortName}】隐蔽待命`;
 
+  const endActor = curState.operatives.find((o) => o.uid === actor.uid);
+  const movedDist = endActor
+    ? distPoints(actor.x, actor.y, endActor.x, endActor.y)
+    : 0;
+  const aiTrace =
+    endActor && movedDist > 0.25
+      ? {
+          side: 'enemy' as const,
+          opName: actor.template.shortName,
+          fromX: actor.x,
+          fromY: actor.y,
+          toX: endActor.x,
+          toY: endActor.y,
+          actionLabel: actionSummaries[0] || '机动',
+        }
+      : curState.lastMoveTrace;
+
   const advanced = advanceTurnAfterActivation(curState, actor.uid);
   return {
     ...advanced,
     aiBanner: bannerText,
+    lastMoveTrace: aiTrace,
   };
 }
 

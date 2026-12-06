@@ -51,6 +51,7 @@ import {
   advanceTurnAfterActivation,
   applyDamageToOperative,
   commitStrategyPhaseToFirefight,
+  computeMatchAdvantage,
   confirmDeploymentPhase,
   confirmInitiativeChoice,
   createInitialGameState,
@@ -62,11 +63,16 @@ import {
   performObjectiveMissionAction,
   performUniqueActionImmediate,
   repositionDeploymentOperative,
+  resignOrDrawMatch,
   resolvePostActionLifecycle,
   rollInitiativeDice,
   setTeamDeploymentOrder,
   toggleHatchwayDoor,
 } from '../engine/gameLogic';
+import {
+  ENDGAME_PUZZLES,
+  getRankInfoFromElo,
+} from '../data/matchmaking';
 
 describe('MVP Content & Roster Completeness', () => {
   it('provides 6 distinct factions and 7 complete rosters including dual Space Wolves variants', () => {
@@ -1086,3 +1092,128 @@ describe('Pre-Game D6 Roll, Per-Operative Wargear Configurator & Conceal/Engage 
 });
 
 
+
+describe('Space Wolves Exclusive Relics & Chess/Go Competitive Match Architecture', () => {
+  it('assigns Purity Seal and Wolfteeth Necklace exclusively to Space Wolves rather than Universal Equipment', () => {
+    // Universal Equipment shelf must be faction-neutral (Comms & Ammo Cache) and NOT contain Space Wolves relics
+    for (const eq of EQUIPMENT_CARDS) {
+      expect(eq.name).not.toContain('狼牙项链');
+      expect(eq.name).not.toContain('纯洁圣印');
+    }
+    const commsCard = EQUIPMENT_CARDS.find((c) => c.id === 'eq_purity_talisman')!;
+    expect(commsCard.name).toContain('战术通讯');
+
+    // Space Wolves exclusive Faction Equipment contains Fenrisian Wolfteeth Necklace & Russ Purity Seal
+    const swPool = getFactionEquipmentPool('space_wolves');
+    expect(swPool.some((g) => g.id === 'sw_wolfteeth_necklace')).toBe(true);
+    expect(swPool.some((g) => g.id === 'sw_purity_seal')).toBe(true);
+
+    // Other factions do NOT get Space Wolves Wolfteeth Necklace or Purity Seal
+    for (const fg of FACTION_GROUPS.filter((f) => f.id !== 'space_wolves')) {
+      const otherPool = getFactionEquipmentPool(fg.id);
+      expect(otherPool.some((g) => g.id === 'sw_wolfteeth_necklace')).toBe(false);
+      expect(otherPool.some((g) => g.id === 'sw_purity_seal')).toBe(false);
+    }
+
+    // Applying Wolfteeth Necklace + Purity Seal to Space Wolves operatives boosts stats & grants Balanced rule
+    const customizedSw = applySquadCustomizationsToRoster(ROSTER_WOLF_SCOUTS, {
+      ws_pack_leader: { personalGearIds: ['sw_wolfteeth_necklace'] },
+      ws_trapmaster: { personalGearIds: ['sw_purity_seal'] },
+    });
+    const leader = customizedSw.operatives.find(
+      (o) => o.templateId === 'ws_pack_leader'
+    )!;
+    const trapmaster = customizedSw.operatives.find(
+      (o) => o.templateId === 'ws_trapmaster'
+    )!;
+    expect(leader.weapons.every((w) => w.rules.includes('balanced'))).toBe(true);
+    expect(trapmaster.wounds).toBe(13); // 12 + 1 from Russ Purity Seal
+  });
+
+  it('builds all 3 Chess-style Tactical Endgame Puzzles cleanly and resolves instant puzzle victory', () => {
+    expect(ENDGAME_PUZZLES.length).toBe(3);
+
+    // Puzzle 1: Storm Ambush -> slaying target railgunner immediately solves puzzle
+    let p1 = ENDGAME_PUZZLES[0].buildState();
+    expect(p1.phase).toBe('firefight');
+    expect(p1.puzzleMeta?.id).toBe('puzzle_storm_ambush');
+    const railTarget = p1.operatives.find(
+      (o) => o.template.templateId === 'tau_rail'
+    )!;
+    const leader1 = p1.operatives.find((o) => o.side === 'player')!;
+    p1 = applyDamageToOperative(p1, railTarget.uid, 99, leader1.uid).nextState;
+    p1 = resolvePostActionLifecycle(p1, leader1.uid);
+    expect(p1.screen).toBe('gameover');
+    expect(p1.gameOverReason).toBe('puzzle_solved');
+
+    // Puzzle 2: Breacha Boy + Heavy Dynamite builds cleanly with ua_ork_dynamite equipped
+    const p2 = ENDGAME_PUZZLES[1].buildState();
+    expect(p2.puzzleMeta?.id).toBe('puzzle_breacha_dynamite');
+    const breacha2 = p2.operatives.find(
+      (o) => o.template.templateId === 'ork_breacha'
+    )!;
+    expect(
+      breacha2.template.uniqueActions.some((u) => u.id === 'ua_ork_dynamite')
+    ).toBe(true);
+
+    // Puzzle 3: Smoke Clutch -> transmitting objective B immediately solves puzzle
+    let p3 = ENDGAME_PUZZLES[2].buildState();
+    expect(p3.puzzleMeta?.id).toBe('puzzle_smoke_clutch');
+    const captain = p3.operatives.find(
+      (o) => o.template.templateId === 'sm_captain'
+    )!;
+    // Move Captain onto Objective B (11.0, 15.0) and perform objective action
+    p3 = {
+      ...p3,
+      operatives: p3.operatives.map((o) =>
+        o.uid === captain.uid ? { ...o, x: 11.0, y: 15.2 } : o
+      ),
+    };
+    p3 = performObjectiveMissionAction(p3, captain.uid, 'B');
+    p3 = resolvePostActionLifecycle(p3, captain.uid);
+    expect(p3.screen).toBe('gameover');
+    expect(p3.gameOverReason).toBe('puzzle_solved');
+  });
+
+  it('computes Go-style live positional win-rate, Chess resign/draw endings, Kyu/Dan ELO tiers, and AI lastMoveTrace', () => {
+    expect(getRankInfoFromElo(1020).danLabel).toBe('9级');
+    expect(getRankInfoFromElo(1200).danLabel).toBe('3级');
+    expect(getRankInfoFromElo(1380).danLabel).toBe('三段');
+    expect(getRankInfoFromElo(1680).danLabel).toBe('九段');
+
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PATHFINDERS,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[4],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+
+    const evenAdv = computeMatchAdvantage(st);
+    expect(evenAdv.playerWinPct).toBeGreaterThanOrEqual(45);
+    expect(evenAdv.playerWinPct).toBeLessThanOrEqual(55);
+
+    // Agreed draw & Player resign
+    const drawn = resignOrDrawMatch(st, 'agreed_draw');
+    expect(drawn.screen).toBe('gameover');
+    expect(drawn.gameOverReason).toBe('agreed_draw');
+
+    const resigned = resignOrDrawMatch(st, 'resign_player');
+    expect(resigned.screen).toBe('gameover');
+    expect(resigned.gameOverReason).toBe('resign_player');
+    expect(getTotalVp(resigned.enemy)).toBeGreaterThan(getTotalVp(resigned.player));
+
+    // AI activation records lastMoveTrace when moving
+    st = commitStrategyPhaseToFirefight(confirmDeploymentPhase(st));
+    st = { ...st, activeTurnSide: 'enemy' };
+    st = executeSingleAiActivation(st, false);
+    expect(st.lastMoveTrace).toBeDefined();
+    expect(st.lastMoveTrace?.side).toBe('enemy');
+  });
+});

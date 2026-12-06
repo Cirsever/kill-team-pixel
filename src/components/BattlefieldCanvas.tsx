@@ -1434,7 +1434,68 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         }
       }
 
-      // 8. Render All Alive Operatives (Steam HD-2D Hybrid: Nearest-Neighbor Crisp Pixel Miniatures + Smooth Vector UI)
+      // 7.5 Chess/Go-style Last Move Trace (上一手起止脚印与箭头标记)
+      if (state.lastMoveTrace && state.phase === 'firefight') {
+        const tr = state.lastMoveTrace;
+        const fx = tr.fromX * PX_PER_INCH;
+        const fy = tr.fromY * PX_PER_INCH;
+        const tx = tr.toX * PX_PER_INCH;
+        const ty = tr.toY * PX_PER_INCH;
+        const traceCol = tr.side === 'enemy' ? '#ff9f43' : '#64d2ff';
+
+        ctx.save();
+        // Origin footprint dashed ring
+        ctx.strokeStyle = traceCol;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(fx, fy + 4, 13, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Dashed path line + arrowhead
+        ctx.beginPath();
+        ctx.moveTo(fx, fy + 4);
+        ctx.lineTo(tx, ty + 4);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const ang = Math.atan2(ty - fy, tx - fx);
+        ctx.fillStyle = traceCol;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty + 4);
+        ctx.lineTo(
+          tx - Math.cos(ang - 0.45) * 10,
+          ty + 4 - Math.sin(ang - 0.45) * 10
+        );
+        ctx.lineTo(
+          tx - Math.cos(ang + 0.45) * 10,
+          ty + 4 - Math.sin(ang + 0.45) * 10
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // Destination corner brackets (like Chinese Chess last-move corner ticks!)
+        const bSize = 20;
+        const tick = 6;
+        ctx.lineWidth = 2.4;
+        for (const [sx, sy] of [
+          [-1, -1],
+          [1, -1],
+          [-1, 1],
+          [1, 1],
+        ]) {
+          const cx = tx + sx * bSize;
+          const cy = ty + 2 + sy * bSize;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - sy * tick);
+          ctx.lineTo(cx, cy);
+          ctx.lineTo(cx - sx * tick, cy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 8. Render All Alive Operatives (Q-Version 2D Chibi Miniatures + Smooth Vector UI)
       const aliveOps = state.operatives
         .filter((o) => o.hp > 0)
         .sort((a, b) => a.y - b.y);

@@ -4268,3 +4268,699 @@ button:disabled {
 
 
 
+
+/* ==================== WECHAT CHESS / GO COMPETITIVE LOBBY & MATCH UI ==================== */
+
+.kt-nav-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.step-back-rivet {
+  margin-right: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.lobby-hub-container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 12px 14px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lobby-commander-banner {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #1b2431 0%, #263447 55%, #1d2836 100%);
+  border: 2.5px solid #5c7190;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+
+@media (min-width: 900px) {
+  .lobby-commander-banner {
+    grid-template-columns: 1.05fr 0.95fr;
+    align-items: center;
+  }
+}
+
+.commander-rank-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.commander-avatar-wrap {
+  position: relative;
+  flex-shrink: 0;
+  width: 78px;
+  height: 78px;
+  border-radius: 12px;
+  background: var(--parchment);
+  border: 2.5px solid #ffd54f;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+
+.commander-hero-img {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+}
+
+.commander-dan-pill {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1.5px solid #151920;
+  color: #161a22;
+  font-size: 11px;
+  font-weight: 900;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+}
+
+.commander-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.commander-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.commander-title-row h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 900;
+  color: #fff6dc;
+}
+
+.elo-score-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 213, 79, 0.18);
+  border: 1px solid #ffd54f;
+  color: #ffe899;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.streak-fire-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 112, 67, 0.24);
+  border: 1px solid #ff8a65;
+  color: #ffccbc;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.commander-stats-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #cedbeb;
+}
+
+.elo-progress-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #131821;
+  border: 1px solid #3c4b61;
+  overflow: hidden;
+  max-width: 340px;
+}
+
+.elo-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #4fc3f7 0%, #ffd54f 100%);
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+.lobby-active-squad-box {
+  background: rgba(15, 20, 28, 0.62);
+  border: 1.5px solid #45566e;
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.las-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #dce7f5;
+}
+
+.las-top strong {
+  color: #ffe388;
+}
+
+.las-avatars-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.las-mini-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--parchment);
+  border: 1.5px solid #1e242d;
+  color: #1c2129;
+  min-width: 58px;
+  transition: transform 0.12s ease;
+}
+
+.las-mini-tile:hover {
+  transform: translateY(-2px);
+}
+
+.las-mini-tile img {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+
+.las-mini-tile span {
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lobby-modes-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 820px) {
+  .lobby-modes-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.lobby-mode-card {
+  border-radius: 10px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  border: 2.5px solid #485870;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.34);
+}
+
+.lobby-mode-card.gold-card {
+  background: linear-gradient(155deg, #2b2619 0%, #1f2734 65%);
+  border-color: #d8ac3c;
+}
+
+.lobby-mode-card.blue-card {
+  background: linear-gradient(155deg, #1b2f45 0%, #1e2633 70%);
+  border-color: #55a9e6;
+}
+
+.lmc-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.lmc-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  background: rgba(15, 19, 26, 0.65);
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 25px;
+  flex-shrink: 0;
+}
+
+.lmc-tag {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #ffd970;
+}
+
+.lobby-mode-card.blue-card .lmc-tag {
+  color: #90d5ff;
+}
+
+.lmc-head h3 {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 900;
+  color: #fff8e6;
+}
+
+.lmc-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.52;
+  color: #d7e2f0;
+}
+
+.lmc-actions .kt-yellow-cta {
+  width: 100%;
+  padding: 11px 16px;
+  font-size: 14.5px;
+}
+
+.lmc-btn-duo {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.lmc-btn-duo button {
+  padding: 10px 10px;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+/* Endgame Puzzles Strip */
+.lobby-puzzles-panel {
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: #1d2531;
+  border: 2px solid #4c5d75;
+}
+
+.lpp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.lpp-header h3 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 900;
+  color: #ffe58f;
+}
+
+.lpp-header p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #c8d6e8;
+  line-height: 1.45;
+}
+
+.lpp-progress-pill {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: #234735;
+  border: 1.5px solid #59d18e;
+  color: #dcffeb;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.puzzles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.puzzle-card {
+  background: var(--parchment);
+  color: #1d222b;
+  border: 2.5px solid #181c24;
+  border-radius: 9px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.55);
+}
+
+.puzzle-card.cleared {
+  border-color: #2c9c5c;
+  background: linear-gradient(180deg, #f3f7ea 0%, #e7eedc 100%);
+}
+
+.pz-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.pz-diff-tag {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #253346;
+  color: #ffe596;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.pz-cleared-tag {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #1f7a46;
+  color: #ebfff2;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.pz-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: #161a21;
+}
+
+.pz-matchup {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #463f32;
+}
+
+.pz-goal {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: #272219;
+  flex: 1;
+}
+
+.pz-play-btn {
+  margin-top: 4px;
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.step2-bar-right-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.clock-toggle-pills {
+  display: inline-flex;
+  gap: 5px;
+  background: #141922;
+  padding: 3px;
+  border-radius: 7px;
+  border: 1px solid #415168;
+}
+
+/* ==================== IN-BATTLE GO WIN-RATE BAR & CHESS 4-ACTION STRIP ==================== */
+
+.chess-match-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  background: rgba(16, 21, 29, 0.86);
+  border-top: 1px solid #303b4b;
+  border-bottom: 1px solid #303b4b;
+}
+
+.winrate-meter-wrap {
+  flex: 1;
+  min-width: 220px;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.winrate-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.wr-blue {
+  color: #7cc8ff;
+}
+
+.wr-mid {
+  color: #ffe394;
+}
+
+.wr-red {
+  color: #ff8a80;
+}
+
+.winrate-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b71c1c 0%, #e53935 100%);
+  border: 1px solid #10141b;
+  overflow: hidden;
+}
+
+.winrate-bar-blue {
+  height: 100%;
+  background: linear-gradient(90deg, #1e88e5 0%, #4fc3f7 100%);
+  border-right: 2px solid #ffffff;
+  transition: width 0.35s ease;
+}
+
+.chess-tools-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.byoyomi-clock-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #1f374d;
+  border: 1.5px solid #64b5f6;
+  color: #eaf6ff;
+  font-size: 11.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.byoyomi-clock-pill.urgent {
+  background: #6e1b1b;
+  border-color: #ff5252;
+  color: #ffebee;
+  animation: pulseRollCta 0.9s infinite;
+}
+
+.chess-tool-btn {
+  padding: 3px 9px;
+  border-radius: 5px;
+  background: #283344;
+  border: 1.5px solid #51627a;
+  color: #e6effa;
+  font-size: 11.5px;
+  font-weight: 800;
+  transition: filter 0.12s, transform 0.1s;
+}
+
+.chess-tool-btn:hover:not(:disabled) {
+  filter: brightness(1.15);
+  transform: translateY(-1px);
+}
+
+.chess-tool-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.chess-tool-btn.active {
+  background: #ffd54f;
+  border-color: #171b22;
+  color: #191d24;
+}
+
+.chess-tool-btn.danger {
+  background: #4b2328;
+  border-color: #c95b63;
+  color: #ffdce0;
+}
+
+.quick-chat-anchor {
+  position: relative;
+}
+
+.quick-chat-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 65;
+  width: 245px;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--parchment);
+  border: 2.5px solid #181c24;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qc-phrase-btn {
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: #fffdf7;
+  border: 1px solid #b5aa93;
+  color: #1f242d;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.qc-phrase-btn:hover {
+  background: #ffe89c;
+  border-color: #7c6218;
+}
+
+.floating-chat-bubble {
+  position: fixed;
+  top: 118px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  border: 2px solid #161a21;
+  pointer-events: none;
+}
+
+.floating-chat-bubble.blue {
+  background: linear-gradient(90deg, #e3f2fd 0%, #bbdefb 100%);
+  color: #0d2b45;
+}
+
+.floating-chat-bubble.red {
+  background: linear-gradient(90deg, #ffebee 0%, #ffcdd2 100%);
+  color: #4a1218;
+}
+
+/* Endgame Puzzle Goal & Hint Strip */
+.puzzle-goal-banner {
+  padding: 7px 12px;
+  background: linear-gradient(90deg, #28213d 0%, #1e2d42 100%);
+  border-bottom: 2px solid #b388ff;
+  color: #f3ecff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pzb-main-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pzb-goal-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pzb-badge {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #7c4dff;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 900;
+}
+
+.pzb-hint-drawer {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(255, 248, 220, 0.94);
+  border: 1.5px solid #bba463;
+  color: #241e14;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+/* Game Over ELO Rank Delta Banner */
+.gameover-elo-banner {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  border: 2px solid #2c3544;
+}
+
+.gameover-elo-banner.gain {
+  background: #e6f7ec;
+  border-color: #2e8b57;
+  color: #133d25;
+}
+
+.gameover-elo-banner.loss {
+  background: #fdeaea;
+  border-color: #c64747;
+  color: #4a1616;
+}
+
+.gameover-elo-banner.even {
+  background: #eef3f9;
+  border-color: #5c738f;
+  color: #1d2a3a;
+}
+
+.ge-badge {
+  font-weight: 900;
+}

@@ -29,13 +29,13 @@ export const EQUIPMENT_CARDS: EquipmentCard[] = [
   },
   {
     id: 'eq_purity_talisman',
-    name: '纯洁圣印 / 狼牙项链',
-    nameEn: 'Wolfteeth / Purity Seals',
-    icon: '📿',
+    name: '战术通讯与弹药箱',
+    nameEn: 'Comms & Ammo Cache',
+    icon: '📡',
     summary:
-      '被动常驻生效：每轮额外赠送我方 1 次免费【指令重投】（在射击投骰界面可直接重投失败的攻击骰或防御骰，无需消耗 CP）！',
+      '被动常驻生效：全队共享加密战术电台与备用弹匣，每轮额外赠送我方 1 次免费【指令重投】（攻击骰或防御骰均可免费重投 1 颗，省 1 CP）！',
     tabletopNote:
-      '极大缓解指挥点 (CP) 压力，关键时刻救回一发等离子过载或 3+ 动力甲检定。',
+      'KT3E 战区通用指挥与弹药装备，各阵营均可携带，关键时刻免费救回一颗失败骰。',
   },
   {
     id: 'eq_frag_pack',
