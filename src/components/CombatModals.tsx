@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type {
   GameState,
   MeleeDuelState,
+  PloyCard,
   RolledDie,
   ShootingResolutionState,
 } from '../types/game';
@@ -19,6 +20,8 @@ interface ShootingModalProps {
   onCommandRerollAttackDie: (dieId: string) => void;
   onCommandRerollDefenseDie: (dieId: string) => void;
   onApplyFinalDamage: () => void;
+  onToggleFastDice?: () => void;
+  onQuickActivatePloy?: (ploy: PloyCard) => void;
 }
 
 export const ShootingModal: React.FC<ShootingModalProps> = ({
@@ -31,6 +34,8 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
   onCommandRerollAttackDie,
   onCommandRerollDefenseDie,
   onApplyFinalDamage,
+  onToggleFastDice,
+  onQuickActivatePloy,
 }) => {
   const [atkAnimDone, setAtkAnimDone] = useState(false);
   const [defAnimDone, setDefAnimDone] = useState(false);
@@ -49,6 +54,19 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
 
   const atkTeam = attacker.side === 'player' ? state.player : state.enemy;
   const defTeam = defender.side === 'player' ? state.player : state.enemy;
+  const humanSide =
+    state.mode === 'pvp'
+      ? state.activeTurnSide
+      : state.mode === 'online_pvp'
+      ? state.onlineRole
+      : 'player';
+  const humanTeam = humanSide === 'enemy' ? state.enemy : state.player;
+  const humanFirefightPloys = humanTeam.roster.ploys.filter(
+    (p) => p.type === 'firefight'
+  );
+  const humanActiveAllPloys = humanTeam.roster.ploys.filter((p) =>
+    humanTeam.activePloys.includes(p.id)
+  );
 
   const canHumanRerollAtk =
     atkAnimDone &&
@@ -90,7 +108,16 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
         <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
           <span className="kt-rivet-dot" />
           <span>🔫 远程交火投骰 · SHOOTING</span>
-          <span className="kt-rivet-dot" />
+          {onToggleFastDice && (
+            <button
+              type="button"
+              className={`fast-dice-toggle-pill ${state.fastDiceMode ? 'on' : ''}`}
+              onClick={onToggleFastDice}
+              title="开启后锁定目标即一步同投攻防双骰池，仍保留CP重投窗口"
+            >
+              {state.fastDiceMode ? '⚡ 快投结算: 开' : '🎲 标准分步投骰'}
+            </button>
+          )}
         </div>
 
         {/* 4-Step Progress Indicator */}
@@ -108,6 +135,38 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
             ④ 伤害结算
           </span>
         </div>
+
+        {/* Inline Multi-Ploy Quick Cast Bar inside Shooting Modal */}
+        {onQuickActivatePloy &&
+          (seq.stage === 'confirm_target' || seq.stage === 'roll_defense') && (
+            <div className="combat-inline-ploy-bar">
+              <span className="combat-ploy-bar-label">
+                🏳️ 团策叠加 ({humanTeam.cp} CP)：
+              </span>
+              {humanActiveAllPloys.map((ap) => (
+                <span key={ap.id} className="combat-ploy-active-chip">
+                  ✅ {ap.name}
+                </span>
+              ))}
+              {humanFirefightPloys
+                .filter((fp) => !humanTeam.activePloys.includes(fp.id))
+                .map((fp) => (
+                  <button
+                    key={fp.id}
+                    type="button"
+                    className="combat-ploy-cast-chip"
+                    disabled={humanTeam.cp < fp.cpCost}
+                    title={fp.description}
+                    onClick={() => {
+                      sfx.playStormOrBuff();
+                      onQuickActivatePloy(fp);
+                    }}
+                  >
+                    + 发动【{fp.name}】({fp.cpCost}CP)
+                  </button>
+                ))}
+            </div>
+          )}
 
         {/* Combatants Header */}
         <div className="combat-vs-row">
@@ -353,6 +412,8 @@ interface MeleeModalProps {
   onPlayerChooseMeleeDie: (dieId: string, action: 'strike' | 'parry') => void;
   onAutoFinishMelee: () => void;
   onCloseFinishedMelee: () => void;
+  onToggleFastDice?: () => void;
+  onQuickActivatePloy?: (ploy: PloyCard) => void;
 }
 
 export const MeleeModal: React.FC<MeleeModalProps> = ({
@@ -365,6 +426,8 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
   onPlayerChooseMeleeDie,
   onAutoFinishMelee,
   onCloseFinishedMelee,
+  onToggleFastDice,
+  onQuickActivatePloy,
 }) => {
   const [atkAnimDone, setAtkAnimDone] = useState(false);
   const [defAnimDone, setDefAnimDone] = useState(false);
@@ -412,6 +475,20 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
 
   if (!attacker || !defender) return null;
 
+  const humanSide =
+    state.mode === 'pvp'
+      ? state.activeTurnSide
+      : state.mode === 'online_pvp'
+      ? state.onlineRole
+      : 'player';
+  const humanTeam = humanSide === 'enemy' ? state.enemy : state.player;
+  const humanFirefightPloys = humanTeam.roster.ploys.filter(
+    (p) => p.type === 'firefight'
+  );
+  const humanActiveAllPloys = humanTeam.roster.ploys.filter((p) =>
+    humanTeam.activePloys.includes(p.id)
+  );
+
   const canParryWith = (die: RolledDie, isAtkSide: boolean): boolean => {
     const oppPool = isAtkSide ? duel.defenderPool : duel.attackerPool;
     if (oppPool.length === 0) return false;
@@ -438,7 +515,16 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
         <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
           <span className="kt-rivet-dot" />
           <span>⚔️ 近战交替拼刀 · FIGHT DUEL</span>
-          <span className="kt-rivet-dot" />
+          {onToggleFastDice && (
+            <button
+              type="button"
+              className={`fast-dice-toggle-pill ${state.fastDiceMode ? 'on' : ''}`}
+              onClick={onToggleFastDice}
+              title="开启后锁定目标即一步同投主攻与迎战双骰池，直接进入劈砍格挡"
+            >
+              {state.fastDiceMode ? '⚡ 快投拼刀: 开' : '🎲 标准分步投骰'}
+            </button>
+          )}
         </div>
 
         <div className="combat-step-stepper">
@@ -455,6 +541,38 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
             ④ 劈砍格挡
           </span>
         </div>
+
+        {/* Inline Multi-Ploy Quick Cast Bar inside Melee Modal */}
+        {onQuickActivatePloy &&
+          (duel.stage === 'confirm_target' || duel.stage === 'roll_defender') && (
+            <div className="combat-inline-ploy-bar">
+              <span className="combat-ploy-bar-label">
+                🏳️ 团策叠加 ({humanTeam.cp} CP)：
+              </span>
+              {humanActiveAllPloys.map((ap) => (
+                <span key={ap.id} className="combat-ploy-active-chip">
+                  ✅ {ap.name}
+                </span>
+              ))}
+              {humanFirefightPloys
+                .filter((fp) => !humanTeam.activePloys.includes(fp.id))
+                .map((fp) => (
+                  <button
+                    key={fp.id}
+                    type="button"
+                    className="combat-ploy-cast-chip"
+                    disabled={humanTeam.cp < fp.cpCost}
+                    title={fp.description}
+                    onClick={() => {
+                      sfx.playStormOrBuff();
+                      onQuickActivatePloy(fp);
+                    }}
+                  >
+                    + 发动【{fp.name}】({fp.cpCost}CP)
+                  </button>
+                ))}
+            </div>
+          )}
 
         {/* Fighters + Live Duel HP */}
         <div className="combat-vs-row">

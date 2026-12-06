@@ -21,6 +21,67 @@ export const PloysModal: React.FC<PloysModalProps> = ({
       ? state.enemy
       : state.player;
 
+  const strategyPloys = currentTeam.roster.ploys.filter((p) => p.type === 'strategy');
+  const firefightPloys = currentTeam.roster.ploys.filter((p) => p.type === 'firefight');
+  const activePloyCards = currentTeam.roster.ploys.filter((p) =>
+    currentTeam.activePloys.includes(p.id)
+  );
+
+  const renderPloyCard = (p: PloyCard) => {
+    const alreadyActive = currentTeam.activePloys.includes(p.id);
+    const isStrat = p.type === 'strategy';
+    const canToggleRefund = isStrat && alreadyActive && state.phase === 'strategy';
+    const wrongPhase =
+      (isStrat && state.phase !== 'strategy') ||
+      (!isStrat && state.phase !== 'firefight');
+    const canCastNew = !alreadyActive && !wrongPhase && currentTeam.cp >= p.cpCost;
+    const btnEnabled = canToggleRefund || canCastNew;
+
+    let btnLabel = `发动 (${p.cpCost} CP)`;
+    if (canToggleRefund) {
+      btnLabel = `↩ 撤回 (+${p.cpCost} CP)`;
+    } else if (alreadyActive) {
+      btnLabel = '✅ 本轮生效中';
+    } else if (wrongPhase) {
+      btnLabel = isStrat ? '仅战略阶段可用' : `交火阶段可用 (${p.cpCost} CP)`;
+    } else if (currentTeam.cp < p.cpCost) {
+      btnLabel = `CP 不足 (${p.cpCost} CP)`;
+    } else {
+      btnLabel = `+ 叠加发动 (${p.cpCost} CP)`;
+    }
+
+    return (
+      <div
+        key={p.id}
+        className={`ploy-card-item ${alreadyActive ? 'ploy-active' : ''}`}
+      >
+        <div className="ploy-card-top">
+          <div>
+            <span
+              className={`ploy-type-badge ${
+                isStrat ? 'strat' : 'firefight'
+              }`}
+            >
+              {isStrat ? '战略团策' : '交火团策'}
+            </span>
+            <strong className="ploy-name">{p.name}</strong>
+            <span className="ploy-en">{p.nameEn}</span>
+          </div>
+          <button
+            type="button"
+            className={`ploy-cast-btn ${alreadyActive ? 'active' : ''}`}
+            disabled={!btnEnabled}
+            onClick={() => onActivatePloy(p)}
+          >
+            {btnLabel}
+          </button>
+        </div>
+        <p className="ploy-desc">{p.description}</p>
+        <div className="kt-coach-note">📖 {p.tabletopNote}</div>
+      </div>
+    );
+  };
+
   return (
     <div className="kt-modal-backdrop" onClick={onClose}>
       <div
@@ -34,8 +95,37 @@ export const PloysModal: React.FC<PloysModalProps> = ({
         </button>
         <div className="kt-crimson-banner">
           <span className="kt-rivet-dot" />
-          <span>🏳️ 阵营团策手牌 · PLOYS ({currentTeam.cp} CP)</span>
+          <span>🏳️ 阵营团策手牌 · PLOYS (可用 {currentTeam.cp} CP)</span>
           <span className="kt-rivet-dot" />
+        </div>
+
+        {/* CP Economy & Multi-Ploy Combo Status Banner */}
+        <div className="ploy-cp-economy-bar">
+          <div className="ploy-cp-economy-row">
+            <span>
+              ⚡ 当前持有：<strong>{currentTeam.cp} CP</strong>
+            </span>
+            <span className="ploy-cp-gain-pill">
+              本轮补给：{currentTeam.lastCpGainReason || `+${currentTeam.lastCpGain ?? 1} CP`}
+            </span>
+          </div>
+          <div className="ploy-multi-rule-hint">
+            💡 <strong>多团策叠加规则：</strong>同一转折点内只要 CP 充足，可<strong>同时叠加发动多个不同的团策</strong>（同名团策每轮限 1 次；战略阶段点击已选战略团策可撤回并返还 CP）！
+          </div>
+          <div className="ploy-active-stack-row">
+            <span className="ploy-stack-label">
+              🔥 本轮已叠加生效 ({activePloyCards.length})：
+            </span>
+            {activePloyCards.length === 0 ? (
+              <span className="ploy-stack-empty">暂未发动团策</span>
+            ) : (
+              activePloyCards.map((ap) => (
+                <span key={ap.id} className="ploy-stack-chip">
+                  ✅ {ap.name}
+                </span>
+              ))
+            )}
+          </div>
         </div>
 
         <div className="ploy-faction-box">
@@ -73,46 +163,26 @@ export const PloysModal: React.FC<PloysModalProps> = ({
           </div>
         )}
 
-        {/* Ploy Cards */}
-        <div className="ploy-cards-list">
-          {currentTeam.roster.ploys.map((p) => {
-            const alreadyActive = currentTeam.activePloys.includes(p.id);
-            const canAfford = currentTeam.cp >= p.cpCost && !alreadyActive;
-            return (
-              <div
-                key={p.id}
-                className={`ploy-card-item ${alreadyActive ? 'ploy-active' : ''}`}
-              >
-                <div className="ploy-card-top">
-                  <div>
-                    <span
-                      className={`ploy-type-badge ${
-                        p.type === 'strategy' ? 'strat' : 'firefight'
-                      }`}
-                    >
-                      {p.type === 'strategy' ? '战略团策' : '交火团策'}
-                    </span>
-                    <strong className="ploy-name">{p.name}</strong>
-                    <span className="ploy-en">{p.nameEn}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`ploy-cast-btn ${alreadyActive ? 'active' : ''}`}
-                    disabled={!canAfford}
-                    onClick={() => onActivatePloy(p)}
-                  >
-                    {alreadyActive ? '本轮生效中' : `发动 (${p.cpCost} CP)`}
-                  </button>
-                </div>
-                <p className="ploy-desc">{p.description}</p>
-                <div className="kt-coach-note">📖 {p.tabletopNote}</div>
-              </div>
-            );
-          })}
+        {/* Strategy Ploys Section */}
+        <div className="ploy-section-head">
+          <span>🏴 战略阶段团策（本轮全局光环 · 战略阶段可多选开关）</span>
+          <span className="ploy-phase-pill">
+            {state.phase === 'strategy' ? '🟢 当前可多选/撤回' : '🔒 战略阶段已锁定'}
+          </span>
         </div>
+        <div className="ploy-cards-list">{strategyPloys.map(renderPloyCard)}</div>
+
+        {/* Firefight Ploys Section */}
+        <div className="ploy-section-head" style={{ marginTop: 10 }}>
+          <span>⚔️ 交火阶段团策（战术即时爆发 · 可在交火或战斗弹窗叠加）</span>
+          <span className="ploy-phase-pill">
+            {state.phase === 'firefight' ? '🟢 当前可随时叠加' : '⏳ 进入交火后可用'}
+          </span>
+        </div>
+        <div className="ploy-cards-list">{firefightPloys.map(renderPloyCard)}</div>
 
         <button className="kt-yellow-cta" onClick={onClose}>
-          <span>返回战场</span>
+          <span>完成配置 · 返回战场</span>
         </button>
       </div>
     </div>

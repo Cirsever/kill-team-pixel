@@ -2,6 +2,7 @@ import type {
   BaseSize,
   BattlefieldZoneToken,
   EquipmentId,
+  FloorLevel,
   KillzoneMap,
   MovePreview,
   ObjectiveMarker,
@@ -124,14 +125,80 @@ export function segmentIntersectsRect(
   return { hits: t0 <= t1, enterT: t0, exitT: t1 };
 }
 
-export function isOperativeOnVantage(op: OperativeInstance, killzone: KillzoneMap): boolean {
-  return isPointOnVantage(op.x, op.y, killzone);
+export function getVantageBuildingAt(
+  x: number,
+  y: number,
+  killzone: KillzoneMap
+): TerrainFeature | null {
+  return (
+    killzone.terrains.find(
+      (t) =>
+        t.trait === 'vantage' &&
+        isPointInsideRect(x, y, t.x, t.y, t.width, t.height, -0.08)
+    ) ?? null
+  );
 }
 
 export function isPointOnVantage(x: number, y: number, killzone: KillzoneMap): boolean {
-  return killzone.terrains.some(
-    (t) => t.trait === 'vantage' && isPointInsideRect(x, y, t.x, t.y, t.width, t.height, -0.1)
+  return Boolean(getVantageBuildingAt(x, y, killzone));
+}
+
+/**
+ * True when operative is on the 2F Upper Vantage Deck of a building.
+ * If op.elevation === 1 inside a two-story building, they are on 1F Ground Interior (NOT on Vantage)!
+ */
+export function isOperativeOnVantage(
+  op: OperativeInstance,
+  killzone: KillzoneMap
+): boolean {
+  if (!isPointOnVantage(op.x, op.y, killzone)) return false;
+  return op.elevation !== 1;
+}
+
+export function getOperativeFloor(
+  op: OperativeInstance,
+  killzone: KillzoneMap
+): FloorLevel {
+  return isOperativeOnVantage(op, killzone) ? 2 : 1;
+}
+
+export function describeUnderfootSpot(
+  x: number,
+  y: number,
+  floor: FloorLevel,
+  baseSize: BaseSize,
+  killzone: KillzoneMap
+): string {
+  const parts: string[] = [];
+  const bld = getVantageBuildingAt(x, y, killzone);
+  if (bld) {
+    parts.push(
+      floor === 2
+        ? `▲2F ${bld.floor2Name?.replace(/^2F\s*/, '') || `${bld.name}二层`}`
+        : `🏠1F ${bld.floor1Name?.replace(/^1F\s*/, '') || `${bld.name}一层室内`}`
+    );
+  } else {
+    parts.push('1F 地面层');
+  }
+
+  const r = getBaseRadiusInches(baseSize);
+  const nearObj = killzone.objectives.find(
+    (obj) => distPoints(x, y, obj.x, obj.y) - r <= 1.55
   );
+  if (nearObj) {
+    parts.push(`🚩控点[${nearObj.id}]`);
+  }
+
+  const nearCover = killzone.terrains.find(
+    (t) =>
+      (t.trait === 'heavy' || t.trait === 'light') &&
+      pointToRectDist(x, y, t.x, t.y, t.width, t.height) - r <= 1.05
+  );
+  if (nearCover) {
+    parts.push(nearCover.trait === 'heavy' ? '🧱重掩体旁' : '🛡️轻掩体旁');
+  }
+
+  return parts.join(' · ');
 }
 
 export function isPointInStorm(
@@ -170,12 +237,27 @@ export function isPointInContagion(
   );
 }
 
+export function areOperativesOnSameFloor(
+  a: OperativeInstance,
+  b: OperativeInstance
+): boolean {
+  // When explicit elevation is set on either operative inside a building, 1F and 2F are vertically separated (>2" height)!
+  if (a.elevation !== undefined || b.elevation !== undefined) {
+    return (a.elevation ?? 1) === (b.elevation ?? 1);
+  }
+  return true;
+}
+
 export function getEnemiesInControlRange(
   op: OperativeInstance,
   allOperatives: OperativeInstance[]
 ): OperativeInstance[] {
   return allOperatives.filter(
-    (other) => other.hp > 0 && other.side !== op.side && edgeDistance(op, other) <= 1.05
+    (other) =>
+      other.hp > 0 &&
+      other.side !== op.side &&
+      areOperativesOnSameFloor(op, other) &&
+      edgeDistance(op, other) <= 1.05
   );
 }
 
@@ -199,7 +281,8 @@ export function isValidStandingSpot(
   mover: OperativeInstance,
   killzone: KillzoneMap,
   allOperatives: OperativeInstance[],
-  allowEngagementRange: boolean
+  allowEngagementRange: boolean,
+  destElevation?: FloorLevel
 ): { ok: boolean; reason?: string } {
   const r = getBaseRadiusInches(mover.template.baseSize);
   if (
@@ -220,17 +303,24 @@ export function isValidStandingSpot(
     }
   }
 
+  const targetFloor: FloorLevel =
+    destElevation ?? (isPointOnVantage(x, y, killzone) ? mover.elevation ?? 2 : 1);
+
   for (const other of allOperatives) {
     if (other.uid === mover.uid || other.hp <= 0) continue;
+    const otherFloor = getOperativeFloor(other, killzone);
+    // Operatives on 1F interior vs 2F upper roof do NOT block each other's base or engage through the ceiling!
+    if (otherFloor !== targetFloor) continue;
+
     const otherR = getBaseRadiusInches(other.template.baseSize);
     const cDist = distPoints(x, y, other.x, other.y);
     if (cDist < r + otherR - 0.05) {
-      return { ok: false, reason: '底盘不可与其他特工重叠' };
+      return { ok: false, reason: '同楼层底盘不可与其他特工重叠' };
     }
     if (!allowEngagementRange && other.side !== mover.side && cDist - r - otherR < 1.0) {
       return {
         ok: false,
-        reason: '落点位于敌军 1" 控制范围内（近战需使用【冲锋】）',
+        reason: '落点位于同层敌军 1" 控制范围内（近战需使用【冲锋】）',
       };
     }
   }
@@ -433,7 +523,8 @@ export function computeFreeMovePreview(
   allOperatives: OperativeInstance[],
   zoneTokens: BattlefieldZoneToken[],
   extraMoveInches = 0,
-  teamEquipment: EquipmentId[] = []
+  teamEquipment: EquipmentId[] = [],
+  desiredFloor: FloorLevel = 2
 ): MovePreview {
   let destX = rawDestX;
   let destY = rawDestY;
@@ -441,6 +532,13 @@ export function computeFreeMovePreview(
     const moverR = getBaseRadiusInches(mover.template.baseSize);
     for (const other of allOperatives) {
       if (other.hp <= 0 || other.side === mover.side) continue;
+      const otherFloor = getOperativeFloor(other, killzone);
+      const bldUnderOther = getVantageBuildingAt(other.x, other.y, killzone);
+      // When charging an enemy inside a 2-story building, automatically match the enemy's floor!
+      const effectiveFloor = bldUnderOther ? otherFloor : 1;
+      if (bldUnderOther && desiredFloor !== effectiveFloor) {
+        desiredFloor = effectiveFloor;
+      }
       const otherR = getBaseRadiusInches(other.template.baseSize);
       const d = distPoints(destX, destY, other.x, other.y);
       const minContact = moverR + otherR + 0.12;
@@ -459,6 +557,15 @@ export function computeFreeMovePreview(
     destX = snapped.x;
     destY = snapped.y;
   }
+
+  const destBuilding = getVantageBuildingAt(destX, destY, killzone);
+  const destElevation: FloorLevel = destBuilding ? desiredFloor : 1;
+  const endOnVantage = Boolean(destBuilding) && destElevation === 2;
+  const buildingNameAtDest = destBuilding
+    ? destElevation === 2
+      ? destBuilding.floor2Name || `${destBuilding.name} (2F▲)`
+      : destBuilding.floor1Name || `${destBuilding.name} (1F)`
+    : undefined;
 
   // KT3E Counteract move cap is 2.0"!
   const maxInches = mover.isCounteracting
@@ -483,6 +590,9 @@ export function computeFreeMovePreview(
         valid: false,
         destX,
         destY,
+        destElevation,
+        isTwoStoryBuildingAtDest: Boolean(destBuilding),
+        buildingNameAtDest,
         waypoints: [
           { x: mover.x, y: mover.y },
           { x: destX, y: destY },
@@ -491,7 +601,7 @@ export function computeFreeMovePreview(
         climbPenaltyInches: 0,
         maxInches,
         inCoverFromEnemies: 0,
-        onVantage: isPointOnVantage(destX, destY, killzone),
+        onVantage: endOnVantage,
         inStorm: inStormAtDest,
         contestedObjectives: [],
         reasonIfInvalid:
@@ -509,6 +619,9 @@ export function computeFreeMovePreview(
       valid: false,
       destX,
       destY,
+      destElevation,
+      isTwoStoryBuildingAtDest: Boolean(destBuilding),
+      buildingNameAtDest,
       waypoints: [
         { x: mover.x, y: mover.y },
         { x: destX, y: destY },
@@ -530,13 +643,17 @@ export function computeFreeMovePreview(
     mover,
     killzone,
     allOperatives,
-    mode === 'charge'
+    mode === 'charge',
+    destElevation
   );
   if (!spotCheck.ok) {
     return {
       valid: false,
       destX,
       destY,
+      destElevation,
+      isTwoStoryBuildingAtDest: Boolean(destBuilding),
+      buildingNameAtDest,
       waypoints: [
         { x: mover.x, y: mover.y },
         { x: destX, y: destY },
@@ -545,7 +662,7 @@ export function computeFreeMovePreview(
       climbPenaltyInches: 0,
       maxInches,
       inCoverFromEnemies: 0,
-      onVantage: isPointOnVantage(destX, destY, killzone),
+      onVantage: endOnVantage,
       inStorm: inStormAtDest,
       contestedObjectives: [],
       reasonIfInvalid: spotCheck.reason,
@@ -553,13 +670,21 @@ export function computeFreeMovePreview(
   }
 
   if (mode === 'charge') {
-    const fakeMover: OperativeInstance = { ...mover, x: destX, y: destY };
+    const fakeMover: OperativeInstance = {
+      ...mover,
+      x: destX,
+      y: destY,
+      elevation: destElevation,
+    };
     const engagedAtEnd = getEnemiesInControlRange(fakeMover, allOperatives);
     if (engagedAtEnd.length === 0) {
       return {
         valid: false,
         destX,
         destY,
+        destElevation,
+        isTwoStoryBuildingAtDest: Boolean(destBuilding),
+        buildingNameAtDest,
         waypoints: [
           { x: mover.x, y: mover.y },
           { x: destX, y: destY },
@@ -568,10 +693,10 @@ export function computeFreeMovePreview(
         climbPenaltyInches: 0,
         maxInches,
         inCoverFromEnemies: 0,
-        onVantage: isPointOnVantage(destX, destY, killzone),
+        onVantage: endOnVantage,
         inStorm: inStormAtDest,
         contestedObjectives: [],
-        reasonIfInvalid: '冲锋落点必须进入至少一名敌方特工的 1" 控制圈内！',
+        reasonIfInvalid: '冲锋落点必须进入至少一名同楼层敌方特工的 1" 控制圈内！',
       };
     }
   }
@@ -593,6 +718,9 @@ export function computeFreeMovePreview(
       valid: false,
       destX,
       destY,
+      destElevation,
+      isTwoStoryBuildingAtDest: Boolean(destBuilding),
+      buildingNameAtDest,
       waypoints: [
         { x: mover.x, y: mover.y },
         { x: destX, y: destY },
@@ -601,7 +729,7 @@ export function computeFreeMovePreview(
       climbPenaltyInches: 0,
       maxInches,
       inCoverFromEnemies: 0,
-      onVantage: isPointOnVantage(destX, destY, killzone),
+      onVantage: endOnVantage,
       inStorm: inStormAtDest,
       contestedObjectives: [],
       reasonIfInvalid: '路线被舱壁或重型障碍阻断（太空废船可消耗1AP打开舱门）',
@@ -632,14 +760,17 @@ export function computeFreeMovePreview(
     }
   }
 
-  const startOnVantage = isPointOnVantage(mover.x, mover.y, killzone);
-  const endOnVantage = isPointOnVantage(destX, destY, killzone);
-  const hasClimbingGear = teamEquipment.includes('eq_climbing_rope');
+  const startFloor = getOperativeFloor(mover, killzone);
+  const hasClimbingGear =
+    teamEquipment.includes('eq_climbing_rope') ||
+    Boolean(mover.personalGearIds?.includes('ork_grapnel')) ||
+    Boolean(mover.personalGearIds?.includes('adm_sicarian_greaves'));
   const hasOptimisedGait = mover.template.passives.some((p) => p.id === 'optimised_gait');
 
   let climbPenalty = 0;
   if (!hasClimbingGear) {
-    if (!startOnVantage && endOnVantage) {
+    // Climbing from 1F up to 2F Vantage costs +1.5" vertical distance; entering 1F costs 0"!
+    if (startFloor === 1 && destElevation === 2 && Boolean(destBuilding)) {
       climbPenalty += hasOptimisedGait ? 0.5 : 1.5;
     }
     if (crossesLight) {
@@ -650,7 +781,12 @@ export function computeFreeMovePreview(
   const totalInches = Math.round((horizontalDist + climbPenalty) * 10) / 10;
   const valid = totalInches <= maxInches + 0.05;
 
-  const fakeAtDest: OperativeInstance = { ...mover, x: destX, y: destY };
+  const fakeAtDest: OperativeInstance = {
+    ...mover,
+    x: destX,
+    y: destY,
+    elevation: destElevation,
+  };
   let coverCount = 0;
   for (const enemy of allOperatives) {
     if (enemy.hp <= 0 || enemy.side === mover.side) continue;
@@ -659,14 +795,20 @@ export function computeFreeMovePreview(
   }
 
   const r = getBaseRadiusInches(mover.template.baseSize);
-  const contestedObjectives = killzone.objectives
-    .filter((obj) => distPoints(destX, destY, obj.x, obj.y) - r <= 1.5)
-    .map((obj) => obj.id);
+  const contestedObjectives =
+    destElevation === 1
+      ? killzone.objectives
+          .filter((obj) => distPoints(destX, destY, obj.x, obj.y) - r <= 1.5)
+          .map((obj) => obj.id)
+      : [];
 
   return {
     valid,
     destX,
     destY,
+    destElevation,
+    isTwoStoryBuildingAtDest: Boolean(destBuilding),
+    buildingNameAtDest,
     waypoints: path,
     totalInches,
     climbPenaltyInches: climbPenalty,
@@ -1021,7 +1163,7 @@ export function getObjectiveControlInfo(
   let enemyApl = 0;
 
   for (const op of operatives) {
-    if (op.hp <= 0) continue;
+    if (op.hp <= 0 || op.elevation === 2) continue;
     const d = distPoints(op.x, op.y, obj.x, obj.y) - getBaseRadiusInches(op.template.baseSize);
     if (d <= 1.55) {
       if (op.side === 'player') playerApl += getEffectiveAplForControl(op);

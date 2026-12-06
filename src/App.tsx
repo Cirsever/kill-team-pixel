@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   EquipmentId,
+  FloorLevel,
+  FloorViewMode,
   GameState,
   MovePreview,
   OrderState,
@@ -9,6 +11,7 @@ import type {
   TeamSide,
 } from './types/game';
 import {
+  activateOrTogglePloy,
   advanceTurnAfterActivation,
   applyDamageToOperative,
   checkTriggersAfterMoveOrDoor,
@@ -31,6 +34,7 @@ import {
   resolvePostActionLifecycle,
   rollInitiativeDice,
   setTeamDeploymentOrder,
+  switchOperativeBuildingFloor,
   toggleHatchwayDoor,
 } from './engine/gameLogic';
 import {
@@ -53,6 +57,7 @@ import {
   getEnemiesInControlRange,
   getNearbyClosedOrOpenDoor,
   getObjectiveControlInfo,
+  getOperativeFloor,
   isPointInStorm,
 } from './engine/geometry';
 import { sfx } from './engine/sfx';
@@ -84,6 +89,13 @@ import {
 import { getOperativeDataUrl } from './renderer/pixelSprites';
 import './index.css';
 
+function formatClockMmSs(totalSeconds: number): string {
+  const clean = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clean / 60);
+  const secs = clean % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [showPloys, setShowPloys] = useState(false);
@@ -95,10 +107,11 @@ export function App() {
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
 
-  // Chess / Go Competitive Match State: Undo Stack, Byo-yomi Clock, Quick Chat, Puzzle Hint & ELO Settlement
+  // Chess / Go Competitive Match State: Undo Stack, 3-Stage Byo-yomi Clock, Quick Chat, Puzzle Hint & ELO Settlement
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [undosRemaining, setUndosRemaining] = useState<number>(2);
-  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(0);
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(60);
+  const stepSecondsRef = useRef<number>(60);
   const [showQuickChat, setShowQuickChat] = useState<boolean>(false);
   const [showPuzzleHint, setShowPuzzleHint] = useState<boolean>(false);
   const [eloDeltaSummary, setEloDeltaSummary] = useState<{
@@ -207,60 +220,125 @@ export function App() {
     return () => clearTimeout(t);
   }, [gameState?.chatBubble]);
 
-  // Tick & Reset 1s Byo-yomi Step Clock in Firefight Phase
-  const clockLimit = gameState?.turnClockSeconds ?? 0;
+  // 3-Stage Chess/Go Clock Engine: Step Time (60s/90s) -> Reserve Bank (180s/300s) -> Mandatory 10s Blitz!
+  const clockEnabled =
+    gameState?.clockConfig?.enabled ?? (gameState?.turnClockSeconds ?? 0) > 0;
+  const clockStepSec =
+    gameState?.clockConfig?.stepSeconds ?? gameState?.turnClockSeconds ?? 60;
+  const clockReserveSec = gameState?.clockConfig?.reserveSeconds ?? 180;
+  const clockBlitzSec = gameState?.clockConfig?.blitzSeconds ?? 10;
+  const clockCfg = {
+    enabled: clockEnabled,
+    stepSeconds: clockStepSec,
+    reserveSeconds: clockReserveSec,
+    blitzSeconds: clockBlitzSec,
+  };
   const clockActive =
     Boolean(gameState) &&
     gameState?.screen === 'battle' &&
     gameState?.phase === 'firefight' &&
-    clockLimit > 0 &&
+    clockEnabled &&
+    clockStepSec > 0 &&
     !gameState?.shootingModal &&
-    !gameState?.meleeModal;
+    !gameState?.meleeModal &&
+    !(gameState?.mode === 'pve' && gameState?.activeTurnSide === 'enemy');
+
   const clockTurnKey = `${gameState?.turningPoint ?? 0}_${
     gameState?.activeTurnSide ?? ''
-  }_${gameState?.selectedOperativeId ?? ''}`;
+  }_${gameState?.selectedOperativeId ?? ''}_${
+    gameState?.isCounteractWindow ? 'c' : 'n'
+  }`;
+
+  // Reset step clock at the start of each operative's turn (full stepSeconds if reserve > 0, else 10s Blitz!)
+  useEffect(() => {
+    if (!gameState || !clockEnabled) return;
+    const sideReserve =
+      gameState.activeTurnSide === 'enemy'
+        ? gameState.enemyReserveSeconds ?? clockReserveSec
+        : gameState.playerReserveSeconds ?? clockReserveSec;
+    const initialStep = sideReserve > 0 ? clockStepSec : clockBlitzSec;
+    stepSecondsRef.current = initialStep;
+    const t = setTimeout(() => setTurnSecondsLeft(initialStep), 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clockTurnKey, clockEnabled, clockStepSec, clockBlitzSec]);
 
   useEffect(() => {
     if (!clockActive) return;
-    let remaining = clockLimit;
-    const initTimer = setTimeout(() => setTurnSecondsLeft(clockLimit), 0);
     const timer = setInterval(() => {
-      remaining -= 1;
-      if (remaining <= 0) {
-        remaining = clockLimit;
-        setTurnSecondsLeft(clockLimit);
-        setGameState((prev) => {
-          if (
-            !prev ||
-            prev.screen !== 'battle' ||
-            prev.phase !== 'firefight' ||
-            !prev.selectedOperativeId ||
-            (prev.mode === 'pve' && prev.activeTurnSide !== 'player')
-          ) {
-            return prev;
-          }
-          const next = advanceTurnAfterActivation(
-            prev,
-            prev.selectedOperativeId,
-            prev.isCounteractWindow
-          );
+      if (stepSecondsRef.current > 1) {
+        stepSecondsRef.current -= 1;
+        setTurnSecondsLeft(stepSecondsRef.current);
+        return;
+      }
+
+      // Step time has reached 0 -> check Reserve Time Pool or enforce 10s Blitz timeout!
+      setGameState((prev) => {
+        if (
+          !prev ||
+          prev.screen !== 'battle' ||
+          prev.phase !== 'firefight' ||
+          !prev.selectedOperativeId ||
+          (prev.mode === 'pve' && prev.activeTurnSide !== 'player')
+        ) {
+          return prev;
+        }
+        const resDefault = prev.clockConfig?.reserveSeconds ?? clockReserveSec;
+        const blitzDefault = prev.clockConfig?.blitzSeconds ?? clockBlitzSec;
+        const isEnemy = prev.activeTurnSide === 'enemy';
+        const curReserve = isEnemy
+          ? prev.enemyReserveSeconds ?? resDefault
+          : prev.playerReserveSeconds ?? resDefault;
+
+        // Case A: Step clock just hit 0 while Reserve > 0 -> transition smoothly into Reserve countdown!
+        if (stepSecondsRef.current === 1 && curReserve > 0) {
+          stepSecondsRef.current = 0;
+          setTurnSecondsLeft(0);
+          return prev;
+        }
+
+        // Case B: Already at 0 step time and burning Reserve Time!
+        if (curReserve > 1) {
+          const nextRes = curReserve - 1;
+          return isEnemy
+            ? { ...prev, enemyReserveSeconds: nextRes }
+            : { ...prev, playerReserveSeconds: nextRes };
+        }
+
+        // Case C: Last second of Reserve Time just burned out -> immediately enter 10s Blitz mode!
+        if (curReserve === 1) {
+          stepSecondsRef.current = blitzDefault;
+          setTurnSecondsLeft(blitzDefault);
           return {
-            ...next,
+            ...prev,
+            playerReserveSeconds: isEnemy ? prev.playerReserveSeconds : 0,
+            enemyReserveSeconds: isEnemy ? 0 : prev.enemyReserveSeconds,
             battleLog: [
-              ...next.battleLog,
-              '⏰ 步时读秒耗尽，当前特工自动待命轮换下一手！',
+              ...prev.battleLog,
+              `⚡ ${isEnemy ? '红方' : '蓝方'}备用时间已耗尽！正式进入每步 ${blitzDefault} 秒快棋读秒阶段！`,
             ].slice(-40),
           };
-        });
-      } else {
-        setTurnSecondsLeft(remaining);
-      }
+        }
+
+        // Case D: Reserve is already 0 AND 10s Blitz countdown just hit 0 -> Auto-pass current operative!
+        stepSecondsRef.current = blitzDefault;
+        setTurnSecondsLeft(blitzDefault);
+        const next = advanceTurnAfterActivation(
+          prev,
+          prev.selectedOperativeId,
+          prev.isCounteractWindow
+        );
+        return {
+          ...next,
+          battleLog: [
+            ...next.battleLog,
+            `⏰ ${blitzDefault}秒快棋读秒超时，当前特工自动待命轮换下一手！`,
+          ].slice(-40),
+        };
+      });
     }, 1000);
-    return () => {
-      clearTimeout(initTimer);
-      clearInterval(timer);
-    };
-  }, [clockActive, clockLimit, clockTurnKey]);
+    return () => clearInterval(timer);
+  }, [clockActive, clockReserveSec, clockBlitzSec]);
 
   // Record Commander ELO / Puzzle Clear exactly once when entering Game Over
   useEffect(() => {
@@ -576,6 +654,12 @@ export function App() {
           : mode === 'fall_back'
           ? '战术撤退'
           : '机动移动';
+      const fromFloor = getOperativeFloor(op, prev.killzone);
+      const floorLogNote = preview.isTwoStoryBuildingAtDest
+        ? preview.destElevation === 2
+          ? ' (攀上▲2F二层高台)'
+          : ' (进入🏠1F一层室内)'
+        : '';
 
       let nextState: GameState = markTutorialStep(prev, 1);
       nextState = {
@@ -584,12 +668,16 @@ export function App() {
         actionMode: mode === 'charge' ? 'fight' : 'idle',
         lastMoveTrace: {
           side: op.side,
+          opUid: op.uid,
           opName: op.template.shortName,
           fromX: op.x,
           fromY: op.y,
           toX: preview.destX,
           toY: preview.destY,
+          fromFloor,
+          toFloor: preview.destElevation,
           actionLabel: actionName,
+          movedAt: Date.now(),
         },
         operatives: nextState.operatives.map((o) =>
           o.uid === op.uid
@@ -597,6 +685,7 @@ export function App() {
                 ...o,
                 x: preview.destX,
                 y: preview.destY,
+                elevation: preview.destElevation,
                 ap: o.ap - apCost,
                 onGuard: false,
                 facing,
@@ -614,9 +703,9 @@ export function App() {
         ),
         battleLog: [
           ...nextState.battleLog,
-          `🥾【${op.template.shortName}】${actionName} ${preview.totalInches}"${
-            preview.onVantage ? ' (登上制高点)' : ''
-          }${preview.inStorm ? ' (踏入6"风暴圈)' : ''}。`,
+          `🥾【${op.template.shortName}】${actionName} ${preview.totalInches}"${floorLogNote}${
+            preview.inStorm ? ' (踏入6"风暴圈)' : ''
+          }。`,
         ],
       };
 
@@ -697,22 +786,54 @@ export function App() {
         ? shooter.order
         : 'engage';
 
+      const updatedOps = prev.operatives.map((o) =>
+        o.uid === shooter.uid
+          ? {
+              ...o,
+              ap: o.ap - seq.apCost,
+              order: nextOrder,
+              orderDeclaredThisActivation: true,
+              shootCountThisActivation: o.shootCountThisActivation + 1,
+              facing: (defender.x >= shooter.x ? 'right' : 'left') as 'left' | 'right',
+            }
+          : o
+      );
+
+      if (prev.fastDiceMode) {
+        sfx.playDiceClatter(seq.expectedAttackDice + seq.expectedDefenseDice);
+        const updatedShooter = updatedOps.find((o) => o.uid === shooter.uid)!;
+        const atkTeam = shooter.side === 'player' ? prev.player : prev.enemy;
+        const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+        const atkRolled = executeShootingAttackRoll(
+          { ...seq, stage: 'roll_attack' },
+          updatedShooter,
+          defender,
+          atkTeam,
+          defTeam,
+          updatedOps,
+          prev.zoneTokens
+        );
+        const defSettled = executeShootingDefenseRoll(
+          atkRolled,
+          defender,
+          atkTeam,
+          defTeam,
+          prev.zoneTokens
+        );
+        return {
+          ...prev,
+          stateVersion: prev.stateVersion + 1,
+          actionMode: 'idle',
+          operatives: updatedOps,
+          shootingModal: defSettled,
+        };
+      }
+
       return {
         ...prev,
         stateVersion: prev.stateVersion + 1,
         actionMode: 'idle',
-        operatives: prev.operatives.map((o) =>
-          o.uid === shooter.uid
-            ? {
-                ...o,
-                ap: o.ap - seq.apCost,
-                order: nextOrder,
-                orderDeclaredThisActivation: true,
-                shootCountThisActivation: o.shootCountThisActivation + 1,
-                facing: defender.x >= shooter.x ? 'right' : 'left',
-              }
-            : o
-        ),
+        operatives: updatedOps,
         shootingModal: {
           ...seq,
           stage: 'roll_attack',
@@ -1058,21 +1179,55 @@ export function App() {
         return { ...prev, meleeModal: null };
       }
 
+      const updatedOps = prev.operatives.map((o) =>
+        o.uid === attacker.uid
+          ? {
+              ...o,
+              ap: o.ap - 1,
+              order: 'engage' as const,
+              fightCountThisActivation: o.fightCountThisActivation + 1,
+              facing: (defender.x >= attacker.x ? 'right' : 'left') as 'left' | 'right',
+            }
+          : o
+      );
+
+      if (prev.fastDiceMode) {
+        sfx.playDiceClatter(duel.atkExpectedDice + duel.defExpectedDice);
+        const updatedAttacker = updatedOps.find((o) => o.uid === attacker.uid)!;
+        const atkTeam = attacker.side === 'player' ? prev.player : prev.enemy;
+        const defTeam = defender.side === 'player' ? prev.player : prev.enemy;
+        const atkRolled = executeMeleeAttackerRoll(
+          { ...duel, stage: 'roll_attacker' },
+          updatedAttacker,
+          defender,
+          atkTeam,
+          defTeam,
+          updatedOps,
+          prev.zoneTokens
+        );
+        const defRolled = executeMeleeDefenderRoll(
+          atkRolled,
+          updatedAttacker,
+          defender,
+          atkTeam,
+          defTeam,
+          updatedOps,
+          prev.zoneTokens
+        );
+        return {
+          ...prev,
+          stateVersion: prev.stateVersion + 1,
+          actionMode: 'idle',
+          operatives: updatedOps,
+          meleeModal: defRolled,
+        };
+      }
+
       return {
         ...prev,
         stateVersion: prev.stateVersion + 1,
         actionMode: 'idle',
-        operatives: prev.operatives.map((o) =>
-          o.uid === attacker.uid
-            ? {
-                ...o,
-                ap: o.ap - 1,
-                order: 'engage',
-                fightCountThisActivation: o.fightCountThisActivation + 1,
-                facing: defender.x >= attacker.x ? 'right' : 'left',
-              }
-            : o
-        ),
+        operatives: updatedOps,
         meleeModal: {
           ...duel,
           stage: 'roll_attacker',
@@ -1243,59 +1398,58 @@ export function App() {
     sfx.playStormOrBuff();
     setGameState((prev) => {
       if (!prev) return prev;
-      const actingEnemySide =
+      const actingSide: TeamSide =
         (prev.mode === 'pvp' && prev.activeTurnSide === 'enemy') ||
-        (prev.mode === 'online_pvp' && prev.onlineRole === 'enemy');
+        (prev.mode === 'online_pvp' && prev.onlineRole === 'enemy')
+          ? 'enemy'
+          : 'player';
 
-      const team = actingEnemySide ? prev.enemy : prev.player;
-      if (team.cp < ploy.cpCost || team.activePloys.includes(ploy.id)) return prev;
+      let next = activateOrTogglePloy(prev, ploy, actingSide);
+      if (next === prev) return prev;
 
-      const nextTeam = {
-        ...team,
-        cp: team.cp - ploy.cpCost,
-        activePloys: [...team.activePloys, ploy.id],
-      };
-
-      let nextOps = prev.operatives;
-      const isPlusOneAp = [
-        'ploy_bounding_lope',
-        'ploy_counter_charge',
-        'ploy_wrath_angel',
-        'ploy_krump_em',
-        'ploy_command_override',
-        'ploy_recon_sweep',
-      ].includes(ploy.id);
-
-      if (isPlusOneAp && prev.selectedOperativeId) {
-        nextOps = nextOps.map((o) =>
-          o.uid === prev.selectedOperativeId ? { ...o, ap: o.ap + 1 } : o
-        );
-      } else if (ploy.id === 'ploy_grandfather_gift' && prev.selectedOperativeId) {
-        nextOps = nextOps.map((o) =>
-          o.uid === prev.selectedOperativeId
-            ? { ...o, hp: Math.min(o.maxHp, o.hp + 4) }
-            : o
-        );
-      } else if (ploy.id === 'ploy_sssshhhh') {
-        const dir = actingEnemySide ? 1.8 : -1.8;
-        nextOps = nextOps.map((o) =>
-          o.side === team.side && o.hp > 0 && o.order === 'conceal'
-            ? { ...o, y: Math.max(2, Math.min(28, o.y + dir)) }
-            : o
-        );
+      // Refresh live combat preview modifiers if player activated a Firefight Ploy inside Shooting/Melee preview!
+      if (next.shootingModal && next.shootingModal.stage === 'confirm_target') {
+        const sm = next.shootingModal;
+        const atk = next.operatives.find((o) => o.uid === sm.attackerId);
+        const def = next.operatives.find((o) => o.uid === sm.defenderId);
+        if (atk && def) {
+          next = {
+            ...next,
+            shootingModal: createShootingPreview(
+              atk,
+              def,
+              sm.weapon,
+              sm.targeting,
+              sm.apCost,
+              atk.side === 'player' ? next.player : next.enemy,
+              def.side === 'player' ? next.player : next.enemy,
+              next.operatives,
+              next.zoneTokens
+            ),
+          };
+        }
+      }
+      if (next.meleeModal && next.meleeModal.stage === 'confirm_target') {
+        const mm = next.meleeModal;
+        const atk = next.operatives.find((o) => o.uid === mm.attackerId);
+        const def = next.operatives.find((o) => o.uid === mm.defenderId);
+        if (atk && def) {
+          next = {
+            ...next,
+            meleeModal: createMeleePreview(
+              atk,
+              def,
+              mm.attackerWeapon,
+              atk.side === 'player' ? next.player : next.enemy,
+              def.side === 'player' ? next.player : next.enemy,
+              next.operatives,
+              next.zoneTokens
+            ),
+          };
+        }
       }
 
-      return {
-        ...prev,
-        stateVersion: prev.stateVersion + 1,
-        player: actingEnemySide ? prev.player : nextTeam,
-        enemy: actingEnemySide ? nextTeam : prev.enemy,
-        operatives: nextOps,
-        battleLog: [
-          ...prev.battleLog,
-          `🏳️ 发动阵营团策【${ploy.name}】(-${ploy.cpCost} CP)！`,
-        ],
-      };
+      return next;
     });
   };
 
@@ -1481,8 +1635,12 @@ export function App() {
               type="button"
               className="cream-rivet-btn"
               onClick={() => setShowPloys(true)}
+              title="打开阵营团策手牌：同回合可自由叠加发动多个不同团策！"
             >
-              🏳️ 团策 {currentTeamForHud.cp}
+              🏳️ 团策 ⚡{currentTeamForHud.cp}CP
+              {currentTeamForHud.activePloys.length > 0
+                ? ` · 已叠${currentTeamForHud.activePloys.length}`
+                : ''}
             </button>
             <button
               id="open-codex-battle-btn"
@@ -1557,12 +1715,26 @@ export function App() {
           </div>
         </div>
 
-        {/* Scoreboard Row */}
+        {/* Scoreboard Row with Explicit Per-Turn CP Holdings & Gain Badges */}
         <div className="scoreboard-strip">
           <div className="score-team-box player-bg">
-            <span className="score-team-name">
-              蓝 · {gameState.player.roster.name.split(' · ')[0]}
-            </span>
+            <div className="score-team-meta">
+              <span className="score-team-name">
+                蓝 · {gameState.player.roster.name.split(' · ')[0]}
+              </span>
+              <span
+                className="score-cp-badge"
+                title={
+                  gameState.player.lastCpGainReason ||
+                  '每转折点自动补给指挥点(CP)：首轮双方+1CP，第2~4轮先手+1CP / 后手+2CP追赶补偿'
+                }
+              >
+                ⚡ {gameState.player.cp} CP
+                {(gameState.player.lastCpGain ?? 0) > 0 && (
+                  <em>+{gameState.player.lastCpGain}</em>
+                )}
+              </span>
+            </div>
             <strong className="score-vp-num">
               {getTotalVp(gameState.player)}
             </strong>
@@ -1592,7 +1764,7 @@ export function App() {
                   ? '📍 蓝方自由调整站位'
                   : '📍 红方自由调整站位'
                 : gameState.phase === 'strategy'
-                ? '战前部署团策与风暴'
+                ? '战前部署多张团策与风暴'
                 : gameState.isCounteractWindow
                 ? '⚡ 反制行动窗口 (1AP)'
                 : gameState.activeTurnSide === 'player'
@@ -1607,13 +1779,60 @@ export function App() {
             <strong className="score-vp-num">
               {getTotalVp(gameState.enemy)}
             </strong>
-            <span className="score-team-name">
-              红 · {gameState.enemy.roster.name.split(' · ')[0]}
-            </span>
+            <div className="score-team-meta right">
+              <span className="score-team-name">
+                红 · {gameState.enemy.roster.name.split(' · ')[0]}
+              </span>
+              <span
+                className="score-cp-badge enemy"
+                title={
+                  gameState.enemy.lastCpGainReason ||
+                  '每转折点自动补给指挥点(CP)：首轮双方+1CP，第2~4轮先手+1CP / 后手+2CP追赶补偿'
+                }
+              >
+                ⚡ {gameState.enemy.cp} CP
+                {(gameState.enemy.lastCpGain ?? 0) > 0 && (
+                  <em>+{gameState.enemy.lastCpGain}</em>
+                )}
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Go-Style Live Win-Rate Bar + Chinese-Chess 4-Action Match Strip */}
+        {/* Active Stacked Ploys Bar (Shows multiple active Strategy + Firefight Ploys clearly!) */}
+        {(gameState.player.activePloys.length > 0 ||
+          gameState.enemy.activePloys.length > 0) && (
+          <div className="active-ploys-combo-strip">
+            {gameState.player.activePloys.length > 0 && (
+              <div className="ap-side-group blue">
+                <span className="ap-side-lbl">🔵 蓝方生效团策：</span>
+                {gameState.player.activePloys.map((pid) => {
+                  const pc = gameState.player.roster.ploys.find((x) => x.id === pid);
+                  return (
+                    <span key={pid} className="ap-ploy-tag blue">
+                      {pc ? pc.name : pid}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {gameState.enemy.activePloys.length > 0 && (
+              <div className="ap-side-group red">
+                <span className="ap-side-lbl">🔴 红方生效团策：</span>
+                {gameState.enemy.activePloys.map((pid) => {
+                  const pc = gameState.enemy.roster.ploys.find((x) => x.id === pid);
+                  return (
+                    <span key={pid} className="ap-ploy-tag red">
+                      {pc ? pc.name : pid}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Go-Style Live Win-Rate Bar + Chinese-Chess 3-Stage Clock & 4-Action Match Strip */}
         <div className="chess-match-strip">
           <div className="winrate-meter-wrap">
             <div className="winrate-labels">
@@ -1630,18 +1849,40 @@ export function App() {
           </div>
 
           <div className="chess-tools-btns">
-            {(gameState.turnClockSeconds ?? 0) > 0 &&
+            {clockCfg.enabled &&
+              clockCfg.stepSeconds > 0 &&
               gameState.phase === 'firefight' &&
-              gameState.screen === 'battle' && (
-                <span
-                  className={`byoyomi-clock-pill ${
-                    turnSecondsLeft <= 10 ? 'urgent' : ''
-                  }`}
-                  title="步时读秒棋钟：每次特工行动限时倒计时"
-                >
-                  ⏱️ 读秒 {turnSecondsLeft}s
-                </span>
-              )}
+              gameState.screen === 'battle' &&
+              (() => {
+                const activeRes =
+                  gameState.activeTurnSide === 'enemy'
+                    ? gameState.enemyReserveSeconds ?? clockCfg.reserveSeconds
+                    : gameState.playerReserveSeconds ?? clockCfg.reserveSeconds;
+                const isBlitz = activeRes <= 0;
+                const isBurningReserve = activeRes > 0 && turnSecondsLeft === 0;
+                return (
+                  <span
+                    className={`byoyomi-clock-pill ${
+                      isBlitz
+                        ? 'urgent blitz-mode'
+                        : isBurningReserve
+                        ? 'reserve-burning'
+                        : turnSecondsLeft <= 12
+                        ? 'urgent'
+                        : ''
+                    }`}
+                    title="三段式竞技棋钟：单步时间耗尽后自动扣减备用时间；一旦备用时间归零，后续每一步强制进入 10 秒快棋倒计时！"
+                  >
+                    {isBlitz
+                      ? `⚡ 快棋读秒 ${turnSecondsLeft}s (备用耗尽!)`
+                      : isBurningReserve
+                      ? `⏳ 消耗备用时 ${formatClockMmSs(activeRes)}`
+                      : `⏱️ 步时 ${formatClockMmSs(turnSecondsLeft)} · 🔋备 ${formatClockMmSs(
+                          activeRes
+                        )}`}
+                  </span>
+                );
+              })()}
 
             <button
               id="chess-undo-btn"
@@ -1846,7 +2087,16 @@ export function App() {
                     recordedGameOverRef.current = false;
                     setUndoStack([]);
                     setEloDeltaSummary(null);
-                    setGameState({ ...fresh, turnClockSeconds: 0 });
+                    setGameState({
+                      ...fresh,
+                      clockConfig: {
+                        enabled: false,
+                        stepSeconds: 0,
+                        reserveSeconds: 0,
+                        blitzSeconds: 10,
+                      },
+                      turnClockSeconds: 0,
+                    });
                   }
                 }}
               >
@@ -1980,7 +2230,7 @@ export function App() {
         </div>
       )}
 
-      {/* STRATEGY PHASE ACTION STRIP (TP 1..4) */}
+      {/* STRATEGY PHASE ACTION STRIP (TP 1..4) WITH INLINE MULTI-PLOY QUICK TOGGLES */}
       {gameState.phase === 'strategy' && gameState.screen === 'battle' && (
         <div className="strategy-phase-bar">
           <div className="strat-info-left">
@@ -1991,11 +2241,14 @@ export function App() {
                     gameState.strategyInfo.enemyRoll
                   }) → ${
                     gameState.initiativeSide === 'player' ? '蓝方先手' : '红方先手'
-                  }`
-                : ' · 等待投掷先攻骰...'}
+                  } · ⚡可用 ${currentTeamForHud.cp} CP（${
+                    currentTeamForHud.lastCpGainReason ||
+                    `本轮+${currentTeamForHud.lastCpGain ?? 1}CP`
+                  }）`
+                : ' · 等待投掷先攻骰领取本轮 CP 补给...'}
             </strong>
             <span className="strat-hint">
-              可发动战略团策({currentTeamForHud.cp}CP)
+              支持<strong>同回合多选叠加多个战略团策</strong>（再次点击可撤回返还 CP）
               {currentTeamForHud.roster.id === 'sw_wolf_scouts'
                 ? ' · 狼群侦察兵可免费部署 6" 元素风暴！'
                 : ''}
@@ -2003,6 +2256,29 @@ export function App() {
           </div>
 
           <div className="strat-btns-right">
+            {/* Inline 1-Click Strategy Ploy Multi-Toggle Chips! */}
+            {gameState.strategyInfo.decided &&
+              currentTeamForHud.roster.ploys
+                .filter((p) => p.type === 'strategy')
+                .map((sp) => {
+                  const isOn = currentTeamForHud.activePloys.includes(sp.id);
+                  const canClick = isOn || currentTeamForHud.cp >= sp.cpCost;
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      className={`strat-inline-ploy-chip ${isOn ? 'active' : ''}`}
+                      disabled={!canClick}
+                      title={`${sp.description}（点击开关切换）`}
+                      onClick={() => handleActivatePloy(sp)}
+                    >
+                      {isOn
+                        ? `✅ ${sp.name} (撤回)`
+                        : `+ ${sp.name} (${sp.cpCost}CP)`}
+                    </button>
+                  );
+                })}
+
             {currentTeamForHud.roster.id === 'sw_wolf_scouts' && (
               <button
                 id="strat-place-storm-btn"
@@ -2034,7 +2310,7 @@ export function App() {
               className="cream-rivet-btn"
               onClick={() => setShowPloys(true)}
             >
-              🏳️ 选战略团策
+              🏳️ 团策详情 ({currentTeamForHud.activePloys.length}已选)
             </button>
 
             <button
@@ -2332,6 +2608,27 @@ export function App() {
                   ],
                 };
               });
+            }}
+            onToggleFloorViewMode={(mode: FloorViewMode) => {
+              sfx.playClick();
+              setGameState((p) => (p ? { ...p, floorViewMode: mode } : p));
+            }}
+            onChangeTargetMoveFloor={(floor: FloorLevel) => {
+              sfx.playClick();
+              setGameState((p) => (p ? { ...p, targetMoveFloor: floor } : p));
+            }}
+            onSwitchBuildingFloorInPlace={() => {
+              if (!activeOp) return;
+              pushUndoSnapshot(gameState);
+              sfx.playMove();
+              setGameState((p) =>
+                p
+                  ? resolvePostActionLifecycle(
+                      switchOperativeBuildingFloor(p, activeOp.uid),
+                      activeOp.uid
+                    )
+                  : p
+              );
             }}
           />
         </main>
@@ -3372,6 +3669,13 @@ export function App() {
           onCommandRerollAttackDie={handleRerollAttackDie}
           onCommandRerollDefenseDie={handleRerollDefenseDie}
           onApplyFinalDamage={handleConfirmShooting}
+          onToggleFastDice={() => {
+            sfx.playClick();
+            setGameState((p) =>
+              p ? { ...p, fastDiceMode: !p.fastDiceMode } : p
+            );
+          }}
+          onQuickActivatePloy={handleActivatePloy}
         />
       )}
 
@@ -3386,6 +3690,13 @@ export function App() {
           onPlayerChooseMeleeDie={handlePlayerChooseMeleeDie}
           onAutoFinishMelee={handleAutoFinishMelee}
           onCloseFinishedMelee={handleCloseFinishedMelee}
+          onToggleFastDice={() => {
+            sfx.playClick();
+            setGameState((p) =>
+              p ? { ...p, fastDiceMode: !p.fastDiceMode } : p
+            );
+          }}
+          onQuickActivatePloy={handleActivatePloy}
         />
       )}
 
@@ -3448,7 +3759,7 @@ export function App() {
 
       {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
 
-      {/* GAME OVER VICTORY SUMMARY MODAL WITH EXPLICIT END-REASON & ELO SETTLEMENT */}
+      {/* GAME OVER VICTORY SUMMARY MODAL WITH EXPLICIT END-REASON, MVP HIGHLIGHT & ELO SETTLEMENT */}
       {gameState.screen === 'gameover' && !minimizeGameOverModal && (
         <div className="kt-modal-backdrop">
           <div
@@ -3528,6 +3839,49 @@ export function App() {
                 ? '🩸 血战终局 —— 红方杀戮小队获胜！'
                 : '⚖️ 势均力敌 —— 惨烈平局！'}
             </h2>
+
+            {/* Battle MVP Operative Highlight Card (Commercial Polish) */}
+            {(() => {
+              const sortedMvp = [...gameState.operatives].sort((a, b) => {
+                const scoreA =
+                  (a.killsCount ?? 0) * 14 +
+                  (a.damageDealt ?? 0) +
+                  (a.hp > 0 ? 4 : 0);
+                const scoreB =
+                  (b.killsCount ?? 0) * 14 +
+                  (b.damageDealt ?? 0) +
+                  (b.hp > 0 ? 4 : 0);
+                return scoreB - scoreA;
+              });
+              const mvp = sortedMvp[0];
+              if (!mvp) return null;
+              return (
+                <div className="gameover-mvp-card">
+                  <img
+                    src={getOperativeDataUrl(mvp.template, true)}
+                    alt={mvp.template.name}
+                    className="kt-pixel-img mvp-avatar-img"
+                  />
+                  <div className="mvp-card-meta">
+                    <div className="mvp-badge-line">
+                      🏅 本场最佳特工 (MVP) ·{' '}
+                      {mvp.side === 'player' ? '🔵 蓝方' : '🔴 红方'}
+                    </div>
+                    <div className="mvp-op-title">{mvp.template.name}</div>
+                    <div className="mvp-stats-row">
+                      <span>⚔️ 击杀特工：{mvp.killsCount ?? 0} 人</span>
+                      <span>💥 累计输出：{mvp.damageDealt ?? 0} 点伤害</span>
+                      <span>
+                        ❤️ 终局状态：
+                        {mvp.hp > 0
+                          ? `存活 (${mvp.hp}/${mvp.maxHp} HP)`
+                          : '壮烈牺牲'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="vp-summary-grid">
               <div className="vp-side-card player">
@@ -3611,7 +3965,16 @@ export function App() {
                       setUndoStack([]);
                       setEloDeltaSummary(null);
                       setMinimizeGameOverModal(false);
-                      setGameState({ ...fresh, turnClockSeconds: 0 });
+                      setGameState({
+                        ...fresh,
+                        clockConfig: {
+                          enabled: false,
+                          stepSeconds: 0,
+                          reserveSeconds: 0,
+                          blitzSeconds: 10,
+                        },
+                        turnClockSeconds: 0,
+                      });
                     }
                   }}
                 >

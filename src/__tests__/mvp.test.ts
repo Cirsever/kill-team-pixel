@@ -33,7 +33,11 @@ import {
 } from '../assets/hdPixelSprites';
 import {
   computeFreeMovePreview,
+  describeUnderfootSpot,
   evaluateShootingTarget,
+  getOperativeFloor,
+  isOperativeOnVantage,
+  isValidStandingSpot,
 } from '../engine/geometry';
 import {
   autoCompleteMeleeDuel,
@@ -48,6 +52,7 @@ import {
   getBestMeleeWeapon,
 } from '../engine/combat';
 import {
+  activateOrTogglePloy,
   advanceTurnAfterActivation,
   applyDamageToOperative,
   commitStrategyPhaseToFirefight,
@@ -66,7 +71,9 @@ import {
   resignOrDrawMatch,
   resolvePostActionLifecycle,
   rollInitiativeDice,
+  scoreEndOfTurningPointAndAdvance,
   setTeamDeploymentOrder,
+  switchOperativeBuildingFloor,
   toggleHatchwayDoor,
 } from '../engine/gameLogic';
 import {
@@ -1217,3 +1224,154 @@ describe('Space Wolves Exclusive Relics & Chess/Go Competitive Match Architectur
     expect(st.lastMoveTrace?.side).toBe('enemy');
   });
 });
+
+describe('Per-Turn CP Economy, Multi-Ploy Stacking & 2.5D Two-Story Multi-Floor Engine', () => {
+  it('awards +1/+1 CP in TP1, awards +1 CP to Initiative and +2 CP catch-up to Non-Initiative in TP2+, and supports stacking multiple Ploys + Strategy toggle refund', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PLAGUE_MARINES,
+      killzone: KILLZONES[0],
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[6],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+    });
+
+    // Wolf Scouts start at 3 CP (2 base + 1 Skjald Rune Prophecy); Plague Marines start at 2 CP
+    expect(st.player.cp).toBe(3);
+    expect(st.enemy.cp).toBe(2);
+
+    st = confirmDeploymentPhase(st);
+    st = rollInitiativeDice(st, false);
+    st = confirmInitiativeChoice(st, 'player');
+
+    // TP1: Both sides gain +1 CP -> Player 4 CP, Enemy 3 CP!
+    expect(st.player.cp).toBe(4);
+    expect(st.enemy.cp).toBe(3);
+    expect(st.player.lastCpGain).toBe(1);
+    expect(st.enemy.lastCpGain).toBe(1);
+
+    // Strategy Phase: Player stacks TWO different Strategy Ploys in the same Turning Point!
+    const stratPloys = st.player.roster.ploys.filter((p) => p.type === 'strategy');
+    expect(stratPloys.length).toBeGreaterThanOrEqual(2);
+
+    st = activateOrTogglePloy(st, stratPloys[0], 'player');
+    st = activateOrTogglePloy(st, stratPloys[1], 'player');
+    expect(st.player.activePloys).toEqual([stratPloys[0].id, stratPloys[1].id]);
+    expect(st.player.cp).toBe(2);
+
+    // Clicking an active Strategy Ploy again during Strategy Phase refunds its CP!
+    st = activateOrTogglePloy(st, stratPloys[1], 'player');
+    expect(st.player.activePloys).toEqual([stratPloys[0].id]);
+    expect(st.player.cp).toBe(3);
+
+    // Re-enable second Strategy Ploy, enter Firefight, and stack TWO Firefight Ploys in the same round!
+    st = activateOrTogglePloy(st, stratPloys[1], 'player');
+    st = commitStrategyPhaseToFirefight(st);
+    const ffPloys = st.player.roster.ploys.filter((p) => p.type === 'firefight');
+    st = activateOrTogglePloy(st, ffPloys[0], 'player');
+    st = activateOrTogglePloy(st, ffPloys[1], 'player');
+    expect(st.player.activePloys.length).toBe(4);
+    expect(st.player.cp).toBe(0);
+
+    // Advance to TP2 and give Enemy Initiative -> Enemy gets +1 CP, Player gets +2 CP catch-up!
+    st = scoreEndOfTurningPointAndAdvance(st);
+    expect(st.turningPoint).toBe(2);
+    expect(st.player.cp).toBe(0); // Not double-awarded before Initiative confirmation!
+
+    st = rollInitiativeDice(st, false);
+    st = confirmInitiativeChoice(st, 'enemy');
+    expect(st.player.cp).toBe(2);
+    expect(st.player.lastCpGain).toBe(2);
+  });
+
+  it('supports active choice between 1F Indoor (0" climb) and 2F Vantage (+1.5" climb), separate 1F/2F base collision, and in-place 1AP floor switching', () => {
+    let st = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: true,
+      playerRoster: ROSTER_WOLF_SCOUTS,
+      enemyRoster: ROSTER_PATHFINDERS,
+      killzone: KILLZONES[0], // Volkus South 2-story building: x=5.2..9.4, y=20.2..23.2
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[4],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'crit',
+      playerEquipment: [],
+    });
+    st = commitStrategyPhaseToFirefight(confirmDeploymentPhase(st));
+
+    const scout = { ...st.operatives[0], x: 7.0, y: 24.4, elevation: 1 as const, ap: 3 };
+
+    // 1. Entering 1F Indoor costs 0" climb penalty and keeps operative off 2F Vantage!
+    const enter1F = computeFreeMovePreview(
+      scout,
+      7.0,
+      21.8,
+      'move',
+      st.killzone,
+      [scout],
+      [],
+      0,
+      [],
+      1
+    );
+    expect(enter1F.valid).toBe(true);
+    expect(enter1F.isTwoStoryBuildingAtDest).toBe(true);
+    expect(enter1F.destElevation).toBe(1);
+    expect(enter1F.onVantage).toBe(false);
+    expect(enter1F.climbPenaltyInches).toBe(0);
+
+    // 2. Entering 2F Upper Platform costs +1.5" climb penalty and grants Vantage!
+    const climb2F = computeFreeMovePreview(
+      scout,
+      7.0,
+      21.8,
+      'move',
+      st.killzone,
+      [scout],
+      [],
+      0,
+      [],
+      2
+    );
+    expect(climb2F.valid).toBe(true);
+    expect(climb2F.destElevation).toBe(2);
+    expect(climb2F.onVantage).toBe(true);
+    expect(climb2F.climbPenaltyInches).toBe(1.5);
+    expect(climb2F.totalInches).toBeGreaterThan(enter1F.totalInches);
+
+    // 3. Separate 1F and 2F base collision: a 2F operative can stand directly above a 1F operative!
+    const unitOn1F = { ...scout, x: 7.0, y: 21.8, elevation: 1 as const };
+    const secondUnit = { ...st.operatives[1], x: 7.0, y: 24.4, elevation: 1 as const };
+    expect(
+      isValidStandingSpot(7.0, 21.8, secondUnit, st.killzone, [unitOn1F], false, 1).ok
+    ).toBe(false);
+    expect(
+      isValidStandingSpot(7.0, 21.8, secondUnit, st.killzone, [unitOn1F], false, 2).ok
+    ).toBe(true);
+
+    // 4. In-place 1AP ladder floor switch (1F -> 2F -> 1F) & underfoot description
+    st = {
+      ...st,
+      operatives: st.operatives.map((o) => (o.uid === unitOn1F.uid ? unitOn1F : o)),
+    };
+    expect(getOperativeFloor(unitOn1F, st.killzone)).toBe(1);
+    expect(isOperativeOnVantage(unitOn1F, st.killzone)).toBe(false);
+    expect(
+      describeUnderfootSpot(7.0, 21.8, 1, unitOn1F.template.baseSize, st.killzone)
+    ).toContain('1F');
+
+    st = switchOperativeBuildingFloor(st, unitOn1F.uid);
+    const switchedUp = st.operatives.find((o) => o.uid === unitOn1F.uid)!;
+    expect(getOperativeFloor(switchedUp, st.killzone)).toBe(2);
+    expect(isOperativeOnVantage(switchedUp, st.killzone)).toBe(true);
+    expect(switchedUp.ap).toBe(2);
+  });
+});
+

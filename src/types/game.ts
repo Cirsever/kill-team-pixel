@@ -231,6 +231,9 @@ export interface EquipmentCard {
 // Battlefield & Killzone
 export type KillzoneId = 'volkus' | 'gallowdark' | 'fenris_rig';
 
+export type FloorLevel = 1 | 2;
+export type FloorViewMode = 'all_25d' | 'floor_1' | 'floor_2' | 'layer_debug';
+
 export type TerrainTrait = 'light' | 'heavy' | 'vantage' | 'wall' | 'door' | 'obscuring' | 'hazardous';
 
 export interface TerrainFeature {
@@ -243,6 +246,10 @@ export interface TerrainFeature {
   height: number;
   rotation?: number;
   isOpen?: boolean;
+  twoStory?: boolean; // True when building has both 1F interior ground space & 2F upper vantage deck
+  floor1Name?: string;
+  floor2Name?: string;
+  ladderSide?: 'left' | 'right' | 'south' | 'north';
   visualStyle:
     | 'ruin_l_wall'
     | 'vantage_deck'
@@ -342,6 +349,7 @@ export interface OperativeInstance {
   template: OperativeTemplate;
   x: number;
   y: number;
+  elevation?: FloorLevel; // 1 = 1F Ground / Lower Interior (default), 2 = 2F Upper Vantage Deck
   hp: number;
   maxHp: number;
   ap: number;
@@ -368,6 +376,8 @@ export interface OperativeInstance {
   usedOnceBattleActions: string[];
   usedOnceTurnActions: string[];
   personalGearIds?: string[];
+  damageDealt?: number;
+  killsCount?: number;
   facing: 'left' | 'right';
   hitFlashUntil?: number;
 }
@@ -398,6 +408,9 @@ export interface MovePreview {
   valid: boolean;
   destX: number;
   destY: number;
+  destElevation?: FloorLevel;
+  isTwoStoryBuildingAtDest?: boolean;
+  buildingNameAtDest?: string;
   waypoints: Array<{ x: number; y: number }>;
   totalInches: number;
   climbPenaltyInches: number;
@@ -529,6 +542,8 @@ export interface TeamRuntimeState {
   side: TeamSide;
   roster: RosterDefinition;
   cp: number;
+  lastCpGain?: number;
+  lastCpGainReason?: string;
   activePloys: string[];
   selectedSubOptionId: string;
   equipment: EquipmentId[];
@@ -554,6 +569,7 @@ export interface StrategyPhaseInfo {
   prevInitiativeSide?: TeamSide | null;
   stormRepositionedPlayer: boolean;
   stormRepositionedEnemy: boolean;
+  cpAwardedForTp?: boolean;
 }
 
 export interface TutorialState {
@@ -564,12 +580,16 @@ export interface TutorialState {
 
 export interface LastMoveTrace {
   side: TeamSide;
+  opUid?: string;
   opName: string;
   fromX: number;
   fromY: number;
   toX: number;
   toY: number;
+  fromFloor?: FloorLevel;
+  toFloor?: FloorLevel;
   actionLabel: string;
+  movedAt?: number;
 }
 
 export interface PuzzleMeta {
@@ -590,6 +610,13 @@ export interface ChatBubbleState {
   createdAt: number;
 }
 
+export interface MatchClockConfig {
+  enabled: boolean;
+  stepSeconds: number; // e.g. 60s (1m) or 90s (1m30s)
+  reserveSeconds: number; // e.g. 180s (3m) or 300s (5m)
+  blitzSeconds: number; // 10s per move once reserveSeconds === 0
+}
+
 export type GameOverReason =
   | 'wipeout_enemy'
   | 'wipeout_player'
@@ -607,7 +634,13 @@ export interface GameState {
   onlineRole?: TeamSide; // 'player' (Host Blue) or 'enemy' (Guest Red) when mode === 'online_pvp'
   roomCode?: string;
   isRankedMatch?: boolean;
-  turnClockSeconds?: number; // e.g. 45s step byo-yomi clock when > 0
+  turnClockSeconds?: number; // legacy step clock compat
+  clockConfig?: MatchClockConfig;
+  playerReserveSeconds?: number;
+  enemyReserveSeconds?: number;
+  targetMoveFloor?: FloorLevel;
+  floorViewMode?: FloorViewMode;
+  fastDiceMode?: boolean;
   puzzleMeta?: PuzzleMeta;
   lastMoveTrace?: LastMoveTrace | null;
   chatBubble?: ChatBubbleState | null;

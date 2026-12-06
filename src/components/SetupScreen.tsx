@@ -7,6 +7,7 @@ import type {
   GameMode,
   GameState,
   KillzoneMap,
+  MatchClockConfig,
   OperativeTemplate,
   OrderState,
   PrimaryOpChoice,
@@ -63,6 +64,28 @@ interface SetupScreenProps {
 }
 
 type SetupWizardStep = 'lobby' | 'squad' | 'mission';
+type ClockPresetId = 'standard_60_180' | 'long_90_300' | 'unlimited';
+
+const CLOCK_PRESETS: Record<ClockPresetId, MatchClockConfig> = {
+  standard_60_180: {
+    enabled: true,
+    stepSeconds: 60,
+    reserveSeconds: 180,
+    blitzSeconds: 10,
+  },
+  long_90_300: {
+    enabled: true,
+    stepSeconds: 90,
+    reserveSeconds: 300,
+    blitzSeconds: 10,
+  },
+  unlimited: {
+    enabled: false,
+    stepSeconds: 0,
+    reserveSeconds: 0,
+    blitzSeconds: 10,
+  },
+};
 
 export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) => {
   // Mini-Program Chess/Go Competitive Flow: Lobby Hub -> Squad & Gear (Left/Right) -> Mission Roll & Tac Op
@@ -72,7 +95,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
 
   const [mode, setMode] = useState<GameMode>('pve');
   const [isRankedMatch, setIsRankedMatch] = useState<boolean>(true);
-  const [turnClockSeconds, setTurnClockSeconds] = useState<number>(45);
+  const [clockPreset, setClockPreset] = useState<ClockPresetId>('standard_60_180');
+  const activeClockConfig = CLOCK_PRESETS[clockPreset];
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('veteran');
   const [coachMode, setCoachMode] = useState<boolean>(true);
   const [soundMuted, setSoundMuted] = useState<boolean>(sfx.muted);
@@ -522,7 +546,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               mode: 'online_pvp',
               onlineRole: 'player',
               roomCode: roomHostCode,
-              turnClockSeconds,
+              clockConfig: activeClockConfig,
+              turnClockSeconds: activeClockConfig.stepSeconds,
             });
           } else if (data.room.status === 'playing' && data.room.guestMeta) {
             const gMeta = data.room.guestMeta as {
@@ -561,8 +586,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 ],
                 playerSquadCustom: activeSquadCustom,
                 enemySquadCustom: gMeta.squadCustom,
+                clockConfig: activeClockConfig,
               }),
-              turnClockSeconds,
+              turnClockSeconds: activeClockConfig.stepSeconds,
             };
 
             await fetch(`/api/rooms/${roomHostCode}/state`, {
@@ -592,7 +618,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     activeEnemyTacOp,
     primaryOp,
     playerEquipment,
-    turnClockSeconds,
+    activeClockConfig,
     onStartBattleState,
   ]);
 
@@ -664,7 +690,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
             mode: 'online_pvp',
             onlineRole: role,
             roomCode: clean,
-            turnClockSeconds,
+            clockConfig: activeClockConfig,
+            turnClockSeconds: activeClockConfig.stepSeconds,
           });
         } else if (tries > 20) {
           clearInterval(waitTimer);
@@ -699,6 +726,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
         enemyPrimaryOp: 'crit',
         playerEquipment: ['eq_smoke_grenade', 'eq_purity_talisman'],
         enemyEquipment: ['eq_frag_pack', 'eq_climbing_rope'],
+        clockConfig: CLOCK_PRESETS.unlimited,
       });
       onStartBattleState(initialState);
       return;
@@ -743,9 +771,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
         playerEquipment,
         enemyEquipment: ['eq_frag_pack', 'eq_climbing_rope'],
         playerSquadCustom: activeSquadCustom,
+        clockConfig: activeClockConfig,
       }),
       isRankedMatch: mode === 'pve' && isRankedMatch,
-      turnClockSeconds,
+      turnClockSeconds: activeClockConfig.stepSeconds,
     };
     onStartBattleState(initialState);
   };
@@ -1036,7 +1065,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 </div>
               </div>
               <p className="lmc-desc">
-                对标象棋/围棋段位升降赛！携带当前主力小队，进入赛前双 D6 抽取地图与主任务，支持局内<strong>胜率天平、45秒步时读秒与悔棋（限2次）</strong>，获胜赢取棋力分晋升段位！
+                对标象棋/围棋段位升降赛！携带当前主力小队，进入赛前双 D6 抽取地图与主任务，支持局内<strong>胜率天平、步时1分/1分30秒 + 3分钟备用时（耗尽转10秒快棋）与悔棋（限2次）</strong>，获胜赢取棋力分晋升段位！
               </p>
               <div className="lmc-actions">
                 <button
@@ -1141,6 +1170,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                         const pState = pz.buildState();
                         onStartBattleState({
                           ...pState,
+                          clockConfig: CLOCK_PRESETS.unlimited,
                           turnClockSeconds: 0,
                         });
                       }}
@@ -1729,24 +1759,34 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
             </div>
 
             <div className="step2-bar-right-btns">
-              {/* Chess/Go Turn Clock Toggle */}
+              {/* 3-Stage Chess/Go Match Clock Presets (Step Time + Reserve Bank -> 10s Blitz!) */}
               <div className="clock-toggle-pills">
                 <button
                   type="button"
                   className={`mini-pill ${
-                    turnClockSeconds === 45 ? 'active' : ''
+                    clockPreset === 'standard_60_180' ? 'active' : ''
                   }`}
-                  onClick={() => setTurnClockSeconds(45)}
-                  title="象棋/围棋式步时读秒：每步思考时间 45 秒"
+                  onClick={() => setClockPreset('standard_60_180')}
+                  title="默认每步 1分00秒 + 全场 3分00秒 备用时；备用时耗尽后强制进入每步 10秒 快棋读秒！"
                 >
-                  ⏱️ 45秒读秒棋钟
+                  ⏱️ 标准棋钟 (1分+备3分→10s快棋)
                 </button>
                 <button
                   type="button"
                   className={`mini-pill ${
-                    turnClockSeconds === 0 ? 'active' : ''
+                    clockPreset === 'long_90_300' ? 'active' : ''
                   }`}
-                  onClick={() => setTurnClockSeconds(0)}
+                  onClick={() => setClockPreset('long_90_300')}
+                  title="每步 1分30秒 + 全场 5分00秒 备用时；备用时耗尽后强制进入每步 10秒 快棋读秒！"
+                >
+                  🕰️ 长考慢棋 (1分30+备5分→10s快棋)
+                </button>
+                <button
+                  type="button"
+                  className={`mini-pill ${
+                    clockPreset === 'unlimited' ? 'active' : ''
+                  }`}
+                  onClick={() => setClockPreset('unlimited')}
                 >
                   ♾️ 休闲无限时
                 </button>

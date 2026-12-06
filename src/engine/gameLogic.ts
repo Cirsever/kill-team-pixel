@@ -4,12 +4,15 @@ import type {
   CritOpCard,
   EquipmentId,
   FloatingEffect,
+  FloorLevel,
   GameMode,
   GameOverReason,
   GameState,
   KillzoneMap,
+  MatchClockConfig,
   OperativeInstance,
   OrderState,
+  PloyCard,
   PrimaryOpChoice,
   RosterDefinition,
   SquadCustomConfig,
@@ -39,6 +42,8 @@ import {
   getEnemiesInControlRange,
   getNearbyClosedOrOpenDoor,
   getObjectiveControlInfo,
+  getOperativeFloor,
+  getVantageBuildingAt,
   isValidStandingSpot,
 } from './geometry';
 
@@ -72,6 +77,7 @@ export function createInitialGameState(params: {
   enemyEquipment?: EquipmentId[];
   playerSquadCustom?: SquadCustomConfig;
   enemySquadCustom?: SquadCustomConfig;
+  clockConfig?: MatchClockConfig;
 }): GameState {
   const {
     mode,
@@ -92,6 +98,7 @@ export function createInitialGameState(params: {
     enemyEquipment = ['eq_frag_pack', 'eq_climbing_rope'],
     playerSquadCustom,
     enemySquadCustom,
+    clockConfig,
   } = params;
 
   const playerRoster = applySquadCustomizationsToRoster(
@@ -245,6 +252,9 @@ export function createInitialGameState(params: {
     side: 'player',
     roster: playerRoster,
     cp: 2 + pBonusCp,
+    lastCpGain: 2 + pBonusCp,
+    lastCpGainReason:
+      pBonusCp > 0 ? '开局基础 2CP + 领袖专长 +1CP' : '开局基础补给 +2CP',
     activePloys: [],
     selectedSubOptionId: playerRoster.subOptions?.[0]?.id ?? '',
     equipment: playerEquipment,
@@ -265,6 +275,9 @@ export function createInitialGameState(params: {
     side: 'enemy',
     roster: enemyRoster,
     cp: 2 + eBonusCp,
+    lastCpGain: 2 + eBonusCp,
+    lastCpGainReason:
+      eBonusCp > 0 ? '开局基础 2CP + 领袖专长 +1CP' : '开局基础补给 +2CP',
     activePloys: [],
     selectedSubOptionId: enemyRoster.subOptions?.[0]?.id ?? '',
     equipment: enemyEquipment,
@@ -281,11 +294,24 @@ export function createInitialGameState(params: {
     usedWolfteethThisTurn: false,
   };
 
+  const resolvedClock: MatchClockConfig = clockConfig ?? {
+    enabled: true,
+    stepSeconds: 60,
+    reserveSeconds: 180,
+    blitzSeconds: 10,
+  };
+
   return {
     screen: 'battle',
     mode,
     onlineRole,
     roomCode,
+    clockConfig: resolvedClock,
+    playerReserveSeconds: resolvedClock.reserveSeconds,
+    enemyReserveSeconds: resolvedClock.reserveSeconds,
+    targetMoveFloor: 2,
+    floorViewMode: 'all_25d',
+    fastDiceMode: false,
     stateVersion: 1,
     aiDifficulty,
     coachMode,
@@ -306,6 +332,7 @@ export function createInitialGameState(params: {
       prevInitiativeSide: null,
       stormRepositionedPlayer: false,
       stormRepositionedEnemy: false,
+      cpAwardedForTp: false,
     },
     initiativeSide: 'player',
     activeTurnSide: 'player',
@@ -325,6 +352,7 @@ export function createInitialGameState(params: {
     inspectOperativeId: null,
     battleLog: [
       `📜 战役载入完毕！杀戮区：${clonedKillzone.name}｜主任务：${critOp.name}`,
+      `⚡ 开局指挥点：蓝方 ${playerState.cp} CP｜红方 ${enemyState.cp} CP（每个转折点先攻结算后还将持续补给 +1/+2 CP！）`,
       `📍【开局部署与姿态声明】：全队已默认以【▼隐蔽】部署在出发掩体后（免疫首轮平地黑枪）；可自由调整站位或逐人声明【▼隐蔽 / ▲进攻】状态！`,
     ],
     aiBanner: null,
@@ -688,6 +716,58 @@ export function confirmInitiativeChoice(
     }】！`
   );
 
+  // Authentic KT3E Command Point Supply each Turning Point:
+  // TP 1: Both sides gain +1 CP upon entering Strategy Phase (3 CP total standard, plenty for multi-ploy!).
+  // TP 2..4: Initiative side gains +1 CP, Non-Initiative side gains +2 CP catch-up!
+  let nextPlayer = state.player;
+  let nextEnemy = state.enemy;
+  const nextFx = [...state.effects];
+
+  if (!state.strategyInfo.cpAwardedForTp) {
+    const pGain =
+      state.turningPoint === 1 ? 1 : chosenFirstSide === 'player' ? 1 : 2;
+    const eGain =
+      state.turningPoint === 1 ? 1 : chosenFirstSide === 'enemy' ? 1 : 2;
+
+    nextPlayer = {
+      ...state.player,
+      cp: state.player.cp + pGain,
+      lastCpGain: pGain,
+      lastCpGainReason:
+        state.turningPoint === 1
+          ? '第 1 轮战略补给 +1 CP'
+          : chosenFirstSide === 'player'
+          ? `第 ${state.turningPoint} 轮先手补给 +1 CP`
+          : `第 ${state.turningPoint} 轮后手追赶补给 +2 CP`,
+    };
+
+    nextEnemy = {
+      ...state.enemy,
+      cp: state.enemy.cp + eGain,
+      lastCpGain: eGain,
+      lastCpGainReason:
+        state.turningPoint === 1
+          ? '第 1 轮战略补给 +1 CP'
+          : chosenFirstSide === 'enemy'
+          ? `第 ${state.turningPoint} 轮先手补给 +1 CP`
+          : `第 ${state.turningPoint} 轮后手追赶补给 +2 CP`,
+    };
+
+    logs.push(
+      `⚡【第 ${state.turningPoint} 轮指挥点补给】：蓝方 +${pGain} CP（现 ${nextPlayer.cp} CP）｜红方 +${eGain} CP（现 ${nextEnemy.cp} CP）！同回合可自由叠加发动多个不同团策！`
+    );
+
+    nextFx.push(
+      makeEffect({
+        type: 'callout',
+        x: 11.0,
+        y: 23.5,
+        text: `⚡ 指挥点补给 +${pGain} CP (共 ${nextPlayer.cp} CP)`,
+        color: '#ffd54f',
+      })
+    );
+  }
+
   return {
     ...state,
     phase: state.phase === 'deployment' ? 'strategy' : state.phase,
@@ -695,11 +775,199 @@ export function confirmInitiativeChoice(
     stateVersion: state.stateVersion + 1,
     initiativeSide: chosenFirstSide,
     activeTurnSide: chosenFirstSide,
+    player: nextPlayer,
+    enemy: nextEnemy,
+    effects: nextFx.slice(-18),
     strategyInfo: {
       ...state.strategyInfo,
       decided: true,
+      cpAwardedForTp: true,
     },
     battleLog: logs.slice(-40),
+  };
+}
+
+/**
+ * Multi-Ploy Activation & Strategy-Phase Toggle:
+ * - Players may activate ANY number of distinct Ploys in the same Turning Point as long as CP >= cpCost.
+ * - Strategy Ploys are used in Strategy Phase (and can be toggled OFF to refund CP before Firefight starts!).
+ * - Firefight Ploys are used in Firefight Phase (including mid-combat inside Shooting/Melee modals!).
+ */
+export function activateOrTogglePloy(
+  state: GameState,
+  ploy: PloyCard,
+  explicitSide?: TeamSide
+): GameState {
+  const actingEnemySide =
+    explicitSide === 'enemy' ||
+    (explicitSide === undefined &&
+      ((state.mode === 'pvp' && state.activeTurnSide === 'enemy') ||
+        (state.mode === 'online_pvp' && state.onlineRole === 'enemy')));
+
+  const team = actingEnemySide ? state.enemy : state.player;
+  const alreadyActive = team.activePloys.includes(ploy.id);
+
+  // In Strategy Phase, clicking an already-selected Strategy Ploy toggles it OFF and refunds CP!
+  if (alreadyActive) {
+    if (ploy.type === 'strategy' && state.phase === 'strategy') {
+      const refundedTeam: TeamRuntimeState = {
+        ...team,
+        cp: team.cp + ploy.cpCost,
+        activePloys: team.activePloys.filter((id) => id !== ploy.id),
+      };
+      return {
+        ...state,
+        stateVersion: state.stateVersion + 1,
+        player: actingEnemySide ? state.player : refundedTeam,
+        enemy: actingEnemySide ? refundedTeam : state.enemy,
+        battleLog: [
+          ...state.battleLog,
+          `↩️ 撤回战略团策【${ploy.name}】，返还 +${ploy.cpCost} CP（当前剩余 ${refundedTeam.cp} CP）。`,
+        ].slice(-40),
+      };
+    }
+    return state;
+  }
+
+  // Phase timing validation
+  if (ploy.type === 'strategy' && state.phase !== 'strategy') {
+    return {
+      ...state,
+      battleLog: [
+        ...state.battleLog,
+        `⚠️【${ploy.name}】属于「战略团策」，仅可在每轮开头的【战略阶段】发动（交火中请选用「交火团策」）！`,
+      ].slice(-40),
+    };
+  }
+  if (ploy.type === 'firefight' && state.phase !== 'firefight') {
+    return {
+      ...state,
+      battleLog: [
+        ...state.battleLog,
+        `⚠️【${ploy.name}】属于「交火团策」，请在进入【交火阶段】后再叠加发动！`,
+      ].slice(-40),
+    };
+  }
+
+  if (team.cp < ploy.cpCost) return state;
+
+  const nextTeam: TeamRuntimeState = {
+    ...team,
+    cp: team.cp - ploy.cpCost,
+    activePloys: [...team.activePloys, ploy.id],
+  };
+
+  let nextOps = state.operatives;
+  const isPlusOneAp = [
+    'ploy_bounding_lope',
+    'ploy_counter_charge',
+    'ploy_wrath_angel',
+    'ploy_krump_em',
+    'ploy_command_override',
+    'ploy_recon_sweep',
+  ].includes(ploy.id);
+
+  if (isPlusOneAp && state.selectedOperativeId) {
+    nextOps = nextOps.map((o) =>
+      o.uid === state.selectedOperativeId ? { ...o, ap: o.ap + 1 } : o
+    );
+  } else if (ploy.id === 'ploy_grandfather_gift' && state.selectedOperativeId) {
+    nextOps = nextOps.map((o) =>
+      o.uid === state.selectedOperativeId
+        ? { ...o, hp: Math.min(o.maxHp, o.hp + 4) }
+        : o
+    );
+  } else if (ploy.id === 'ploy_sssshhhh') {
+    const dir = actingEnemySide ? 1.8 : -1.8;
+    nextOps = nextOps.map((o) =>
+      o.side === team.side && o.hp > 0 && o.order === 'conceal'
+        ? { ...o, y: Math.max(2, Math.min(28, o.y + dir)) }
+        : o
+    );
+  }
+
+  const comboCount = nextTeam.activePloys.length;
+
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    player: actingEnemySide ? state.player : nextTeam,
+    enemy: actingEnemySide ? nextTeam : state.enemy,
+    operatives: nextOps,
+    battleLog: [
+      ...state.battleLog,
+      `🏳️ 发动${ploy.type === 'strategy' ? '战略' : '交火'}团策【${ploy.name}】(-${
+        ploy.cpCost
+      } CP，剩 ${nextTeam.cp} CP)！${
+        comboCount >= 2 ? `🔥 本轮已叠加 ${comboCount} 项团策生效中！` : ''
+      }`,
+    ].slice(-40),
+  };
+}
+
+/**
+ * Allows an operative currently inside a 2-story building footprint to spend 1 AP
+ * to climb up to 2F Vantage or descend down to 1F Interior in place!
+ */
+export function switchOperativeBuildingFloor(
+  state: GameState,
+  opUid: string,
+  targetFloor?: FloorLevel
+): GameState {
+  if (state.phase !== 'firefight') return state;
+  const op = state.operatives.find((o) => o.uid === opUid);
+  if (!op || op.hp <= 0 || op.ap < 1) return state;
+
+  const bld = getVantageBuildingAt(op.x, op.y, state.killzone);
+  if (!bld) return state;
+
+  const curFloor = getOperativeFloor(op, state.killzone);
+  const nextFloor: FloorLevel = targetFloor ?? (curFloor === 2 ? 1 : 2);
+  if (nextFloor === curFloor) return state;
+
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    targetMoveFloor: nextFloor,
+    lastMoveTrace: {
+      side: op.side,
+      opUid: op.uid,
+      opName: op.template.shortName,
+      fromX: op.x,
+      fromY: op.y,
+      toX: op.x,
+      toY: op.y,
+      fromFloor: curFloor,
+      toFloor: nextFloor,
+      actionLabel: nextFloor === 2 ? '攀登至2F▲' : '下撤至1F',
+      movedAt: Date.now(),
+    },
+    operatives: state.operatives.map((o) =>
+      o.uid === op.uid
+        ? {
+            ...o,
+            elevation: nextFloor,
+            ap: o.ap - 1,
+            orderDeclaredThisActivation: true,
+          }
+        : o
+    ),
+    effects: [
+      ...state.effects,
+      makeEffect({
+        type: 'callout',
+        x: op.x,
+        y: op.y,
+        text: nextFloor === 2 ? '🪜 登上 2F▲ 制高点!' : '🏠 进入 1F 室内层!',
+        color: nextFloor === 2 ? '#ffd54f' : '#80d8ff',
+      }),
+    ].slice(-18),
+    battleLog: [
+      ...state.battleLog,
+      `🏢【${op.template.shortName}】在【${bld.name}】内消耗 1AP 从 ${curFloor}F 切换至【${
+        nextFloor === 2 ? '▲2F 二层制高露台（享俯射加成）' : '🏠1F 一层室内掩体层'
+      }】！`,
+    ].slice(-40),
   };
 }
 
@@ -724,7 +992,7 @@ export function commitStrategyPhaseToFirefight(state: GameState): GameState {
   let zoneTokens = [...workingState.zoneTokens];
   const logs = [...workingState.battleLog];
 
-  // In PVE, AI executes its Strategic Gambits (Storm placement + 1 Strategy Ploy) upon entering Firefight!
+  // In PVE, AI executes Strategic Gambits (Storm placement + up to 2 Strategy Ploys on Veteran if CP >= 3!)
   if (workingState.mode === 'pve') {
     if (enemy.roster.id === 'sw_wolf_scouts') {
       const existingStorm = zoneTokens.find(
@@ -737,14 +1005,19 @@ export function commitStrategyPhaseToFirefight(state: GameState): GameState {
         logs.push('❄️ 敌方狼群侦察兵发动战略弈策：将 6" 元素风暴推进至中场 B 点！');
       }
     }
-    if (enemy.cp >= 1 && enemy.activePloys.length === 0) {
-      const strat = enemy.roster.ploys.find((p) => p.type === 'strategy');
-      if (strat) {
+    const stratPloys = enemy.roster.ploys.filter((p) => p.type === 'strategy');
+    const maxAiStrats =
+      workingState.aiDifficulty === 'veteran' && enemy.cp >= 3 ? 2 : 1;
+    let castCount = 0;
+    for (const strat of stratPloys) {
+      if (castCount >= maxAiStrats) break;
+      if (enemy.cp >= strat.cpCost && !enemy.activePloys.includes(strat.id)) {
         enemy = {
           ...enemy,
           cp: enemy.cp - strat.cpCost,
           activePloys: [...enemy.activePloys, strat.id],
         };
+        castCount++;
         logs.push(`🏴 敌方发动战略团策：【${strat.name}】(-${strat.cpCost} CP)！`);
       }
     }
@@ -853,12 +1126,20 @@ export function applyDamageToOperative(
     killed = true;
   }
 
+  const actualDmg = Math.max(0, targetBefore.hp - newHp);
   const attacker = attackerId ? state.operatives.find((o) => o.uid === attackerId) : undefined;
   let implantScoredSide: TeamSide | null = null;
 
   const updatedOps = state.operatives.map((op) => {
     if (fangUidUsed && op.uid === fangUidUsed) {
       return { ...op, fangSaveUsed: true };
+    }
+    if (attackerId && op.uid === attackerId && op.uid !== targetId) {
+      return {
+        ...op,
+        damageDealt: (op.damageDealt ?? 0) + actualDmg,
+        killsCount: (op.killsCount ?? 0) + (killed ? 1 : 0),
+      };
     }
     if (op.uid !== targetId) return op;
 
@@ -1388,8 +1669,9 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
 
   player = {
     ...player,
-    cp: player.cp + 1,
     activePloys: [],
+    lastCpGain: 0,
+    lastCpGainReason: undefined,
     freeRerollAvailable:
       player.roster.id === 'sw_wolf_scouts' ||
       player.equipment.includes('eq_purity_talisman'),
@@ -1398,8 +1680,9 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
 
   enemy = {
     ...enemy,
-    cp: enemy.cp + 1,
     activePloys: [],
+    lastCpGain: 0,
+    lastCpGainReason: undefined,
     freeRerollAvailable:
       enemy.roster.id === 'sw_wolf_scouts' ||
       enemy.equipment.includes('eq_purity_talisman'),
@@ -1407,7 +1690,7 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
   };
 
   logs.push(
-    `🔔 第 ${nextTp} / 4 转折点开启！双方各获 +1 CP —— 请投掷先攻骰决定本轮先后手！`
+    `🔔 第 ${nextTp} / 4 转折点开启！请投掷先攻骰决定先后手并领取本轮 CP 补给（先手 +1 CP / 后手 +2 CP 追赶补偿）！`
   );
 
   return {
@@ -1422,6 +1705,7 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
       winnerSide: null,
       rerollUsed: false,
       prevInitiativeSide: prevInit,
+      cpAwardedForTp: false,
       stormRepositionedPlayer: false,
       stormRepositionedEnemy: false,
     },
@@ -2354,6 +2638,7 @@ export function executeSingleAiActivation(
                       ...o,
                       x: prev.destX,
                       y: prev.destY,
+                      elevation: prev.destElevation,
                       ap: o.ap - 1,
                       hasChargedThisTurn: true,
                     }
@@ -2443,6 +2728,7 @@ export function executeSingleAiActivation(
                         ...o,
                         x: prev.destX,
                         y: prev.destY,
+                        elevation: prev.destElevation,
                         ap: o.ap - 1,
                         hasMovedThisActivation: true,
                       }
@@ -2486,6 +2772,7 @@ export function executeSingleAiActivation(
                     ...o,
                     x: prev.destX,
                     y: prev.destY,
+                    elevation: prev.destElevation,
                     ap: o.ap - 1,
                     hasDashedThisActivation: true,
                   }
@@ -2515,12 +2802,16 @@ export function executeSingleAiActivation(
     endActor && movedDist > 0.25
       ? {
           side: 'enemy' as const,
+          opUid: actor.uid,
           opName: actor.template.shortName,
           fromX: actor.x,
           fromY: actor.y,
           toX: endActor.x,
           toY: endActor.y,
+          fromFloor: getOperativeFloor(actor, curState.killzone),
+          toFloor: getOperativeFloor(endActor, curState.killzone),
           actionLabel: actionSummaries[0] || '机动',
+          movedAt: Date.now(),
         }
       : curState.lastMoveTrace;
 

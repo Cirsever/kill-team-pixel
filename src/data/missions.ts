@@ -24,15 +24,19 @@ export const KILLZONES: KillzoneMap[] = [
       { id: 'C', label: 'C 东侧储藏点', x: 16.5, y: 15.0, securedBy: null },
     ],
     terrains: [
-      // South (Player side) Ruin Stronghold + Vantage
+      // South (Player side) 2-Story Ruin Stronghold (1F Interior + 2F Vantage)
       {
         id: 'vk_vantage_s',
-        name: '南侧哥特废墟二层高台',
+        name: '南侧哥特双层废墟堡垒',
         trait: 'vantage',
         x: 5.2,
         y: 20.2,
         width: 4.2,
         height: 3.0,
+        twoStory: true,
+        floor1Name: '1F 废墟拱廊室内(轻掩体·0"攀爬)',
+        floor2Name: '2F 哥特制高露台(+1.5"攀爬·俯射)',
+        ladderSide: 'left',
         visualStyle: 'vantage_deck',
       },
       {
@@ -55,15 +59,19 @@ export const KILLZONES: KillzoneMap[] = [
         height: 0.8,
         visualStyle: 'ruin_l_wall',
       },
-      // North (Enemy side) Mirrored Stronghold + Vantage
+      // North (Enemy side) Mirrored 2-Story Stronghold (1F Interior + 2F Vantage)
       {
         id: 'vk_vantage_n',
-        name: '北侧哥特废墟二层高台',
+        name: '北侧哥特双层废墟堡垒',
         trait: 'vantage',
         x: 12.6,
         y: 6.8,
         width: 4.2,
         height: 3.0,
+        twoStory: true,
+        floor1Name: '1F 废墟拱廊室内(轻掩体·0"攀爬)',
+        floor2Name: '2F 哥特制高露台(+1.5"攀爬·俯射)',
+        ladderSide: 'right',
         visualStyle: 'vantage_deck',
       },
       {
@@ -447,6 +455,21 @@ export const KILLZONES: KillzoneMap[] = [
         visualStyle: 'bulkhead_wall',
       },
 
+      // Central 2-Story Command Bridge Mezzanine (1F Main Airlock + 2F Catwalk)
+      {
+        id: 'gd_vantage_bridge',
+        name: '舰桥双层全息指挥廊台',
+        trait: 'vantage',
+        x: 9.3,
+        y: 13.7,
+        width: 3.4,
+        height: 2.6,
+        twoStory: true,
+        floor1Name: '1F 舰桥底舱通道(0"攀爬·掩体)',
+        floor2Name: '2F 舰桥高架观察廊(+1.5"攀爬·俯射)',
+        ladderSide: 'south',
+        visualStyle: 'vantage_deck',
+      },
       // Plasma Pillars & Consoles inside rooms
       {
         id: 'gd_console_b1',
@@ -555,7 +578,7 @@ export const KILLZONES: KillzoneMap[] = [
     id: 'fenris_rig',
     name: '芬里斯极海 · 冰暴钻井平台',
     nameEn: 'Killzone: Fenrisian Extraction Rig',
-    subtitle: '高架钢铁栈桥 + 蒸汽暴雪遮蔽雾区',
+    subtitle: '双层高架钢铁栈桥 + 蒸汽暴雪遮蔽雾区',
     boardWidth: 22,
     boardHeight: 30,
     groundPalette: {
@@ -565,34 +588,42 @@ export const KILLZONES: KillzoneMap[] = [
       accent: '#91b4cc',
     },
     specialRuleSummary:
-      '融合《Bheta-Decima》平台机制：热能排气口喷涌的【冰雾遮蔽区】令穿过其中的射击自动受到【遮蔽 Obscured】（无法暴击且丢弃1颗普通命中）！两侧设有长条【高架栈桥制高点】。',
+      '融合《Bheta-Decima》双层平台机制：两侧【双层高架栈桥】既可走 1F 廊下遮顶管廊，也可爬上 2F 钢铁高台俯射；中央【冰雾遮蔽区】令穿过其中的射击自动受到【遮蔽 Obscured】！',
     tabletopNote:
-      '致敬《Bheta-Decima》栈桥地形与芬里斯冰雪风暴环境，最考验利用遮蔽烟雾安全过马路的能力！',
+      '致敬《Bheta-Decima》立体栈桥地形与芬里斯冰雪风暴环境，1F 廊下潜行与 2F 栈桥架枪博弈极具深度！',
     objectives: [
       { id: 'A', label: 'A 西翼抽油栈桥', x: 4.5, y: 15.0, securedBy: null },
       { id: 'B', label: 'B 核心地热熔炉', x: 11.0, y: 15.0, securedBy: null },
       { id: 'C', label: 'C 东翼停机坪', x: 17.5, y: 15.0, securedBy: null },
     ],
     terrains: [
-      // West & East Elevated Gantries
+      // West & East 2-Story Elevated Gantries (1F Under-Pipeway + 2F Upper Gantry)
       {
         id: 'fr_gantry_w',
-        name: '西翼高架钢铁栈桥',
+        name: '西翼双层高架钢铁栈桥',
         trait: 'vantage',
         x: 2.8,
         y: 11.0,
         width: 3.4,
         height: 8.0,
+        twoStory: true,
+        floor1Name: '1F 栈桥下层管廊(0"攀爬·轻掩体)',
+        floor2Name: '2F 钢铁高架栈桥(+1.5"攀爬·俯射)',
+        ladderSide: 'south',
         visualStyle: 'rig_gantry',
       },
       {
         id: 'fr_gantry_e',
-        name: '东翼高架钢铁栈桥',
+        name: '东翼双层高架钢铁栈桥',
         trait: 'vantage',
         x: 15.8,
         y: 11.0,
         width: 3.4,
         height: 8.0,
+        twoStory: true,
+        floor1Name: '1F 栈桥下层管廊(0"攀爬·轻掩体)',
+        floor2Name: '2F 钢铁高架栈桥(+1.5"攀爬·俯射)',
+        ladderSide: 'north',
         visualStyle: 'rig_gantry',
       },
       // Obscuring Thermal Steam / Blizzard Vents

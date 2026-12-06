@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type {
+  FloorLevel,
+  FloorViewMode,
   GameState,
   MovePreview,
   OperativeInstance,
@@ -7,12 +9,16 @@ import type {
 } from '../types/game';
 import {
   computeFreeMovePreview,
+  describeUnderfootSpot,
   distPoints,
   edgeDistance,
   evaluateShootingTarget,
   getBaseRadiusInches,
   getEnemiesInControlRange,
   getObjectiveControlInfo,
+  getOperativeFloor,
+  getVantageBuildingAt,
+  isValidStandingSpot,
 } from '../engine/geometry';
 import { getZoneTokenRuleInfo } from '../data/equipment';
 import { getOperativePixelCanvas } from '../renderer/pixelSprites';
@@ -48,6 +54,9 @@ interface BattlefieldCanvasProps {
   onCommitEquipmentAt: (x: number, y: number) => void;
   onCommitStrategyStormAt: (x: number, y: number) => void;
   onRepositionDeploymentAt: (x: number, y: number) => void;
+  onToggleFloorViewMode?: (mode: FloorViewMode) => void;
+  onChangeTargetMoveFloor?: (floor: FloorLevel) => void;
+  onSwitchBuildingFloorInPlace?: () => void;
 }
 
 const PX_PER_INCH = 24;
@@ -126,15 +135,26 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
   onCommitEquipmentAt,
   onCommitStrategyStormAt,
   onRepositionDeploymentAt,
+  onToggleFloorViewMode,
+  onChangeTargetMoveFloor,
+  onSwitchBuildingFloorInPlace,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoverInches, setHoverInches] = useState<{ x: number; y: number } | null>(null);
   const [hoveredOpId, setHoveredOpId] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const [focusedZoneId, setFocusedZoneId] = useState<string | null>(null);
+  const [blockedNotice, setBlockedNotice] = useState<{
+    x: number;
+    y: number;
+    text: string;
+    expiresAt: number;
+  } | null>(null);
 
   const selectedOp =
     state.operatives.find((o) => o.uid === state.selectedOperativeId) ?? null;
+  const viewMode: FloorViewMode = state.floorViewMode ?? 'all_25d';
+  const desiredMoveFloor: FloorLevel = state.targetMoveFloor ?? 2;
 
   const eventToInches = (
     clientX: number,
@@ -154,14 +174,26 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
 
   const findOperativeAt = (ix: number, iy: number): OperativeInstance | null => {
     let best: OperativeInstance | null = null;
-    let bestD = Infinity;
+    let bestScore = Infinity;
     for (const op of state.operatives) {
       if (op.hp <= 0) continue;
-      const r = getBaseRadiusInches(op.template.baseSize) + 0.35;
-      const d = distPoints(ix, iy, op.x, op.y);
-      if (d <= r && d < bestD) {
-        best = op;
-        bestD = d;
+      const opFloor = getOperativeFloor(op, state.killzone);
+      const r = getBaseRadiusInches(op.template.baseSize) + 0.4;
+      // Account for slight visual upward shift on 2F
+      const effY = opFloor === 2 ? op.y - 0.22 : op.y;
+      const d = Math.min(distPoints(ix, iy, op.x, op.y), distPoints(ix, iy, op.x, effY));
+      if (d <= r) {
+        const floorPenalty =
+          viewMode === 'floor_1' && opFloor === 2
+            ? 0.5
+            : viewMode === 'floor_2' && opFloor === 1
+            ? 0.5
+            : 0;
+        const score = d + floorPenalty;
+        if (score < bestScore) {
+          best = op;
+          bestScore = score;
+        }
       }
     }
     return best;
@@ -184,6 +216,15 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       extra += 1;
     }
     return extra;
+  };
+
+  const showCanvasFeedback = (x: number, y: number, text: string) => {
+    setBlockedNotice({
+      x,
+      y,
+      text,
+      expiresAt: Date.now() + 2500,
+    });
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -247,6 +288,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
 
       let targetX = pt.x;
       let targetY = pt.y;
+      let moveTargetFloor: FloorLevel = desiredMoveFloor;
       if (
         state.actionMode === 'charge' &&
         clickedOp &&
@@ -259,6 +301,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           0.45;
         targetX = clickedOp.x + Math.cos(ang) * contactDist;
         targetY = clickedOp.y + Math.sin(ang) * contactDist;
+        moveTargetFloor = getOperativeFloor(clickedOp, state.killzone);
       }
 
       const teamEq =
@@ -275,10 +318,17 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         state.operatives,
         state.zoneTokens,
         getExtraMoveInches(selectedOp),
-        teamEq
+        teamEq,
+        moveTargetFloor
       );
       if (preview.valid) {
         onCommitMove(preview);
+      } else {
+        showCanvasFeedback(
+          targetX,
+          targetY,
+          `⚠️ 无法落脚：${preview.reasonIfInvalid || `${preview.totalInches}" 超出移动上限`}`
+        );
       }
       return;
     }
@@ -300,6 +350,12 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           );
           if (prev.valid) {
             onSelectShootTarget(clickedOp.uid, prev);
+          } else {
+            showCanvasFeedback(
+              clickedOp.x,
+              clickedOp.y,
+              `🔒 无法射击【${clickedOp.template.shortName}】：${prev.blockedReason || '无合法视线'}`
+            );
           }
         }
         return;
@@ -308,8 +364,24 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
 
     // 3. Melee Fight target click
     if (canControlActiveSide && selectedOp && state.actionMode === 'fight' && clickedOp) {
-      if (clickedOp.side !== selectedOp.side && edgeDistance(selectedOp, clickedOp) <= 1.05) {
-        onSelectFightTarget(clickedOp.uid);
+      if (clickedOp.side !== selectedOp.side) {
+        const opFloor = getOperativeFloor(selectedOp, state.killzone);
+        const enemyFloor = getOperativeFloor(clickedOp, state.killzone);
+        if (opFloor !== enemyFloor) {
+          showCanvasFeedback(
+            clickedOp.x,
+            clickedOp.y,
+            `🔒 楼层不同无法近战：我方在 ${opFloor}F，敌方在 ${enemyFloor}F！`
+          );
+        } else if (edgeDistance(selectedOp, clickedOp) <= 1.05) {
+          onSelectFightTarget(clickedOp.uid);
+        } else {
+          showCanvasFeedback(
+            clickedOp.x,
+            clickedOp.y,
+            `🔒 距离超过 1" 近战控制区，请先【冲锋】贴近！`
+          );
+        }
         return;
       }
     }
@@ -558,7 +630,30 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       }
       ctx.restore();
 
-      // 2. Render Rich Pixel Terrain Features
+      // Optional Multi-Layer Debug Coordinate Grid (2" x 2")
+      if (viewMode === 'layer_debug') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(110, 225, 255, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.font = `700 9px ${HD_UI_FONT}`;
+        ctx.fillStyle = 'rgba(145, 235, 255, 0.72)';
+        for (let gx = 2; gx < 22; gx += 2) {
+          ctx.beginPath();
+          ctx.moveTo(gx * PX_PER_INCH, 0);
+          ctx.lineTo(gx * PX_PER_INCH, CANVAS_H);
+          ctx.stroke();
+          ctx.fillText(`${gx}"`, gx * PX_PER_INCH + 2, 12);
+        }
+        for (let gy = 2; gy < 30; gy += 2) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy * PX_PER_INCH);
+          ctx.lineTo(CANVAS_W, gy * PX_PER_INCH);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 2. Render Rich 2.5D Terrain Features & Two-Story Multi-Layer Buildings
       const sortedTerrains = [...kz.terrains].sort((a, b) => {
         const order = (t: string) =>
           t === 'vantage' ? 0 : t === 'obscuring' ? 1 : t === 'light' ? 2 : 3;
@@ -572,29 +667,198 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         const th = Math.round(t.height * PX_PER_INCH);
 
         if (t.trait === 'vantage') {
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
-          ctx.fillRect(tx + 4, ty + 4, tw, th);
-          ctx.fillStyle = t.visualStyle === 'rig_gantry' ? '#4a5c6b' : '#6e695c';
+          ctx.save();
+          const wallDepth = 8; // 2.5D vertical extrusion height
+
+          // Step A: Always render 1F Ground Interior Tile Floor & Arched Entrances underneath!
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+          ctx.fillRect(tx + 4, ty + 5, tw, th + 3);
+          ctx.fillStyle = '#252b34';
           ctx.fillRect(tx, ty, tw, th);
-          // Steel floor grating & corner rivets
-          ctx.fillStyle = 'rgba(20, 24, 30, 0.25)';
-          for (let gx = tx + 8; gx < tx + tw - 4; gx += 10) {
-            ctx.fillRect(gx, ty + 4, 2, th - 8);
+
+          // 1F Checkered Tactical Floor Tiles (makes 1F unmistakably readable!)
+          for (let iy = ty + 3; iy < ty + th - 3; iy += 10) {
+            for (let ix = tx + 3; ix < tx + tw - 3; ix += 10) {
+              if (((ix + iy) / 10) % 2 === 0) {
+                ctx.fillStyle = 'rgba(120, 195, 235, 0.12)';
+                ctx.fillRect(ix, iy, 8, 8);
+              }
+            }
           }
-          // Yellow-black climb ladder rungs on side
-          ctx.fillStyle = '#f2c835';
-          for (let ly = ty + 6; ly < ty + Math.min(th - 4, 30); ly += 5) {
-            ctx.fillRect(tx + 2, ly, 6, 2);
+
+          // 1F Threshold Doorways (Top & Bottom entrances)
+          const doorW = Math.min(26, Math.max(16, Math.round(tw * 0.24)));
+          const doorX = Math.round(tx + tw / 2 - doorW / 2);
+          ctx.fillStyle = '#151920';
+          ctx.fillRect(doorX, ty, doorW, 5);
+          ctx.fillRect(doorX, ty + th - 5, doorW, 5);
+          ctx.fillStyle = '#64d2ff';
+          ctx.fillRect(doorX + 2, ty + 1, doorW - 4, 2);
+          ctx.fillRect(doorX + 2, ty + th - 3, doorW - 4, 2);
+
+          // Step B: Render 2F Upper Platform according to FloorViewMode!
+          const opsOn1FInside = state.operatives.filter(
+            (o) =>
+              o.hp > 0 &&
+              getOperativeFloor(o, kz) === 1 &&
+              o.x >= t.x - 0.15 &&
+              o.x <= t.x + t.width + 0.15 &&
+              o.y >= t.y - 0.15 &&
+              o.y <= t.y + t.height + 0.15
+          );
+          const isPreviewing1FHere =
+            Boolean(hoverInches) &&
+            desiredMoveFloor === 1 &&
+            (state.actionMode === 'move' ||
+              state.actionMode === 'dash' ||
+              state.actionMode === 'fall_back' ||
+              state.actionMode === 'charge') &&
+            hoverInches!.x >= t.x - 0.2 &&
+            hoverInches!.x <= t.x + t.width + 0.2 &&
+            hoverInches!.y >= t.y - 0.2 &&
+            hoverInches!.y <= t.y + t.height + 0.2;
+
+          if (viewMode === 'floor_1') {
+            // 1F Cutaway Mode: Ghost the 2F roof into a clean cyan blueprint wireframe!
+            ctx.strokeStyle = 'rgba(100, 210, 255, 0.78)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 4]);
+            ctx.strokeRect(tx + 1, ty + 1, tw - 2, th - 2);
+            ctx.setLineDash([]);
+            drawHdPill(
+              ctx,
+              tx + tw / 2,
+              ty + th - 11,
+              `🏠 1F ${t.floor1Name || '一层室内掩体'} (0"攀爬)`,
+              {
+                bg: 'rgba(12, 24, 34, 0.94)',
+                border: '#64d2ff',
+                color: '#dff7ff',
+                fontSize: 10,
+              }
+            );
+          } else {
+            // 2.5D Stereoscopic Facade Wall along southern edge (shows 1F arched doorway + 2F height!)
+            ctx.fillStyle = t.visualStyle === 'rig_gantry' ? '#2c3844' : '#433f36';
+            ctx.fillRect(tx, ty + th - wallDepth, tw, wallDepth + 2);
+            // 1F Arched Doorway on front 2.5D wall
+            ctx.fillStyle = '#12161d';
+            ctx.fillRect(doorX, ty + th - wallDepth + 1, doorW, wallDepth + 1);
+            ctx.strokeStyle = '#64d2ff';
+            ctx.lineWidth = 1.3;
+            ctx.strokeRect(doorX, ty + th - wallDepth + 1, doorW, wallDepth);
+
+            // Elevated 2F Upper Deck (shifted up by -5px for unmistakable 2.5D立体高度!)
+            const roofY = ty - 5;
+            const roofAlpha =
+              opsOn1FInside.length > 0 || isPreviewing1FHere ? 0.56 : 0.95;
+            ctx.save();
+            ctx.globalAlpha = roofAlpha;
+            ctx.fillStyle = t.visualStyle === 'rig_gantry' ? '#4f6375' : '#736d5e';
+            ctx.fillRect(tx, roofY, tw, th);
+
+            // 2F Steel floor grating
+            ctx.fillStyle = 'rgba(18, 22, 28, 0.28)';
+            for (let gx = tx + 8; gx < tx + tw - 4; gx += 10) {
+              ctx.fillRect(gx, roofY + 4, 2, th - 8);
+            }
+            ctx.restore();
+
+            // Automatic Circular X-Ray Cutaway Windows around any 1F Operative or 1F Move Cursor!
+            const cutawayPoints: Array<{ x: number; y: number; r: number }> = [
+              ...opsOn1FInside.map((o) => ({
+                x: o.x * PX_PER_INCH,
+                y: o.y * PX_PER_INCH,
+                r: 22,
+              })),
+              ...(isPreviewing1FHere && hoverInches
+                ? [
+                    {
+                      x: hoverInches.x * PX_PER_INCH,
+                      y: hoverInches.y * PX_PER_INCH,
+                      r: 24,
+                    },
+                  ]
+                : []),
+            ];
+            for (const cp of cutawayPoints) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(cp.x, cp.y, cp.r, 0, Math.PI * 2);
+              ctx.clip();
+              // Re-expose crisp 1F checkered interior inside the X-Ray lens!
+              ctx.fillStyle = '#1f2833';
+              ctx.fillRect(tx, ty, tw, th);
+              for (let iy = ty + 3; iy < ty + th - 3; iy += 10) {
+                for (let ix = tx + 3; ix < tx + tw - 3; ix += 10) {
+                  if (((ix + iy) / 10) % 2 === 0) {
+                    ctx.fillStyle = 'rgba(100, 210, 255, 0.22)';
+                    ctx.fillRect(ix, iy, 8, 8);
+                  }
+                }
+              }
+              ctx.restore();
+
+              ctx.save();
+              ctx.strokeStyle = '#64d2ff';
+              ctx.lineWidth = 1.6;
+              ctx.setLineDash([3, 3]);
+              ctx.beginPath();
+              ctx.arc(cp.x, cp.y, cp.r, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Prominent Yellow Climb Ladder on configured ladderSide
+            const ladderX =
+              t.ladderSide === 'right'
+                ? tx + tw - 10
+                : t.ladderSide === 'north' || t.ladderSide === 'south'
+                ? tx + 8
+                : tx + 3;
+            ctx.fillStyle = '#1b1f26';
+            ctx.fillRect(ladderX - 1, roofY + 4, 9, Math.min(th - 4, 34));
+            ctx.fillStyle = '#ffd54f';
+            for (let ly = roofY + 6; ly < roofY + Math.min(th - 2, 36); ly += 5) {
+              ctx.fillRect(ladderX, ly, 7, 2.2);
+            }
+
+            // 2F Gold Safety Railing Border
+            ctx.strokeStyle = viewMode === 'floor_2' ? '#ffe066' : '#d8b768';
+            ctx.lineWidth = viewMode === 'floor_2' ? 2.6 : 2;
+            ctx.strokeRect(tx + 1, roofY + 1, tw - 2, th - 2);
+
+            if (viewMode === 'layer_debug') {
+              drawHdPill(
+                ctx,
+                tx + tw / 2,
+                roofY + 11,
+                `🏢 双层: 1F室内 + ▲2F高台 (${t.width}"×${t.height}")`,
+                {
+                  bg: 'rgba(14, 22, 32, 0.94)',
+                  border: '#64d2ff',
+                  color: '#e8fbff',
+                  fontSize: 9.5,
+                }
+              );
+            } else {
+              drawHdPill(
+                ctx,
+                tx + tw - 44,
+                roofY + th - 10,
+                opsOn1FInside.length > 0
+                  ? `🏠1F(${opsOn1FInside.length}) · ▲2F高台`
+                  : '🏠1F / ▲2F双层楼',
+                {
+                  bg: 'rgba(16, 20, 27, 0.92)',
+                  border: '#d4b46a',
+                  color: '#ffe89e',
+                  fontSize: 9.8,
+                }
+              );
+            }
           }
-          ctx.strokeStyle = '#d4b46a';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(tx + 1, ty + 1, tw - 2, th - 2);
-          drawHdPill(ctx, tx + tw - 33, ty + th - 11, '▲ 2F制高点', {
-            bg: 'rgba(16, 20, 27, 0.9)',
-            border: '#d4b46a',
-            color: '#ffe89e',
-            fontSize: 10,
-          });
+          ctx.restore();
         } else if (t.trait === 'obscuring') {
           ctx.save();
           ctx.fillStyle = 'rgba(185, 230, 250, 0.22)';
@@ -1085,7 +1349,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               state.operatives,
               state.zoneTokens,
               extra,
-              teamEq
+              teamEq,
+              desiredMoveFloor
             );
 
             ctx.save();
@@ -1101,15 +1366,22 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             ctx.setLineDash([]);
 
             const gx = prev.destX * PX_PER_INCH;
-            const gy = prev.destY * PX_PER_INCH;
+            const gy =
+              prev.destY * PX_PER_INCH - (prev.destElevation === 2 ? 5 : 0);
             const gr = getBaseRadiusInches(selectedOp.template.baseSize) * PX_PER_INCH;
             ctx.fillStyle = prev.valid
-              ? 'rgba(120, 245, 165, 0.34)'
+              ? prev.destElevation === 2
+                ? 'rgba(255, 220, 100, 0.34)'
+                : 'rgba(100, 215, 255, 0.30)'
               : 'rgba(255, 82, 82, 0.32)';
             ctx.beginPath();
             ctx.arc(gx, gy, gr, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = prev.valid ? '#7cf5a5' : '#ff5252';
+            ctx.strokeStyle = prev.valid
+              ? prev.destElevation === 2
+                ? '#ffd54f'
+                : '#7cf5a5'
+              : '#ff5252';
             ctx.lineWidth = 2;
             ctx.stroke();
 
@@ -1120,6 +1392,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
                   ...selectedOp,
                   x: prev.destX,
                   y: prev.destY,
+                  elevation: prev.destElevation,
                   order: firstRanged.rules.includes('silent') ? selectedOp.order : 'engage',
                   hasMovedThisActivation: state.actionMode === 'move',
                 };
@@ -1148,12 +1421,23 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             }
 
             const tags: string[] = [`${prev.totalInches}"/${prev.maxInches}"`];
-            if (prev.climbPenaltyInches > 0) tags.push(`含攀爬${prev.climbPenaltyInches}"`);
-            if (prev.onVantage) tags.push('▲制高点');
-            if (prev.inCoverFromEnemies > 0) tags.push('掩体');
-            if (prev.inStorm) tags.push('风暴内');
+            if (prev.isTwoStoryBuildingAtDest) {
+              if (prev.destElevation === 2) {
+                tags.push(
+                  prev.climbPenaltyInches > 0
+                    ? `▲登2F高台(含攀爬${prev.climbPenaltyInches}")`
+                    : '▲2F二层高台'
+                );
+              } else {
+                tags.push('🏠进1F一层室内(0"攀爬)');
+              }
+            } else if (prev.climbPenaltyInches > 0) {
+              tags.push(`含攀爬${prev.climbPenaltyInches}"`);
+            }
+            if (prev.inCoverFromEnemies > 0) tags.push('🛡️掩体');
+            if (prev.inStorm) tags.push('❄️风暴内');
             if (prev.contestedObjectives.length > 0)
-              tags.push(`夺点${prev.contestedObjectives.join('')}`);
+              tags.push(`🚩夺点${prev.contestedObjectives.join('')}`);
 
             const labelText = prev.valid
               ? tags.join(' · ')
@@ -1495,73 +1779,132 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         ctx.restore();
       }
 
-      // 8. Render All Alive Operatives (Q-Version 2D Chibi Miniatures + Smooth Vector UI)
+      // 8. Render All Alive Operatives (Non-Occluding 2.5D Translucent Pedestals + Lifted Chibi Standees + 1F/2F Floor Tags)
+      const wallNow = Date.now();
       const aliveOps = state.operatives
         .filter((o) => o.hp > 0)
-        .sort((a, b) => a.y - b.y);
+        .sort((a, b) => {
+          const fa = getOperativeFloor(a, kz);
+          const fb = getOperativeFloor(b, kz);
+          if (fa !== fb) return fa - fb;
+          return a.y - b.y;
+        });
 
       const animFrame: 0 | 1 = Math.floor(now / 520) % 2 === 0 ? 0 : 1;
 
       for (const op of aliveOps) {
-        const ox = Math.round(op.x * PX_PER_INCH);
-        const oy = Math.round(op.y * PX_PER_INCH);
+        const opFloor = getOperativeFloor(op, kz);
+        const inTwoStory = Boolean(getVantageBuildingAt(op.x, op.y, kz));
+
+        // Smooth 220ms Ease-Out Movement Interpolation along lastMoveTrace!
+        let interpX = op.x;
+        let interpY = op.y;
+        if (
+          state.lastMoveTrace &&
+          state.lastMoveTrace.opUid === op.uid &&
+          state.lastMoveTrace.movedAt
+        ) {
+          const elapsed = wallNow - state.lastMoveTrace.movedAt;
+          if (elapsed >= 0 && elapsed < 230) {
+            const tRaw = elapsed / 230;
+            const ease = 1 - Math.pow(1 - tRaw, 3);
+            interpX =
+              state.lastMoveTrace.fromX +
+              (op.x - state.lastMoveTrace.fromX) * ease;
+            interpY =
+              state.lastMoveTrace.fromY +
+              (op.y - state.lastMoveTrace.fromY) * ease;
+          }
+        }
+
+        const ox = Math.round(interpX * PX_PER_INCH);
+        const trueGroundY = Math.round(interpY * PX_PER_INCH);
+        // 2F operatives sit slightly elevated (-6px) on the 2.5D upper platform!
+        const oy = opFloor === 2 ? trueGroundY - 6 : trueGroundY;
         const baseR = Math.round(getBaseRadiusInches(op.template.baseSize) * PX_PER_INCH);
         const isSelected = op.uid === state.selectedOperativeId;
+        const isHovered = op.uid === hoveredOpId;
+
+        // Layer View Mode Dimming (1F Cutaway ghosts 2F units; 2F View dims 1F units)
+        const layerDimAlpha =
+          viewMode === 'floor_1' && opFloor === 2
+            ? 0.28
+            : viewMode === 'floor_2' && opFloor === 1
+            ? 0.42
+            : 1.0;
 
         ctx.save();
-        if (isSelected) {
-          ctx.fillStyle = op.isCounteracting
-            ? 'rgba(124, 232, 255, 0.34)'
-            : 'rgba(255, 220, 85, 0.28)';
+        ctx.globalAlpha = layerDimAlpha;
+
+        // 8A. True-Scale Non-Occluding Translucent Base Ring (see terrain & objectives right underneath!)
+        const rx = op.template.baseSize === '60x35mm' ? baseR + 3 : baseR;
+        const ry = op.template.baseSize === '60x35mm' ? Math.round(baseR * 0.72) : baseR;
+
+        // If on 2F, draw golden 2.5D pedestal rim shadow underneath
+        if (opFloor === 2) {
+          ctx.fillStyle = 'rgba(15, 18, 24, 0.55)';
           ctx.beginPath();
-          ctx.arc(ox, oy + 4, baseR + 6, 0, Math.PI * 2);
+          ctx.ellipse(ox, oy + 4, rx + 2, Math.round(ry * 0.82), 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = op.isCounteracting ? '#7ce8ff' : '#ffd54f';
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-        } else {
-          ctx.strokeStyle =
-            op.side === 'player'
-              ? op.activatedThisTurn
-                ? 'rgba(85, 145, 225, 0.45)'
-                : '#4da3ff'
-              : op.activatedThisTurn
-              ? 'rgba(215, 95, 85, 0.45)'
-              : '#ff6b63';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.ellipse(
-            ox,
-            oy + 5,
-            op.template.baseSize === '60x35mm' ? baseR + 4 : baseR + 1,
-            Math.round(baseR * 0.65),
-            0,
-            0,
-            Math.PI * 2
-          );
+          ctx.strokeStyle = 'rgba(255, 213, 79, 0.88)';
+          ctx.lineWidth = 1.6;
           ctx.stroke();
         }
 
+        // Translucent Glass Base Center (0.14 alpha so floor tiles / Objective A-B-C / cover stay crystal clear!)
+        ctx.fillStyle = isSelected
+          ? op.isCounteracting
+            ? 'rgba(124, 232, 255, 0.22)'
+            : 'rgba(255, 224, 102, 0.20)'
+          : op.side === 'player'
+          ? 'rgba(65, 160, 255, 0.14)'
+          : 'rgba(255, 95, 85, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(ox, oy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp Team Outer Rim + Selection Halo
+        ctx.strokeStyle = isSelected
+          ? op.isCounteracting
+            ? '#7ce8ff'
+            : '#ffe066'
+          : op.side === 'player'
+          ? op.activatedThisTurn
+            ? 'rgba(95, 165, 245, 0.62)'
+            : '#4fc3f7'
+          : op.activatedThisTurn
+          ? 'rgba(235, 110, 100, 0.62)'
+          : '#ff6b63';
+        ctx.lineWidth = isSelected || isHovered ? 2.8 : 2.1;
+        ctx.stroke();
+
+        // Exact Ground Center Crosshair Dot (shows exact standing coordinate without covering terrain!)
+        ctx.fillStyle = isSelected ? '#ffe066' : 'rgba(255, 255, 255, 0.78)';
+        ctx.beginPath();
+        ctx.arc(ox, oy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 8B. Lifted Q-Version Chibi Standee (shifted up to oy - 22 so boots rest near upper rim, leaving base center 100% visible!)
         const spriteCanvas = getOperativePixelCanvas(
           op.template,
           false,
           op.activatedThisTurn && !op.isCounteracting ? 0 : animFrame
         );
-        const drawSize = 54;
+        const drawSize = 48;
+        const standeeCenterY = oy - 21;
 
         if (op.activatedThisTurn && !isSelected && !op.isCounteracting) {
-          ctx.globalAlpha = 0.72;
+          ctx.globalAlpha = layerDimAlpha * 0.75;
         }
-        if (op.hitFlashUntil && op.hitFlashUntil > now) {
+        if (op.hitFlashUntil && op.hitFlashUntil > wallNow) {
           ctx.filter = 'brightness(2.2)';
         }
 
-        // Smooth high-quality vector/bicubic sampling for 2D Chibi sticker sprites!
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         if (op.facing === 'left') {
           ctx.save();
-          ctx.translate(ox, oy - 14);
+          ctx.translate(ox, standeeCenterY);
           ctx.scale(-1, 1);
           ctx.drawImage(spriteCanvas, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
           ctx.restore();
@@ -1569,20 +1912,20 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.drawImage(
             spriteCanvas,
             ox - drawSize / 2,
-            oy - 14 - drawSize / 2,
+            standeeCenterY - drawSize / 2,
             drawSize,
             drawSize
           );
         }
         ctx.filter = 'none';
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = layerDimAlpha;
 
-        // HP Bar
-        const barW = 36;
-        const barH = 5;
+        // 8C. Compact HP Bar tucked cleanly BELOW the base ring (never covers underfoot area!)
+        const barW = 34;
+        const barH = 4.5;
         const barX = ox - barW / 2;
-        const barY = oy + 11;
-        ctx.fillStyle = '#14171d';
+        const barY = oy + ry + 3;
+        ctx.fillStyle = '#12161d';
         ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
         const hpRatio = Math.max(0, op.hp / op.maxHp);
         ctx.fillStyle =
@@ -1593,9 +1936,27 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             : '#ef5350';
         ctx.fillRect(barX, barY, Math.round(barW * hpRatio), barH);
 
-        // KT Order Token Badge
-        const tokX = ox + 18;
-        const tokY = oy + 2;
+        // 8D. Explicit Floor Badge (`▲2F` or `🏠1F` when inside/near two-story building or debug mode)
+        if (opFloor === 2 || inTwoStory || viewMode !== 'all_25d') {
+          const flTag = opFloor === 2 ? '▲2F' : '1F';
+          const flX = ox - rx - 4;
+          const flY = oy - 2;
+          ctx.fillStyle =
+            opFloor === 2 ? 'rgba(34, 26, 10, 0.94)' : 'rgba(13, 25, 36, 0.94)';
+          ctx.strokeStyle = opFloor === 2 ? '#ffd54f' : '#64d2ff';
+          ctx.lineWidth = 1.3;
+          ctx.fillRect(flX - 12, flY - 6, 24, 12);
+          ctx.strokeRect(flX - 12, flY - 6, 24, 12);
+          ctx.font = `800 8.5px ${HD_UI_FONT}`;
+          ctx.fillStyle = opFloor === 2 ? '#ffe899' : '#d6f5ff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(flTag, flX, flY + 0.5);
+        }
+
+        // KT Order Token Badge on right rim
+        const tokX = ox + rx + 4;
+        const tokY = oy - 2;
         if (op.order === 'engage') {
           ctx.fillStyle = '#ff7b29';
           ctx.beginPath();
@@ -1617,7 +1978,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.fillRect(tokX - 2, tokY - 2, 4, 4);
         }
 
-        // AP Pips
+        // AP Pips above standee
         if ((!op.activatedThisTurn || op.isCounteracting) && op.ap > 0) {
           for (let p = 0; p < op.ap; p++) {
             ctx.fillStyle = op.isCounteracting
@@ -1625,17 +1986,18 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               : op.side === 'player'
               ? '#5ce1ff'
               : '#ffd54f';
-            ctx.fillRect(ox - 16 + p * 6, oy - 38, 4.5, 4.5);
+            ctx.fillRect(ox - 14 + p * 6, standeeCenterY - 27, 4.5, 4.5);
             ctx.strokeStyle = '#12151a';
             ctx.lineWidth = 1;
-            ctx.strokeRect(ox - 16 + p * 6, oy - 38, 4.5, 4.5);
+            ctx.strokeRect(ox - 14 + p * 6, standeeCenterY - 27, 4.5, 4.5);
           }
         }
 
         // Overhead Status Tags (Deferred HD Vector Pills)
+        const tagY = standeeCenterY - 35;
         if (op.onGuard) {
           deferredTopLabels.push(() =>
-            drawHdPill(ctx, ox, oy - 47, '警戒待命', {
+            drawHdPill(ctx, ox, tagY, '警戒待命', {
               bg: 'rgba(20, 18, 14, 0.94)',
               border: '#ffb74d',
               color: '#ffe4ad',
@@ -1646,7 +2008,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         } else if (op.markerlights > 0) {
           const mlCount = op.markerlights;
           deferredTopLabels.push(() =>
-            drawHdPill(ctx, ox, oy - 47, `标记×${mlCount}`, {
+            drawHdPill(ctx, ox, tagY, `标记×${mlCount}`, {
               bg: 'rgba(24, 22, 12, 0.94)',
               border: '#ffeb3b',
               color: '#fff9b0',
@@ -1656,7 +2018,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           );
         } else if (op.omnispexScanned) {
           deferredTopLabels.push(() =>
-            drawHdPill(ctx, ox, oy - 47, '破隐锁定', {
+            drawHdPill(ctx, ox, tagY, '破隐锁定', {
               bg: 'rgba(13, 24, 18, 0.94)',
               border: '#69f0ae',
               color: '#d0ffe5',
@@ -1666,7 +2028,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           );
         } else if (op.obscuredBuff) {
           deferredTopLabels.push(() =>
-            drawHdPill(ctx, ox, oy - 47, '冰霜帷幕', {
+            drawHdPill(ctx, ox, tagY, '冰霜帷幕', {
               bg: 'rgba(13, 22, 32, 0.94)',
               border: '#80d8ff',
               color: '#dff6ff',
@@ -1679,11 +2041,56 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         ctx.restore();
       }
 
-      // 9. Transient Combat Effects
+      // 8.5 Multi-Layer Debug Cursor Telemetry Probe
+      if (viewMode === 'layer_debug' && hoverInches) {
+        const hx = hoverInches.x * PX_PER_INCH;
+        const hy = hoverInches.y * PX_PER_INCH;
+        const bldg = getVantageBuildingAt(hoverInches.x, hoverInches.y, kz);
+        const spot1F = selectedOp
+          ? isValidStandingSpot(hoverInches.x, hoverInches.y, selectedOp, kz, state.operatives, false, 1)
+          : { ok: true };
+        const spot2F =
+          bldg && selectedOp
+            ? isValidStandingSpot(hoverInches.x, hoverInches.y, selectedOp, kz, state.operatives, false, 2)
+            : null;
+        const debugMsg = bldg
+          ? `🔧 (${hoverInches.x.toFixed(1)}",${hoverInches.y.toFixed(1)}") 双层楼 | 1F:${
+              spot1F.ok ? '可进室内' : spot1F.reason
+            } | 2F:${spot2F?.ok ? '可登高台' : spot2F?.reason}`
+          : `🔧 (${hoverInches.x.toFixed(1)}",${hoverInches.y.toFixed(1)}") 单层地面 | ${
+              spot1F.ok ? '✓可通行落脚' : `✗受阻:${spot1F.reason}`
+            }`;
+        deferredTopLabels.push(() =>
+          drawHdPill(ctx, hx, hy + 22, debugMsg, {
+            bg: 'rgba(10, 18, 28, 0.96)',
+            border: '#64d2ff',
+            color: '#e0f7ff',
+            fontSize: 10.5,
+          })
+        );
+      }
+
+      // 8.8 Click-on-Blocked Target / Invalid Move Diagnostic Pill
+      if (blockedNotice && blockedNotice.expiresAt > wallNow) {
+        const bx = blockedNotice.x * PX_PER_INCH;
+        const by = blockedNotice.y * PX_PER_INCH - 26;
+        const msg = blockedNotice.text;
+        deferredTopLabels.push(() =>
+          drawHdPill(ctx, bx, by, msg, {
+            bg: 'rgba(38, 12, 14, 0.96)',
+            border: '#ff5252',
+            color: '#ffd6d6',
+            dotColor: '#ff5252',
+            fontSize: 11.5,
+          })
+        );
+      }
+
+      // 9. Transient Combat Effects (using wallNow so Date.now() timestamps animate reliably!)
       for (const fx of state.effects) {
-        const age = now - fx.createdAt;
-        if (age > 1100) continue;
-        const t = age / 1100;
+        const age = wallNow - fx.createdAt;
+        if (age < 0 || age > 1150) continue;
+        const t = age / 1150;
 
         ctx.save();
         if (
@@ -1696,8 +2103,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.strokeStyle = fx.color;
           ctx.lineWidth = 4;
           ctx.beginPath();
-          ctx.moveTo(fx.x * PX_PER_INCH, fx.y * PX_PER_INCH - 10);
-          ctx.lineTo(fx.targetX * PX_PER_INCH, fx.targetY * PX_PER_INCH - 10);
+          ctx.moveTo(fx.x * PX_PER_INCH, fx.y * PX_PER_INCH - 14);
+          ctx.lineTo(fx.targetX * PX_PER_INCH, fx.targetY * PX_PER_INCH - 14);
           ctx.stroke();
         } else if (fx.type === 'explosion' && age < 650) {
           ctx.globalAlpha = 1 - age / 650;
@@ -1710,7 +2117,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ctx.strokeStyle = '#fff59d';
           ctx.lineWidth = 4;
           const cx = fx.x * PX_PER_INCH;
-          const cy = fx.y * PX_PER_INCH - 10;
+          const cy = fx.y * PX_PER_INCH - 14;
           ctx.beginPath();
           ctx.moveTo(cx - 16, cy - 16);
           ctx.lineTo(cx + 16, cy + 16);
@@ -1725,7 +2132,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           const fxText = fx.text;
           const fxCol = fx.color;
           const fxX = fx.x * PX_PER_INCH;
-          const fxY = fx.y * PX_PER_INCH - 26 - t * 24;
+          const fxY = fx.y * PX_PER_INCH - 28 - t * 26;
           deferredTopLabels.push(() => {
             ctx.save();
             ctx.globalAlpha = fxAlpha;
@@ -1755,8 +2162,89 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
     return () => cancelAnimationFrame(animId);
   });
 
+  const hoveredOp = hoveredOpId
+    ? state.operatives.find((o) => o.uid === hoveredOpId && o.hp > 0) ?? null
+    : null;
+  const focusUnderfootOp = hoveredOp ?? selectedOp;
+  const isMovingAction =
+    state.phase === 'firefight' &&
+    (state.actionMode === 'move' ||
+      state.actionMode === 'dash' ||
+      state.actionMode === 'fall_back' ||
+      state.actionMode === 'charge');
+  const selectedOpInTwoStory =
+    selectedOp && selectedOp.hp > 0
+      ? getVantageBuildingAt(selectedOp.x, selectedOp.y, state.killzone)
+      : undefined;
+  const selectedOpFloor: FloorLevel =
+    selectedOp && selectedOp.hp > 0
+      ? getOperativeFloor(selectedOp, state.killzone)
+      : 1;
+
   return (
     <div className={`killzone-canvas-wrap ${zoomed ? 'zoomed-stage' : ''}`}>
+      {/* Top Multi-Layer Building View & Debugger Bar */}
+      <div className="floor-layer-toolbar">
+        <div className="floor-view-group" title="切换双层建筑视角或开启多层碰撞与坐标调试">
+          {(
+            [
+              { id: 'all_25d', label: '🏢 2.5D立体' },
+              { id: 'floor_1', label: '🏠 1F室内剖面' },
+              { id: 'floor_2', label: '▲ 2F二层高台' },
+              { id: 'layer_debug', label: '🔧 多层调试' },
+            ] as Array<{ id: FloorViewMode; label: string }>
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={`floor-view-chip ${viewMode === m.id ? 'active' : ''}`}
+              onClick={() => onToggleFloorViewMode?.(m.id)}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Active Floor Target Selector when Moving / Charging into Two-Story Buildings */}
+        {isMovingAction && onChangeTargetMoveFloor && (
+          <div className="move-floor-selector" title="移动进入双层建筑时，主动选择进入1F一层室内或攀登2F二层高台">
+            <span className="move-floor-label">进楼落脚层:</span>
+            <button
+              type="button"
+              className={`move-floor-btn ${desiredMoveFloor === 1 ? 'active f1' : ''}`}
+              onClick={() => onChangeTargetMoveFloor(1)}
+            >
+              🏠 进1F室内 (0"攀爬)
+            </button>
+            <button
+              type="button"
+              className={`move-floor-btn ${desiredMoveFloor === 2 ? 'active f2' : ''}`}
+              onClick={() => onChangeTargetMoveFloor(2)}
+            >
+              ▲ 登2F高台 (+1.5"俯射)
+            </button>
+          </div>
+        )}
+
+        {/* In-Place 1F <-> 2F Stairs/Ladder Switch Button when standing inside a 2-story building */}
+        {canControlActiveSide &&
+          state.phase === 'firefight' &&
+          selectedOp &&
+          selectedOp.side === state.activeTurnSide &&
+          selectedOpInTwoStory &&
+          selectedOp.ap >= 1 &&
+          onSwitchBuildingFloorInPlace && (
+            <button
+              type="button"
+              className="switch-floor-inplace-btn"
+              onClick={onSwitchBuildingFloorInPlace}
+              title="消耗 1 AP 沿建筑内梯口在 1F 室内与 2F 二层高台之间直接上下楼"
+            >
+              🪜 原地{selectedOpFloor === 2 ? '下至1F室内' : '攀上▲2F高台'} (1AP)
+            </button>
+          )}
+      </div>
+
       {state.zoneTokens.length > 0 && (
         <div
           className="zone-filter-strip"
@@ -1837,6 +2325,25 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         onContextMenu={handleContextMenu}
         className="killzone-canvas"
       />
+
+      {/* Bottom Under-Foot Terrain & Elevation Inspector Bar (Eliminates any ambiguity under chess pieces!) */}
+      {focusUnderfootOp && (
+        <div className="underfoot-inspector-bar">
+          <span className="underfoot-op-tag">
+            📍 {focusUnderfootOp.side === 'player' ? '🔵' : '🔴'}【
+            {focusUnderfootOp.template.shortName}】脚下区域：
+          </span>
+          <span className="underfoot-detail-text">
+            {describeUnderfootSpot(
+              focusUnderfootOp.x,
+              focusUnderfootOp.y,
+              getOperativeFloor(focusUnderfootOp, state.killzone),
+              focusUnderfootOp.template.baseSize,
+              state.killzone
+            )}
+          </span>
+        </div>
+      )}
     </div>
   );
 };

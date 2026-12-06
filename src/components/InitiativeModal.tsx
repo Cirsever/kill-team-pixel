@@ -61,11 +61,32 @@ export const InitiativeModal: React.FC<InitiativeModalProps> = ({
           桌面规则：每个转折点开始时，双方各投 1 颗 D6 争夺先攻权；胜者可自主决定由<strong>谁先激活第一名特工</strong>！
         </p>
 
+        {/* Explicit Per-Turn CP Gain Rule & Current CP Totals */}
+        <div className="init-cp-supply-box">
+          <div className="init-cp-supply-head">
+            <span>⚡ 第 {state.turningPoint} 转折点 · 指挥点 (CP) 补给规则</span>
+            <span className="init-cp-holdings">
+              当前持有：🔵 {state.player.cp} CP · 🔴 {state.enemy.cp} CP
+            </span>
+          </div>
+          <div className="init-cp-supply-desc">
+            {state.turningPoint === 1 ? (
+              <>
+                首轮补给：确认本轮先后手后，<strong>蓝红双方各获得 +1 CP</strong>（加上开局基础 2 CP，首轮各有 3 CP 可叠加发动多个团策）！
+              </>
+            ) : (
+              <>
+                KT3E 追赶机制：本轮<strong>先手激活方获得 +1 CP</strong>，<strong>后手激活方获得 +2 CP 追赶补偿</strong>！让出先手可多拿 1 CP 爆发多张团策。
+              </>
+            )}
+          </div>
+        </div>
+
         {/* Blue vs Red Pixel D6 Arena */}
         <div className="init-dice-arena">
           <div className="init-side-col">
             <div className="init-team-tag blue">
-              🔵 蓝方 · {state.player.roster.name.split(' · ')[0]}
+              🔵 蓝方 · {state.player.roster.name.split(' · ')[0]} ({state.player.cp} CP)
             </div>
             <PixelD6Cube
               value={info.rolled ? info.playerRoll : undefined}
@@ -81,7 +102,7 @@ export const InitiativeModal: React.FC<InitiativeModalProps> = ({
 
           <div className="init-side-col">
             <div className="init-team-tag red">
-              🔴 红方 · {state.enemy.roster.name.split(' · ')[0]}
+              🔴 红方 · {state.enemy.roster.name.split(' · ')[0]} ({state.enemy.cp} CP)
             </div>
             <PixelD6Cube
               value={info.rolled ? info.enemyRoll : undefined}
@@ -102,10 +123,10 @@ export const InitiativeModal: React.FC<InitiativeModalProps> = ({
             )}
             <div className="init-winner-line">
               {info.winnerSide === 'player'
-                ? '🏆 蓝方赢得先攻决定权！请选择本轮激活先后顺序：'
+                ? '🏆 蓝方赢得先攻决定权！请选择本轮激活先后顺序（决定双方 CP 补给）：'
                 : state.mode === 'pve'
-                ? '⚠️ 敌方 AI 赢得先攻拼点，抢占本轮先手激活权！'
-                : '🏆 红方赢得先攻决定权！请选择本轮激活先后顺序：'}
+                ? `⚠️ 敌方 AI 赢得先攻拼点（敌方先手 +1 CP，我方后手获 +${state.turningPoint === 1 ? 1 : 2} CP）！`
+                : '🏆 红方赢得先攻决定权！请选择本轮激活先后顺序（决定双方 CP 补给）：'}
             </div>
           </div>
         )}
@@ -149,7 +170,7 @@ export const InitiativeModal: React.FC<InitiativeModalProps> = ({
                   }}
                 >
                   <span>
-                    ⚡ {info.winnerSide === 'player' ? '蓝方' : '红方'}先手激活 (抢占先机)
+                    ⚡ {info.winnerSide === 'player' ? '蓝方' : '红方'}先手激活 (+1 CP)
                   </span>
                 </button>
                 <button
@@ -163,7 +184,7 @@ export const InitiativeModal: React.FC<InitiativeModalProps> = ({
                     );
                   }}
                 >
-                  🕵️ 让对手先动 (后发制人看走位)
+                  🕵️ 让对手先动 · 我方后手 (+{state.turningPoint === 1 ? 1 : 2} CP)
                 </button>
               </div>
             ) : (
@@ -176,7 +197,9 @@ export const InitiativeModal: React.FC<InitiativeModalProps> = ({
                   onConfirmInitiative('enemy');
                 }}
               >
-                <span>⚔️ 确认进入战略部署阶段</span>
+                <span>
+                  ⚔️ 领取 +{state.turningPoint === 1 ? 1 : 2} CP 并进入战略阶段
+                </span>
               </button>
             )}
           </div>
