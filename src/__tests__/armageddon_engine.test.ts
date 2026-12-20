@@ -299,4 +299,36 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
       globalThis.fetch = origFetch;
     }
   });
+
+  it('defines 6 distinct, overlap-free Killzone: Armageddon maps with bunkers and tank wrecks', () => {
+    const agMaps = KILLZONES.filter((k) => k.series === 'armageddon');
+    expect(agMaps.length).toBe(6);
+    expect(agMaps.map((m) => m.id)).toEqual([
+      'armageddon',
+      'armageddon_2',
+      'armageddon_3',
+      'armageddon_4',
+      'armageddon_5',
+      'armageddon_6',
+    ]);
+    for (const kz of agMaps) {
+      const bunkers = kz.terrains.filter((t) => t.visualStyle === 'bunker');
+      const tanks = kz.terrains.filter((t) => t.visualStyle === 'tank_wreck');
+      expect(bunkers.length).toBe(2);
+      expect(tanks.length).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < kz.terrains.length; i++) {
+        const a = kz.terrains[i];
+        expect(a.x).toBeGreaterThanOrEqual(0.4);
+        expect(a.x + a.width).toBeLessThanOrEqual(kz.boardWidth - 0.4);
+        expect(a.y).toBeGreaterThanOrEqual(3.9);
+        expect(a.y + a.height).toBeLessThanOrEqual(kz.boardHeight - 3.9);
+        for (let j = i + 1; j < kz.terrains.length; j++) {
+          const b = kz.terrains[j];
+          const ox = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+          const oy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+          expect(ox > 0.01 && oy > 0.01, `${kz.id}: ${a.id} overlaps ${b.id}`).toBe(false);
+        }
+      }
+    }
+  });
 });

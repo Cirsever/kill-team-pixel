@@ -248,7 +248,16 @@ export interface EquipmentCard {
 }
 
 // Battlefield & Killzone
-export type KillzoneId = 'volkus' | 'gallowdark' | 'fenris_rig' | 'armageddon';
+export type KillzoneId =
+  | 'volkus'
+  | 'gallowdark'
+  | 'fenris_rig'
+  | 'armageddon'
+  | 'armageddon_2'
+  | 'armageddon_3'
+  | 'armageddon_4'
+  | 'armageddon_5'
+  | 'armageddon_6';
 
 export type FloorLevel = 1 | 2;
 export type FloorViewMode = 'all_25d' | 'floor_1' | 'floor_2' | 'layer_debug';
@@ -300,6 +309,8 @@ export interface ObjectiveMarker {
 
 export interface KillzoneMap {
   id: KillzoneId;
+  series?: 'volkus' | 'gallowdark' | 'fenris_rig' | 'armageddon';
+  mapNumber?: number;
   name: string;
   nameEn: string;
   subtitle: string;

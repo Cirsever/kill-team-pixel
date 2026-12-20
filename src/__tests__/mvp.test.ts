@@ -103,8 +103,8 @@ describe('MVP Content & Roster Completeness', () => {
     }
   });
 
-  it('provides 4 themed Killzones, 6 Crit Ops, 10 Tac Ops, and 6 Universal Equipment cards', () => {
-    expect(KILLZONES.length).toBe(4);
+  it('provides 4 themed Killzones (including 6 Armageddon maps = 9 total), 6 Crit Ops, 10 Tac Ops, and 6 Universal Equipment cards', () => {
+    expect(KILLZONES.length).toBe(9);
     expect(CRIT_OPS.length).toBe(6);
     expect(TAC_OPS.length).toBe(10);
     expect(EQUIPMENT_CARDS.length).toBe(6);

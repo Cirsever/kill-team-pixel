@@ -47,7 +47,7 @@ const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>杀戮小队：战棋对弈 · Kill Team Chibi Ops</title>
   <style>${css}</style>
 </head>

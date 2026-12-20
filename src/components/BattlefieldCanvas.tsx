@@ -140,10 +140,36 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
   onSwitchBuildingFloorInPlace,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  }>({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
   const [hoverInches, setHoverInches] = useState<{ x: number; y: number } | null>(null);
   const [hoveredOpId, setHoveredOpId] = useState<string | null>(null);
-  const [zoomed, setZoomed] = useState(false);
+  const [zoomScale, setZoomScale] = useState<number>(1.0);
   const [focusedZoneId, setFocusedZoneId] = useState<string | null>(null);
+
+  const clampZoom = (val: number): number =>
+    Math.round(Math.max(0.7, Math.min(2.4, val)) * 100) / 100;
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const onWheel = (e: WheelEvent) => {
+      // Allow plain mouse wheel over the locked battlefield stage to smoothly zoom
+      if (Math.abs(e.deltaY) < 0.5) return;
+      e.preventDefault();
+      const step = e.ctrlKey || e.metaKey ? 0.14 : 0.12;
+      const dir = e.deltaY < 0 ? 1 : -1;
+      setZoomScale((prev) => clampZoom(prev + dir * step));
+    };
+    vp.addEventListener('wheel', onWheel, { passive: false });
+    return () => vp.removeEventListener('wheel', onWheel);
+  }, []);
   const [blockedNotice, setBlockedNotice] = useState<{
     x: number;
     y: number;
@@ -2222,17 +2248,51 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       ? getOperativeFloor(selectedOp, state.killzone)
       : 1;
 
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    // Middle-click drag or Alt+left-drag pans smoothly at any zoom level
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      e.preventDefault();
+      panStateRef.current = {
+        active: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        scrollLeft: vp.scrollLeft,
+        scrollTop: vp.scrollTop,
+      };
+      vp.setPointerCapture?.(e.pointerId);
+    }
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ps = panStateRef.current;
+    const vp = viewportRef.current;
+    if (!ps.active || !vp) return;
+    vp.scrollLeft = ps.scrollLeft - (e.clientX - ps.startX);
+    vp.scrollTop = ps.scrollTop - (e.clientY - ps.startY);
+  };
+
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!panStateRef.current.active) return;
+    panStateRef.current.active = false;
+    viewportRef.current?.releasePointerCapture?.(e.pointerId);
+  };
+
+  const isZoomedIn = zoomScale > 1.01;
+  const isCustomZoom = Math.abs(zoomScale - 1.0) > 0.01;
+
   return (
-    <div className={`killzone-canvas-wrap ${zoomed ? 'zoomed-stage' : ''}`}>
-      {/* Top Multi-Layer Building View & Debugger Bar */}
+    <div className={`killzone-canvas-wrap ${isZoomedIn ? 'zoomed-stage' : ''}`}>
+      {/* Top Multi-Layer Building View, Debugger & Zoom Controls Bar */}
       <div className="floor-layer-toolbar">
         <div className="floor-view-group" title="切换双层建筑视角或开启多层碰撞与坐标调试">
           {(
             [
-              { id: 'all_25d', label: '🏢 2.5D立体' },
-              { id: 'floor_1', label: '🏠 1F室内剖面' },
-              { id: 'floor_2', label: '▲ 2F二层高台' },
-              { id: 'layer_debug', label: '🔧 多层调试' },
+              { id: 'all_25d', label: '🏢 2.5D' },
+              { id: 'floor_1', label: '🏠 1F剖面' },
+              { id: 'floor_2', label: '▲ 2F高台' },
+              { id: 'layer_debug', label: '🔧 调试' },
             ] as Array<{ id: FloorViewMode; label: string }>
           ).map((m) => (
             <button
@@ -2246,23 +2306,62 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           ))}
         </div>
 
+        {/* Inline Zoom Controls (mouse wheel or buttons, Alt+drag / middle-drag to pan) */}
+        <div className="canvas-zoom-controls" title="滚轮缩放画布，放大后可用滚轮/滚动条或 Alt+左键 / 中键拖动视角">
+          <button
+            type="button"
+            className="zoom-ctrl-btn"
+            onClick={() => setZoomScale((z) => clampZoom(z - 0.2))}
+            disabled={zoomScale <= 0.7}
+            aria-label="缩小战场"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className={`zoom-ctrl-btn read ${isCustomZoom ? 'active' : ''}`}
+            onClick={() => setZoomScale(1.0)}
+            title="点击重置为 100% 适应窗口"
+          >
+            {Math.round(zoomScale * 100)}%
+          </button>
+          <button
+            type="button"
+            className="zoom-ctrl-btn"
+            onClick={() => setZoomScale((z) => clampZoom(z + 0.2))}
+            disabled={zoomScale >= 2.4}
+            aria-label="放大战场"
+          >
+            +
+          </button>
+          {isCustomZoom && (
+            <button
+              type="button"
+              className="zoom-ctrl-btn reset"
+              onClick={() => setZoomScale(1.0)}
+            >
+              适应
+            </button>
+          )}
+        </div>
+
         {/* Active Floor Target Selector when Moving / Charging into Two-Story Buildings */}
         {isMovingAction && onChangeTargetMoveFloor && (
           <div className="move-floor-selector" title="移动进入双层建筑时，主动选择进入1F一层室内或攀登2F二层高台">
-            <span className="move-floor-label">进楼落脚层:</span>
+            <span className="move-floor-label">落脚层:</span>
             <button
               type="button"
               className={`move-floor-btn ${desiredMoveFloor === 1 ? 'active f1' : ''}`}
               onClick={() => onChangeTargetMoveFloor(1)}
             >
-              🏠 进1F室内 (0"攀爬)
+              🏠 1F(0")
             </button>
             <button
               type="button"
               className={`move-floor-btn ${desiredMoveFloor === 2 ? 'active f2' : ''}`}
               onClick={() => onChangeTargetMoveFloor(2)}
             >
-              ▲ 登2F高台 (+1.5"俯射)
+              ▲ 2F(+1.5")
             </button>
           </div>
         )}
@@ -2281,11 +2380,12 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               onClick={onSwitchBuildingFloorInPlace}
               title="消耗 1 AP 沿建筑内梯口在 1F 室内与 2F 二层高台之间直接上下楼"
             >
-              🪜 原地{selectedOpFloor === 2 ? '下至1F室内' : '攀上▲2F高台'} (1AP)
+              🪜 原地{selectedOpFloor === 2 ? '下至1F' : '上▲2F'}(1AP)
             </button>
           )}
       </div>
 
+      {/* Pinned Zone Rule Chips (never overlap the top toolbar or canvas zoom buttons) */}
       {state.zoneTokens.length > 0 && (
         <div
           className="zone-filter-strip"
@@ -2344,28 +2444,40 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         </div>
       )}
 
-      <button
-        type="button"
-        className="canvas-zoom-toggle"
-        onClick={() => setZoomed((z) => !z)}
-        title="切换全局视野与像素细节放大视角"
+      {/* Dedicated Scrollable & Zoomable Battlefield Viewport */}
+      <div
+        ref={viewportRef}
+        className={`canvas-scroll-viewport ${isZoomedIn ? 'is-zoomed' : ''}`}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUp}
+        onPointerCancel={handleViewportPointerUp}
       >
-        {zoomed ? '1.0x 全局视野' : '放大战场细节'}
-      </button>
-      <canvas
-        ref={canvasRef}
-        id="killzone-canvas"
-        width={CANVAS_W * RENDER_SCALE}
-        height={CANVAS_H * RENDER_SCALE}
-        onPointerMove={handlePointerMove}
-        onPointerLeave={() => {
-          setHoverInches(null);
-          setHoveredOpId(null);
-        }}
-        onClick={handleClick}
-        onContextMenu={handleContextMenu}
-        className="killzone-canvas"
-      />
+        <canvas
+          ref={canvasRef}
+          id="killzone-canvas"
+          width={CANVAS_W * RENDER_SCALE}
+          height={CANVAS_H * RENDER_SCALE}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={() => {
+            setHoverInches(null);
+            setHoveredOpId(null);
+          }}
+          onClick={handleClick}
+          onContextMenu={handleContextMenu}
+          className="killzone-canvas"
+          style={
+            isCustomZoom
+              ? {
+                  height: `${Math.round(zoomScale * 100)}%`,
+                  width: 'auto',
+                  maxHeight: 'none',
+                  maxWidth: 'none',
+                }
+              : undefined
+          }
+        />
+      </div>
 
       {/* Bottom Under-Foot Terrain & Elevation Inspector Bar (Eliminates any ambiguity under chess pieces!) */}
       {focusUnderfootOp && (

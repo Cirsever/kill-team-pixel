@@ -25,8 +25,8 @@ describe('Tactical Library Data & Rich KT Tactics', () => {
     }
   });
 
-  it('provides tactical map guides for every killzone and a 6-step pre-game ritual', () => {
-    expect(KILLZONES.length).toBe(4);
+  it('provides tactical map guides for every killzone (including all 6 Armageddon maps) and a 6-step pre-game ritual', () => {
+    expect(KILLZONES.length).toBe(9);
     for (const kz of KILLZONES) {
       const guide = MAP_TACTICAL_GUIDES.find((g) => g.killzoneId === kz.id);
       expect(guide, `Missing map guide for ${kz.id}`).toBeDefined();

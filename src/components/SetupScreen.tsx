@@ -29,6 +29,7 @@ import {
 } from '../data/equipment';
 import {
   MAX_PERSONAL_EP,
+  ARMAGEDDON_MAP_IDS,
   applySquadCustomizationsToRoster,
   getAvailablePersonalWargearForOperative,
   getCritOpDiceBadge,
@@ -38,6 +39,7 @@ import {
   getPersonalWargearById,
   getTotalSpentPersonalEp,
   getTotalSquadEpSpent,
+  isArmageddonMapId,
   resolveCritOpFromD6,
   resolveKillzoneFromD6,
 } from '../data/loadouts';
@@ -389,7 +391,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     const val = rollD6();
     window.setTimeout(() => {
       setMapRollVal(val);
-      setKillzoneId(resolveKillzoneFromD6(val));
+      const rolled = resolveKillzoneFromD6(val);
+      if (rolled === 'armageddon') {
+        const subIdx = Math.floor(Math.random() * ARMAGEDDON_MAP_IDS.length);
+        setKillzoneId(ARMAGEDDON_MAP_IDS[subIdx]);
+      } else {
+        setKillzoneId(rolled);
+      }
       setRollingMap(false);
     }, 380);
   };
@@ -415,7 +423,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     const cVal = rollD6();
     window.setTimeout(() => {
       setMapRollVal(mVal);
-      setKillzoneId(resolveKillzoneFromD6(mVal));
+      const rolled = resolveKillzoneFromD6(mVal);
+      if (rolled === 'armageddon') {
+        const subIdx = Math.floor(Math.random() * ARMAGEDDON_MAP_IDS.length);
+        setKillzoneId(ARMAGEDDON_MAP_IDS[subIdx]);
+      } else {
+        setKillzoneId(rolled);
+      }
       setRollingMap(false);
     }, 360);
     window.setTimeout(() => {
@@ -898,10 +912,18 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
       }
     }
 
-    const finalKillzoneId =
-      mapRollVal === undefined && !manualMissionPick
-        ? resolveKillzoneFromD6(rollD6())
-        : killzoneId;
+    const finalKillzoneId = (() => {
+      if (mapRollVal === undefined && !manualMissionPick) {
+        const rolled = resolveKillzoneFromD6(rollD6());
+        if (rolled === 'armageddon') {
+          return ARMAGEDDON_MAP_IDS[
+            Math.floor(Math.random() * ARMAGEDDON_MAP_IDS.length)
+          ];
+        }
+        return rolled;
+      }
+      return killzoneId;
+    })();
     const finalCritOpId =
       critRollVal === undefined && !manualMissionPick
         ? resolveCritOpFromD6(rollD6())
@@ -2701,9 +2723,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                       <div className="mission-die-meta">
                         <div className="die-table-title">🗺️ 杀戮区地形表 (D6)</div>
                         <div className="die-table-lines">
-                          <span>1–2：沃库斯帝国废墟</span>
-                          <span>3–4：加洛暗黑太空废船</span>
-                          <span>5–6：芬里斯冰暴钻井台</span>
+                          <span>1–2：沃库斯 · 3：绞架暗渊</span>
+                          <span>4：芬里斯 · 5–6：哈米吉多顿（6图）</span>
                         </div>
                         <button
                           id="roll-killzone-btn"
@@ -2734,6 +2755,26 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                       <div className="rolled-card-desc">
                         {activeKillzone.subtitle}
                       </div>
+                      {isArmageddonMapId(activeKillzone.id) && (
+                        <div className="armageddon-submap-bar">
+                          <span className="armageddon-submap-label">布局:</span>
+                          {ARMAGEDDON_MAP_IDS.map((agId, idx) => (
+                            <button
+                              key={agId}
+                              type="button"
+                              className={`armageddon-submap-pill ${
+                                activeKillzone.id === agId ? 'active' : ''
+                              }`}
+                              onClick={() => {
+                                sfx.playClick();
+                                setKillzoneId(agId);
+                              }}
+                            >
+                              M{idx + 1}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <div className="setup-map-preview-mini">
                         <KillzonePreviewSvg
                           killzone={activeKillzone}

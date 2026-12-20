@@ -114,7 +114,11 @@ export const TacticalLibraryModal: React.FC<TacticalLibraryModalProps> = ({
         {tab === 'maps' && (
           <div className="tl-body">
             <div className="tl-chip-selector">
-              {KILLZONES.map((kz) => {
+              {KILLZONES.filter((kz) => kz.series !== 'armageddon' || kz.id === 'armageddon').map((kz) => {
+                const isAgGroup = kz.id === 'armageddon';
+                const isActive = isAgGroup
+                  ? activeKillzone.series === 'armageddon'
+                  : selectedKzId === kz.id;
                 const guide = MAP_TACTICAL_GUIDES.find(
                   (g) => g.killzoneId === kz.id
                 );
@@ -123,18 +127,40 @@ export const TacticalLibraryModal: React.FC<TacticalLibraryModalProps> = ({
                     key={kz.id}
                     id={`tl-map-chip-${kz.id}`}
                     type="button"
-                    className={`tl-chip-btn ${selectedKzId === kz.id ? 'active' : ''}`}
+                    className={`tl-chip-btn ${isActive ? 'active' : ''}`}
                     onClick={() => {
                       sfx.playClick();
                       setSelectedKzId(kz.id);
                     }}
                   >
-                    <strong>{kz.name}</strong>
-                    <small>{guide?.diceRange ?? ''}</small>
+                    <strong>{isAgGroup ? '哈米吉多顿（6图）' : kz.name}</strong>
+                    <small>{isAgGroup ? 'D6：5 ~ 6 点 · 6 张地形' : (guide?.diceRange ?? '')}</small>
                   </button>
                 );
               })}
             </div>
+
+            {activeKillzone.series === 'armageddon' && (
+              <div className="tl-armageddon-substrip">
+                <span className="tl-substrip-label">🔥 选择哈米吉多顿官方 6 张地形布局：</span>
+                {KILLZONES.filter((kz) => kz.series === 'armageddon').map((agKz) => (
+                  <button
+                    key={agKz.id}
+                    id={`tl-ag-map-${agKz.mapNumber ?? 1}`}
+                    type="button"
+                    className={`armageddon-submap-pill ${
+                      selectedKzId === agKz.id ? 'active' : ''
+                    }`}
+                    onClick={() => {
+                      sfx.playClick();
+                      setSelectedKzId(agKz.id);
+                    }}
+                  >
+                    Map {agKz.mapNumber ?? 1}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="tl-map-grid">
               <div className="tl-map-canvas-col">

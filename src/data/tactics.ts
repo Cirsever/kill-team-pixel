@@ -133,8 +133,8 @@ export const MAP_TACTICAL_GUIDES: MapTacticalGuide[] = [
   },
   {
     killzoneId: 'armageddon',
-    diceRange: 'D6：5 ~ 6 点',
-    playstyleTag: '加固碉堡 · 坦克残骸战',
+    diceRange: 'D6：5 ~ 6 点 · Map 1',
+    playstyleTag: '加固碉堡 · 经典对称局',
     openingAdvice:
       'TP1 优先将射手与弹药屁精/古旗手藏入己方加固碉堡 1F 射孔（抵消 1 点穿甲）或坦克残骸重掩体后挂【▼隐蔽】，切勿暴露在开阔焦土中！',
     verticalRuleTip:
@@ -155,6 +155,131 @@ export const MAP_TACTICAL_GUIDES: MapTacticalGuide[] = [
     ],
     bestFactions: ['咒缚军团', '兽人老大队', '死亡天使'],
     counterTip: '面对碉堡 1F 守军时，常规穿甲弹效果被削弱 1 点——改用【饱和喷火】、高爆手雷或直接冲锋强拆最有效！',
+  },
+  {
+    killzoneId: 'armageddon_2',
+    diceRange: 'D6：5 ~ 6 点 · Map 2',
+    playstyleTag: '中央大废墟 · 东西斜射',
+    openingAdvice:
+      '开局务必抢先派机动特工进驻【中央双层废墟要塞】1F 控制 B 点；远程主力则抢占西/东侧翼加固碉堡 2F 封锁对手增援通道。',
+    verticalRuleTip:
+      '全图拥有 3 座双层立体建筑：中央大废墟直接横跨 B 点，1F 免攀爬稳控目标，▲2F 露台可同时俯射 A/C 两翼！',
+    keyLanes: [
+      {
+        lane: '西翼 A 点弹坑通道',
+        detail: '紧邻西南加固碉堡，适合蓝方射手交叉掩护。',
+      },
+      {
+        lane: '中央 B 点双层要塞',
+        detail: '胜负手！1F 与 2F 无法底盘重叠，上下楼争夺极度刺激。',
+      },
+      {
+        lane: '东翼 C 点残骸通道',
+        detail: '东北碉堡俯射区，建议借坦克与碎石掩体隐蔽推进。',
+      },
+    ],
+    bestFactions: ['太空野狼·侦察狼', '咒缚军团', '死亡守卫'],
+    counterTip: '不要用脆皮蹲在中央废墟 1F 等死——对手爬上 2F 俯射轻掩体后无处可逃，务必配合重掩体壁角与烟雾弹。',
+  },
+  {
+    killzoneId: 'armageddon_3',
+    diceRange: 'D6：5 ~ 6 点 · Map 3',
+    playstyleTag: '对角战线 · 装甲走廊',
+    openingAdvice:
+      '目标点呈斜角布置（A 偏蓝方、C 偏红方），TP1 先稳拿近点同时用烟雾掩护主力穿过斜向多恩坦克走廊争夺 B 点。',
+    verticalRuleTip:
+      '西北与东南碉堡遥遥相对，东侧【双层废墟哨楼】是夺取 C 点并俯瞰 B 点的关键跳板。',
+    keyLanes: [
+      {
+        lane: '西南 A 点前哨',
+        detail: '蓝方天然近点，适合派屁精或隐蔽侦察兵低成本守分。',
+      },
+      {
+        lane: '中央 B 点交火十字',
+        detail: '两侧坦克残骸形成斜向重掩体遮蔽，近战突击最佳通道。',
+      },
+      {
+        lane: '东北 C 点前哨',
+        detail: '红方近点，由东北碉堡与东侧废墟双层压制。',
+      },
+    ],
+    bestFactions: ['兽人突击队', '钛帝国探路者', '咒缚军团'],
+    counterTip: '斜角图极怕被对方高机动单位“换家偷点”——己方近点切记留一名低成本单位警戒防冲锋。',
+  },
+  {
+    killzoneId: 'armageddon_4',
+    diceRange: 'D6：5 ~ 6 点 · Map 4',
+    playstyleTag: '纵深双堡 · 交叉火力',
+    openingAdvice:
+      '本图视线较通透，TP1 严禁全员交战冲中场！必须贴着三辆错列多恩坦克残骸挂【▼隐蔽】推进，利用西翼长廊废墟侧翼破局。',
+    verticalRuleTip:
+      '南北中央双碉堡深处自家半场，适合重型枪手长期架点；西侧 5.6" 长双层废墟楼则是突破火力封锁的黄金暗道。',
+    keyLanes: [
+      {
+        lane: '西翼 A 点燃料库',
+        detail: '紧贴西缘双层废墟长廊，近战队绕后突袭的最佳选择。',
+      },
+      {
+        lane: '中央 B 点炮击坑',
+        detail: '双碉堡直瞄焦点！没有烟雾弹千万别在交战态下硬站。',
+      },
+      {
+        lane: '东翼 C 点指挥车',
+        detail: '两段小废墟隔开射界，适合精锐小队稳步推进换血。',
+      },
+    ],
+    bestFactions: ['死亡天使', '钛帝国探路者', '咒缚军团'],
+    counterTip: '面对纵深碉堡火力网，用烟雾弹封死中路或从西翼 1F 走廊强切是最稳的破局之道。',
+  },
+  {
+    killzoneId: 'armageddon_5',
+    diceRange: 'D6：5 ~ 6 点 · Map 5',
+    playstyleTag: '窄壕绞肉 · 双翼反制',
+    openingAdvice:
+      '中路两堵小废墟壁将 B 点挤成狭窄战壕口，爆破/喷火/链锯收益最大化！远程单位应从斜向碉堡抢占东/西翼出口。',
+    verticalRuleTip:
+      '东南/西北碉堡错位对峙，东侧指挥废墟可爬上 ▲2F 压制 C 点补给壕。',
+    keyLanes: [
+      {
+        lane: '西翼 A 点突破口',
+        detail: '靠近红方碉堡，蓝方可用坦克残骸掩护步步紧逼。',
+      },
+      {
+        lane: '中央 B 点战壕中心',
+        detail: '重壁隔断所有远程侧面视线，纯粹的近战猛男修罗场！',
+      },
+      {
+        lane: '东翼 C 点补给壕',
+        detail: '紧邻蓝方碉堡与东侧双层废墟，易守难攻的稳定得分点。',
+      },
+    ],
+    bestFactions: ['兽人老大队', '死亡守卫', '太空野狼·突击狼'],
+    counterTip: '切忌把射手扎堆塞进中路窄壕，容易吃【爆破/喷射】一锅端；保持前后拉开 2" 以上站位。',
+  },
+  {
+    killzoneId: 'armageddon_6',
+    diceRange: 'D6：5 ~ 6 点 · Map 6',
+    playstyleTag: '非对称双线 · 坦克墓地',
+    openingAdvice:
+      '极高博弈张力的不对称布局！决定好兵力分配：是在西翼双堡与对手正面死磕 A 点，还是派精锐沿东翼坦克墓地极速绕后抢 C 点？',
+    verticalRuleTip:
+      '西翼南北双碉堡正面对轰，东翼【双层废墟高地】掌控 C 点与坦克墓地外侧枪线。',
+    keyLanes: [
+      {
+        lane: '西翼 A 点双堡修罗场',
+        detail: '双方碉堡贴脸对峙，防穿甲 1F 射孔让换血极为漫长胶着。',
+      },
+      {
+        lane: '中央 B 点坦克墓地中枢',
+        detail: '三辆多恩重残骸环绕，遮蔽充足，适合机动奇袭夺取。',
+      },
+      {
+        lane: '东翼 C 点绕后高地',
+        detail: '蓝方近侧有双层废墟高台，是发动奇袭或稳拿双点的关键翼。',
+      },
+    ],
+    bestFactions: ['咒缚军团', '机械教猎手集群', '兽人老大队'],
+    counterTip: '对手重兵投入西翼死磕碉堡时，千万别跟着添油——分兵快推东翼 C+B 拿满主任务分即可取胜！',
   },
 ];
 

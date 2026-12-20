@@ -6330,3 +6330,307 @@ button:disabled {
   font-size: 13px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+
+/* ==================== ARMAGEDDON 6-MAP SUB-SELECTOR BAR ==================== */
+.armageddon-submap-bar,
+.tl-armageddon-substrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.tl-armageddon-substrip {
+  margin: 4px 0 10px;
+  padding: 6px 10px;
+  background: rgba(160, 74, 24, 0.14);
+  border: 1.5px solid #b86832;
+  border-radius: 7px;
+}
+
+.armageddon-submap-label,
+.tl-substrip-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #6b3410;
+}
+
+.armageddon-submap-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1.5px solid #8a5630;
+  background: #f3e6cf;
+  color: #3a2312;
+  font-size: 11.5px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.1s ease;
+}
+
+.armageddon-submap-pill:hover {
+  background: #ffe3b8;
+  transform: translateY(-1px);
+}
+
+.armageddon-submap-pill.active {
+  background: #b84a1e;
+  border-color: #4a1906;
+  color: #fff8eb;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
+}
+
+/* ==================== SMOOTH ZOOM & PAN BATTLEFIELD VIEWPORT ==================== */
+.killzone-canvas-wrap {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.killzone-canvas-wrap .floor-layer-toolbar {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: none;
+  margin: 0 auto;
+  justify-content: space-between;
+  gap: 4px 6px;
+  padding: 3px 6px;
+}
+
+.killzone-canvas-wrap .zone-filter-strip {
+  position: static;
+  flex-shrink: 0;
+  max-width: 100%;
+  padding: 0 2px;
+}
+
+.canvas-scroll-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  display: flex;
+  padding: 2px;
+  background: rgba(14, 18, 24, 0.35);
+  border-radius: 6px;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+.canvas-scroll-viewport.is-zoomed {
+  cursor: grab;
+}
+
+.canvas-scroll-viewport.is-zoomed:active {
+  cursor: grabbing;
+}
+
+.killzone-canvas-wrap .killzone-canvas {
+  flex: 0 0 auto;
+  margin: auto;
+  height: 100%;
+  width: auto;
+  max-height: 100%;
+  max-width: 100%;
+  aspect-ratio: 22 / 30;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+.killzone-canvas-wrap .underfoot-inspector-bar {
+  flex-shrink: 0;
+  max-width: none;
+}
+
+.canvas-zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+  border-left: 1px solid #45556c;
+}
+
+.zoom-ctrl-btn {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #232c39;
+  border: 1px solid #50627d;
+  color: #e4eefc;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zoom-ctrl-btn:hover:not(:disabled) {
+  background: #304156;
+  border-color: #7eb8f0;
+}
+
+.zoom-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.zoom-ctrl-btn.read {
+  min-width: 40px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-ctrl-btn.read.active,
+.zoom-ctrl-btn.reset {
+  background: #2b547a;
+  border-color: #6ec6ff;
+  color: #ffffff;
+}
+
+.zoom-ctrl-btn.reset {
+  font-size: 10px;
+  padding: 0 6px;
+}
+
+/* ==================== DESKTOP WEB PROPORTIONS & COMPACT BUTTONS ==================== */
+@media (min-width: 900px) {
+  .battle-app-shell {
+    max-width: 1480px;
+  }
+
+  .topbar-row-1 {
+    padding: 3px 10px;
+    gap: 6px;
+  }
+
+  .mission-name-main {
+    font-size: 13.5px;
+  }
+
+  .mission-sub-link {
+    font-size: 10.5px;
+  }
+
+  .scoreboard-strip .score-team-box {
+    padding: 2px 10px;
+  }
+
+  .score-vp-num {
+    font-size: 18px;
+  }
+
+  .cream-rivet-btn {
+    padding: 4px 9px;
+    font-size: 11.5px;
+    border-width: 1.5px;
+    box-shadow: inset 0 1px 0 #f7eed6, 0 1px 0 #0f1217;
+  }
+
+  .coach-toggle-btn {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
+
+  .kt-yellow-cta {
+    padding: 8px 14px;
+    font-size: 13.5px;
+    border-width: 2px;
+    box-shadow: inset 0 1px 0 #ffea94, 0 2px 0 #101318;
+  }
+
+  .kt-secondary-cta {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+
+  .floor-view-chip,
+  .move-floor-btn,
+  .switch-floor-inplace-btn {
+    padding: 2px 6px;
+    font-size: 10.5px;
+  }
+
+  .battle-center-stage {
+    padding: 4px 6px;
+  }
+
+  .contextual-subtray {
+    padding: 4px 10px;
+    gap: 6px;
+  }
+
+  .subtray-btn {
+    padding: 3px 8px;
+    font-size: 11.5px;
+  }
+
+  .battle-bottom-deck {
+    padding: 4px 8px 6px;
+    border-top-width: 2px;
+  }
+
+  .selected-unit-bar {
+    margin-bottom: 4px;
+    padding: 1px 2px;
+  }
+
+  .hud-avatar-img {
+    width: 34px;
+    height: 34px;
+  }
+
+  .hud-unit-title {
+    font-size: 13px;
+  }
+
+  .hud-unit-sub,
+  .info-hint {
+    font-size: 10.5px;
+  }
+
+  .hud-hp-pill {
+    font-size: 11px;
+    padding: 1px 8px;
+  }
+
+  .command-6-grid {
+    max-width: 660px;
+    gap: 5px;
+  }
+
+  .cmd-card-btn {
+    padding: 4px 6px;
+    border-width: 2px;
+    border-radius: 6px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 0 #101318;
+  }
+
+  .cmd-icon {
+    font-size: 13px;
+  }
+
+  .cmd-title {
+    font-size: 11.5px;
+    margin-top: 1px;
+  }
+
+  .cmd-sub {
+    font-size: 10px;
+  }
+}
+
+@media (min-width: 1060px) {
+  .battle-main-grid {
+    grid-template-columns: 244px 1fr 260px;
+  }
+
+  .desktop-side-panel {
+    padding: 7px 8px;
+  }
+}
+

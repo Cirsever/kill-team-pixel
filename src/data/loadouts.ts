@@ -53,7 +53,24 @@ export function resolveCritOpFromD6(roll: number): CritOpId {
   return found ? found.targetId : 'transmission';
 }
 
+export const ARMAGEDDON_MAP_IDS: KillzoneId[] = [
+  'armageddon',
+  'armageddon_2',
+  'armageddon_3',
+  'armageddon_4',
+  'armageddon_5',
+  'armageddon_6',
+];
+
+export function isArmageddonMapId(id: KillzoneId): boolean {
+  return ARMAGEDDON_MAP_IDS.includes(id);
+}
+
 export function getKillzoneDiceBadge(id: KillzoneId): string {
+  const agIdx = ARMAGEDDON_MAP_IDS.indexOf(id);
+  if (agIdx >= 0) {
+    return `🎲 5–6 点 · Map ${agIdx + 1}`;
+  }
   return KILLZONE_D6_TABLE.find((e) => e.targetId === id)?.diceBadge ?? '🎲 1–2 点';
 }
 
