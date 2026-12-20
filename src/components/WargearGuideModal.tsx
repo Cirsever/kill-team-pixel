@@ -6,6 +6,7 @@ import {
   getZoneTokenRuleInfo,
 } from '../data/equipment';
 import { getOperativeDataUrl } from '../renderer/pixelSprites';
+import { WingedSkullCrest } from './ImperialCrests';
 
 interface WargearGuideModalProps {
   state: GameState;
@@ -50,7 +51,7 @@ export const WargearGuideModal: React.FC<WargearGuideModalProps> = ({
           ✕
         </button>
 
-        <div className="kt-winged-skull">🪽 🎒 🪽</div>
+        <WingedSkullCrest variant="wargear" />
         <div className="kt-crimson-banner">
           <span className="kt-rivet-dot" />
           <span>装备 · 诡雷与专长说明 · WARGEAR INTEL</span>

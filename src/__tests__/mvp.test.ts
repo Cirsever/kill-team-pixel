@@ -95,7 +95,7 @@ describe('MVP Content & Roster Completeness', () => {
 
     for (const roster of ALL_ROSTERS) {
       expect(roster.operatives.length).toBeGreaterThanOrEqual(6);
-      expect(roster.ploys.length).toBe(4);
+      expect(roster.ploys.length).toBe(roster.id === 'ork_nobz_mob' ? 8 : 4);
       for (const op of roster.operatives) {
         expect(op.wounds).toBeGreaterThan(0);
         expect(op.weapons.length).toBeGreaterThanOrEqual(1);

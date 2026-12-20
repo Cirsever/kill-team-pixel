@@ -53,7 +53,6 @@ button:disabled {
 .kt-chibi-img {
   image-rendering: auto;
   object-fit: contain;
-  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.22));
 }
 
 /* ==================== SETUP SCREEN ==================== */
@@ -953,7 +952,6 @@ button:disabled {
   max-width: 100%;
   aspect-ratio: 22 / 30;
   border: 3px solid #14171d;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
   touch-action: none;
   cursor: crosshair;
 }
@@ -1261,9 +1259,15 @@ button:disabled {
 }
 
 .kt-winged-skull {
-  text-align: center;
-  font-size: 18px;
-  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 4px;
+  line-height: 1;
+}
+
+.kt-winged-skull.compact {
+  margin: 0;
 }
 
 .kt-crimson-banner {
@@ -1272,7 +1276,7 @@ button:disabled {
   color: #fff6e8;
   border: 2.5px solid #1b1e24;
   border-radius: 6px;
-  padding: 8px 36px 8px 14px;
+  padding: 8px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1282,19 +1286,27 @@ button:disabled {
   margin-bottom: 14px;
 }
 
+.kt-modal-close-x + .kt-crimson-banner {
+  padding: 8px 42px;
+}
+
 .kt-rivet-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #d8dee8;
   border: 1px solid #181b20;
+  flex-shrink: 0;
 }
 
 .kt-purity-seal {
   position: absolute;
-  right: 12px;
-  bottom: -14px;
-  font-size: 20px;
+  right: 26px;
+  bottom: -22px;
+  display: inline-flex;
+  pointer-events: none;
+  z-index: 2;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.32));
 }
 
 .kt-datacard-hero {

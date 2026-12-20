@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { GameState, TeamSide } from '../types/game';
 import { sfx } from '../engine/sfx';
 import { PixelD6Cube } from './PixelDiceRoller';
+import { WingedSkullCrest } from './ImperialCrests';
 
 interface InitiativeModalProps {
   state: GameState;
@@ -50,8 +51,8 @@ export const InitiativeModal: React.FC<InitiativeModalProps> = ({
         role="dialog"
         aria-label="先攻投骰对决"
       >
-        <div className="kt-winged-skull">🪽 🎲 🪽</div>
-        <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
+        <WingedSkullCrest variant="dice" />
+        <div className="kt-crimson-banner">
           <span className="kt-rivet-dot" />
           <span>第 {state.turningPoint} / 4 轮 · 先攻拼点 (INITIATIVE)</span>
           <span className="kt-rivet-dot" />

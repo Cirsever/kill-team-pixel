@@ -7,14 +7,25 @@ import {
 } from '../data/loadouts';
 import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
 import {
+  activateOrTogglePloy,
   applyDamageToOperative,
   createInitialGameState,
   getEffectiveMaxFights,
   getEffectiveMaxShoots,
+  grantOrFlipNobzRiled,
   materialiseReserveOperative,
   performObjectiveMissionAction,
+  performUniqueActionImmediate,
   scoreEndOfTurningPointAndAdvance,
 } from '../engine/gameLogic';
+import {
+  activateRiledIgnoreDamageForShooting,
+  applyLuckyGrotToShooting,
+  createMeleePreview,
+  createShootingPreview,
+  recomputeShootingOutcome,
+  resolveMeleeStep,
+} from '../engine/combat';
 import { evaluateShootingTarget } from '../engine/geometry';
 import { serializeBoardForLlm } from '../engine/llmAi';
 
@@ -338,4 +349,220 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
       }
     }
   });
+
+  it('implements all 8 official Nobz Mob ploys (4 Strategy + 4 Firefight), Stop Mukkin About, and Riled 1D6/+1D3 with mutual exclusion', () => {
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    const aod = ALL_ROSTERS.find((r) => r.id === 'aod_intercession')!;
+    expect(nobz.ploys.length).toBe(8);
+    expect(nobz.ploys.filter((p) => p.type === 'strategy').map((p) => p.id)).toEqual([
+      'ploy_nobz_dakka',
+      'ploy_nobz_waaagh',
+      'ploy_nobz_get_stuck_in',
+      'ploy_nobz_never_beaten',
+    ]);
+    expect(nobz.ploys.filter((p) => p.type === 'firefight').map((p) => p.id)).toEqual([
+      'ploy_nobz_up_for_a_scrap',
+      'ploy_nobz_lucky_grot',
+      'ploy_nobz_duff_up',
+      'ploy_nobz_ere_we_go',
+    ]);
+
+    let state = createInitialGameState({
+      mode: 'pvp',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: nobz,
+      enemyRoster: aod,
+      killzone: KILLZONES.find((k) => k.id === 'armageddon')!,
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[1],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'kill',
+    });
+
+    const killa = state.operatives.find((o) => o.template.templateId === 'nob_killa_boss')!;
+    const skorcha = state.operatives.find((o) => o.template.templateId === 'nob_skorcha_boss')!;
+    const grot = state.operatives.find((o) => o.template.templateId === 'nob_gun_grot')!;
+    const enemySgt = state.operatives.find((o) => o.side === 'enemy')!;
+
+    // 1. Killa Boss Stop Mukkin' About! grants Riled token to nearby non-Grot Nob
+    state = {
+      ...state,
+      phase: 'firefight',
+      operatives: state.operatives.map((o) =>
+        o.uid === skorcha.uid
+          ? { ...o, x: killa.x + 2, y: killa.y, order: 'conceal' as const, riledTokens: 0 }
+          : o
+      ),
+    };
+    state = performUniqueActionImmediate(state, killa.uid, 'ua_stop_mukkin_about', skorcha.x, skorcha.y, skorcha.uid);
+    expect(state.operatives.find((o) => o.uid === skorcha.uid)!.riledTokens).toBe(1);
+
+    // 2. Flip Conceal -> Engage on dice collection preserves existing Riled, then 1D6 ignore excludes Crits
+    const flipRes = grantOrFlipNobzRiled(state, skorcha.uid, {
+      flipToEngage: true,
+      grantRiled: false,
+      sourceLabel: '防御骰',
+    });
+    expect(flipRes.flipped).toBe(true);
+    expect(flipRes.gainedRiled).toBe(false);
+    const engagedSkorcha = flipRes.nextState.operatives.find((o) => o.uid === skorcha.uid)!;
+    expect(engagedSkorcha.order).toBe('engage');
+    expect(engagedSkorcha.riledTokens).toBe(1);
+
+    const rifle = enemySgt.template.weapons.find((w) => w.type === 'ranged')!;
+    const baseSeq = createShootingPreview(
+      enemySgt,
+      engagedSkorcha,
+      rifle,
+      {
+        valid: true,
+        distanceInches: 4,
+        inCover: false,
+        coverType: 'none',
+        obscured: false,
+        vantageBonus: false,
+        vantageBreaksConceal: false,
+        coachTip: '',
+      },
+      1,
+      flipRes.nextState.enemy,
+      flipRes.nextState.player,
+      flipRes.nextState.operatives,
+      flipRes.nextState.zoneTokens
+    );
+    // 1 Normal (3 dmg) + 1 Crit (4 dmg) => total 7, only 3 eligible for Riled 1D6!
+    const settledMixed = recomputeShootingOutcome(
+      {
+        ...baseSeq,
+        stage: 'settled',
+        attackDice: [
+          { id: 'a1', value: 4, status: 'normal' },
+          { id: 'a2', value: 6, status: 'crit' },
+        ],
+        defenseDice: [],
+      },
+      engagedSkorcha,
+      flipRes.nextState.enemy,
+      flipRes.nextState.player
+    );
+    expect(settledMixed.totalDamage).toBe(rifle.dmgNormal + rifle.dmgCrit);
+    expect(settledMixed.riledEligibleNormalDamage).toBe(rifle.dmgNormal);
+
+    // Even rolling a 6 on 1D6 caps ignored damage at normal damage (cannot ignore Crit damage!)
+    const afterRiledIgnore = activateRiledIgnoreDamageForShooting(settledMixed, engagedSkorcha, 6);
+    expect(afterRiledIgnore.riledSpentInAction).toBe(true);
+    expect(afterRiledIgnore.riledIgnoredDamage).toBe(rifle.dmgNormal);
+
+    // Mutual exclusion: if Riled was gained in same shooting action, 1D6 ignore is blocked
+    const gainedSameSeq = { ...settledMixed, riledGainedInAction: true };
+    const blockedIgnore = activateRiledIgnoreDamageForShooting(gainedSameSeq, engagedSkorcha, 6);
+    expect(blockedIgnore.riledSpentInAction).toBe(false);
+
+    // Outside-modal auto Riled ignore removes token and does NOT re-grant Riled in same action
+    const autoDmgRes = applyDamageToOperative(
+      flipRes.nextState,
+      skorcha.uid,
+      5,
+      enemySgt.uid,
+      false,
+      { allowAutoRiledIgnore: true, riledIgnoreRollOverride: 4 }
+    );
+    expect(autoDmgRes.riledIgnoredDamage).toBe(4);
+    const skorchaAfterAuto = autoDmgRes.nextState.operatives.find((o) => o.uid === skorcha.uid)!;
+    expect(skorchaAfterAuto.hp).toBe(engagedSkorcha.maxHp - 1);
+    expect(skorchaAfterAuto.riledTokens).toBe(0);
+
+    // 3. Melee Duel: +1D3 Riled strike, 1D6 Riled normal ignore, and Duff Up blocking Parry
+    const meleePreview = createMeleePreview(
+      engagedSkorcha,
+      enemySgt,
+      engagedSkorcha.template.weapons.find((w) => w.type === 'melee')!,
+      { ...flipRes.nextState.player, activePloys: ['ploy_nobz_duff_up'] },
+      flipRes.nextState.enemy,
+      flipRes.nextState.operatives,
+      flipRes.nextState.zoneTokens
+    );
+    expect(meleePreview.duffUpActive).toBe(true);
+    expect(meleePreview.attackerStartedWithRiled).toBe(true);
+
+    const duelReady = {
+      ...meleePreview,
+      stage: 'duel' as const,
+      attackerRiledStrikeArmed: true,
+      attackerPool: [{ id: 'm1', value: 4, status: 'normal' as const }],
+      defenderPool: [{ id: 'd1', value: 5, status: 'normal' as const }],
+    };
+    // Duff Up blocks parry attempt
+    const afterParryAttempt = resolveMeleeStep(
+      duelReady,
+      'm1',
+      'parry',
+      engagedSkorcha,
+      enemySgt,
+      flipRes.nextState.player,
+      flipRes.nextState.enemy
+    );
+    expect(afterParryAttempt.attackerPool.length).toBe(1);
+
+    // Strike with +1D3 (override=3) -> dmgNormal + 3
+    const atkWep = duelReady.attackerWeapon;
+    const afterRiledStrike = resolveMeleeStep(
+      duelReady,
+      'm1',
+      'strike',
+      engagedSkorcha,
+      enemySgt,
+      flipRes.nextState.player,
+      flipRes.nextState.enemy,
+      3
+    );
+    expect(afterRiledStrike.attackerSpentRiled).toBe(true);
+    expect(duelReady.defenderHp - afterRiledStrike.defenderHp).toBe(atkWep.dmgNormal + 3);
+
+    // 4. Lucky Grot changes failed Grot die to highest roll (6) and discards remaining fails
+    const grotSeq = applyLuckyGrotToShooting(
+      {
+        ...baseSeq,
+        attackerId: grot.uid,
+        stage: 'roll_defense',
+        expectedHit: 5,
+        expectedCrit: 6,
+        attackDice: [
+          { id: 'g1', value: 6, status: 'crit' },
+          { id: 'g2', value: 2, status: 'fail' },
+          { id: 'g3', value: 1, status: 'fail' },
+        ],
+      },
+      'attacker',
+      grot,
+      flipRes.nextState.player,
+      flipRes.nextState.enemy,
+      enemySgt
+    );
+    expect(grotSeq.luckyGrotUsedAtk).toBe(true);
+    expect(grotSeq.attackDice.filter((d) => d.status === 'crit').length).toBe(2);
+    expect(grotSeq.attackDice.filter((d) => d.status === 'discarded').length).toBe(1);
+
+    // 5. Up For A Scrap deals 1D3+1 (>=2) damage to shooter within 2"
+    const upForScrapCard = nobz.ploys.find((p) => p.id === 'ploy_nobz_up_for_a_scrap')!;
+    const scrapState = activateOrTogglePloy(
+      {
+        ...flipRes.nextState,
+        operatives: flipRes.nextState.operatives.map((o) =>
+          o.uid === enemySgt.uid ? { ...o, x: engagedSkorcha.x + 1.2, y: engagedSkorcha.y } : o
+        ),
+        shootingModal: {
+          ...settledMixed,
+          targeting: { ...settledMixed.targeting, distanceInches: 1.2 },
+        },
+      },
+      upForScrapCard,
+      'player'
+    );
+    const sgtAfterScrap = scrapState.operatives.find((o) => o.uid === enemySgt.uid)!;
+    expect(sgtAfterScrap.hp).toBeLessThanOrEqual(enemySgt.maxHp - 2);
+  });
 });
+

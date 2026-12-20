@@ -48,7 +48,8 @@ export type WeaponRuleKey =
   | 'accurate_1'
   | 'heavy_dash'
   | 'shock'
-  | 'brutal';
+  | 'brutal'
+  | 'punishing';
 
 export interface WeaponProfile {
   id: string;
@@ -417,6 +418,7 @@ export interface OperativeInstance {
   inReserve?: boolean; // Legion of the Damned Arrive in Time of Need
   pyromortisBoost?: number; // Temporary +1 Pyromortis from Vexilla Mortis
   riledTokens?: number; // Nobz Mob Riled token (0..1)
+  chargeRemainingInches?: number; // Remaining charge move distance for 'Ere We Go!
   stunUntilNextActivation?: boolean; // KT3E Stun (-1 APL) persists until next activation ends
   usedOnceBattleActions: string[];
   usedOnceTurnActions: string[];
@@ -467,6 +469,7 @@ export interface MovePreview {
   inStorm: boolean;
   contestedObjectives: string[];
   reasonIfInvalid?: string;
+  autoClamped?: boolean;
 }
 
 export interface RolledDie {
@@ -509,6 +512,18 @@ export interface ShootingResolutionState {
   drSavedDamage: number;
   drRolls?: Array<{ val: number; saved: boolean }>;
   ironHaloSaved: number;
+  accurateRetainedCount?: number;
+  rerolledAttackCount?: number;
+  punishingRetainedCount?: number;
+  riledAvailableAtStart?: boolean;
+  riledSpentInAction?: boolean;
+  riledIgnoreRoll?: number;
+  riledIgnoredDamage?: number;
+  riledGainedInAction?: boolean;
+  riledEligibleNormalDamage?: number;
+  luckyGrotUsedAtk?: boolean;
+  luckyGrotUsedDef?: boolean;
+  upForAScrapUsed?: boolean;
   isGuardOverwatch?: boolean;
   isBlastSecondary?: boolean;
   resumeAiActorId?: string;
@@ -545,6 +560,17 @@ export interface MeleeDuelState {
   shockUsedByDef?: boolean;
   stunAppliedToDef?: boolean;
   stunAppliedToAtk?: boolean;
+  attackerStartedWithRiled?: boolean;
+  defenderStartedWithRiled?: boolean;
+  attackerSpentRiled?: boolean;
+  defenderSpentRiled?: boolean;
+  attackerRiledIgnoreEnabled?: boolean;
+  defenderRiledIgnoreEnabled?: boolean;
+  attackerRiledStrikeArmed?: boolean;
+  defenderRiledStrikeArmed?: boolean;
+  duffUpActive?: boolean;
+  luckyGrotUsedAtk?: boolean;
+  luckyGrotUsedDef?: boolean;
   log: string[];
   finished: boolean;
   resumeAiActorId?: string;

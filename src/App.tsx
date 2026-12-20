@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EquipmentId,
   FloorLevel,
@@ -26,6 +26,7 @@ import {
   getEffectiveMaxFights,
   getEffectiveMaxShoots,
   getTotalVp,
+  grantOrFlipNobzRiled,
   makeEffect,
   materialiseReserveOperative,
   passCounteractWindow,
@@ -41,6 +42,9 @@ import {
   toggleHatchwayDoor,
 } from './engine/gameLogic';
 import {
+  activateRiledIgnoreDamageForShooting,
+  applyLuckyGrotToMelee,
+  applyLuckyGrotToShooting,
   autoCompleteMeleeDuel,
   computeDefenseParams,
   createMeleePreview,
@@ -50,6 +54,8 @@ import {
   executeShootingAttackRoll,
   executeShootingDefenseRoll,
   getBestMeleeWeapon,
+  isNobzGrot,
+  isNonGrotNob,
   recomputeShootingOutcome,
   resolveMeleeStep,
   rollD6,
@@ -74,6 +80,8 @@ import { MeleeModal, ShootingModal } from './components/CombatModals';
 import { InitiativeModal } from './components/InitiativeModal';
 import { GuidedTutorialOverlay } from './components/GuidedTutorialOverlay';
 import { WargearGuideModal } from './components/WargearGuideModal';
+import { WingedSkullCrest } from './components/ImperialCrests';
+import { MatchClockPill } from './components/MatchClockPill';
 import {
   MissionIntelModal,
   PloysModal,
@@ -101,13 +109,6 @@ import {
 import { getOperativeDataUrl } from './renderer/pixelSprites';
 import './index.css';
 
-function formatClockMmSs(totalSeconds: number): string {
-  const clean = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(clean / 60);
-  const secs = clean % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
 export function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [showPloys, setShowPloys] = useState(false);
@@ -124,8 +125,6 @@ export function App() {
   // Chess / Go Competitive Match State: Undo Stack, 3-Stage Byo-yomi Clock, Quick Chat, Puzzle Hint & ELO Settlement
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [undosRemaining, setUndosRemaining] = useState<number>(2);
-  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(60);
-  const stepSecondsRef = useRef<number>(60);
   const [showQuickChat, setShowQuickChat] = useState<boolean>(false);
   const [showPuzzleHint, setShowPuzzleHint] = useState<boolean>(false);
   const [eloDeltaSummary, setEloDeltaSummary] = useState<{
@@ -139,6 +138,11 @@ export function App() {
 
   const lastPushedVersionRef = useRef<number>(0);
   const recordedGameOverRef = useRef<boolean>(false);
+  const latestGameStateRef = useRef<GameState | null>(null);
+
+  useEffect(() => {
+    latestGameStateRef.current = gameState;
+  }, [gameState]);
 
   const pushUndoSnapshot = useCallback((snapshot: GameState | null) => {
     if (!snapshot || snapshot.mode === 'online_pvp' || snapshot.screen !== 'battle') {
@@ -263,30 +267,8 @@ export function App() {
     gameState?.isCounteractWindow ? 'c' : 'n'
   }`;
 
-  // Reset step clock at the start of each operative's turn (full stepSeconds if reserve > 0, else 10s Blitz!)
-  useEffect(() => {
-    if (!gameState || !clockEnabled) return;
-    const sideReserve =
-      gameState.activeTurnSide === 'enemy'
-        ? gameState.enemyReserveSeconds ?? clockReserveSec
-        : gameState.playerReserveSeconds ?? clockReserveSec;
-    const initialStep = sideReserve > 0 ? clockStepSec : clockBlitzSec;
-    stepSecondsRef.current = initialStep;
-    const t = setTimeout(() => setTurnSecondsLeft(initialStep), 0);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clockTurnKey, clockEnabled, clockStepSec, clockBlitzSec]);
-
-  useEffect(() => {
-    if (!clockActive) return;
-    const timer = setInterval(() => {
-      if (stepSecondsRef.current > 1) {
-        stepSecondsRef.current -= 1;
-        setTurnSecondsLeft(stepSecondsRef.current);
-        return;
-      }
-
-      // Step time has reached 0 -> check Reserve Time Pool or enforce 10s Blitz timeout!
+  const handleClockTickEvent = useCallback(
+    (action: 'burn_reserve' | 'enter_blitz' | 'blitz_timeout') => {
       setGameState((prev) => {
         if (
           !prev ||
@@ -304,25 +286,15 @@ export function App() {
           ? prev.enemyReserveSeconds ?? resDefault
           : prev.playerReserveSeconds ?? resDefault;
 
-        // Case A: Step clock just hit 0 while Reserve > 0 -> transition smoothly into Reserve countdown!
-        if (stepSecondsRef.current === 1 && curReserve > 0) {
-          stepSecondsRef.current = 0;
-          setTurnSecondsLeft(0);
-          return prev;
-        }
-
-        // Case B: Already at 0 step time and burning Reserve Time!
-        if (curReserve > 1) {
+        if (action === 'burn_reserve') {
+          if (curReserve <= 1) return prev;
           const nextRes = curReserve - 1;
           return isEnemy
             ? { ...prev, enemyReserveSeconds: nextRes }
             : { ...prev, playerReserveSeconds: nextRes };
         }
 
-        // Case C: Last second of Reserve Time just burned out -> immediately enter 10s Blitz mode!
-        if (curReserve === 1) {
-          stepSecondsRef.current = blitzDefault;
-          setTurnSecondsLeft(blitzDefault);
+        if (action === 'enter_blitz') {
           return {
             ...prev,
             playerReserveSeconds: isEnemy ? prev.playerReserveSeconds : 0,
@@ -334,9 +306,6 @@ export function App() {
           };
         }
 
-        // Case D: Reserve is already 0 AND 10s Blitz countdown just hit 0 -> Auto-pass current operative!
-        stepSecondsRef.current = blitzDefault;
-        setTurnSecondsLeft(blitzDefault);
         const next = advanceTurnAfterActivation(
           prev,
           prev.selectedOperativeId,
@@ -350,9 +319,9 @@ export function App() {
           ].slice(-40),
         };
       });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [clockActive, clockReserveSec, clockBlitzSec]);
+    },
+    [clockReserveSec, clockBlitzSec]
+  );
 
   // Record Commander ELO / Puzzle Clear exactly once when entering Game Over
   useEffect(() => {
@@ -397,30 +366,37 @@ export function App() {
     }
   }, [gameState]);
 
-  // Sync Online Room PVP State (Push local updates & Poll remote updates)
+  // Sync Online Room PVP State (Push local updates when stateVersion increments)
   useEffect(() => {
-    if (!gameState || gameState.mode !== 'online_pvp' || !gameState.roomCode) {
+    const st = latestGameStateRef.current;
+    if (!st || st.mode !== 'online_pvp' || !st.roomCode) {
       return;
     }
-    const code = gameState.roomCode;
-
-    if (gameState.stateVersion > lastPushedVersionRef.current) {
-      lastPushedVersionRef.current = gameState.stateVersion;
-      fetch(`/api/rooms/${code}/state`, {
+    if (st.stateVersion > lastPushedVersionRef.current) {
+      lastPushedVersionRef.current = st.stateVersion;
+      fetch(`/api/rooms/${st.roomCode}/state`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           gameState: {
-            ...gameState,
+            ...st,
             onlineRole: undefined,
           },
         }),
       }).catch(() => {});
     }
+  }, [gameState?.mode, gameState?.roomCode, gameState?.stateVersion]);
 
+  // Poll remote updates cleanly on roomCode without tearing down timer every turn/hover
+  const onlineMode = gameState?.mode;
+  const onlineRoomCode = gameState?.roomCode;
+  useEffect(() => {
+    if (onlineMode !== 'online_pvp' || !onlineRoomCode) {
+      return;
+    }
     const pollId = setInterval(async () => {
       try {
-        const res = await fetch(`/api/rooms/${code}`);
+        const res = await fetch(`/api/rooms/${onlineRoomCode}`);
         const data = await res.json();
         const remote = data?.room?.gameState as GameState | undefined;
         if (remote && remote.stateVersion > lastPushedVersionRef.current) {
@@ -442,7 +418,7 @@ export function App() {
     }, 850);
 
     return () => clearInterval(pollId);
-  }, [gameState]);
+  }, [onlineMode, onlineRoomCode]);
 
   // Automatic PVE AI Turn Execution when activeTurnSide === 'enemy' in Firefight
   useEffect(() => {
@@ -754,6 +730,24 @@ export function App() {
                   mode === 'dash' ? true : o.hasDashedThisActivation,
                 hasChargedThisTurn:
                   mode === 'charge' ? true : o.hasChargedThisTurn,
+                chargeRemainingInches:
+                  mode === 'charge'
+                    ? Math.max(
+                        0,
+                        Math.round(
+                          (o.template.move +
+                            2 +
+                            ((o.side === 'player'
+                              ? nextState.player
+                              : nextState.enemy
+                            ).activePloys.includes('ploy_savage_fury')
+                              ? 1
+                              : 0) -
+                            preview.totalInches) *
+                            10
+                        ) / 10
+                      )
+                    : o.chargeRemainingInches,
               }
             : o
         ),
@@ -957,6 +951,93 @@ export function App() {
     });
   };
 
+  const handleFlipNobzEngageAndRileShooting = (
+    side: 'attacker' | 'defender',
+    flipToEngage: boolean,
+    gainRiled: boolean
+  ) => {
+    sfx.playStormOrBuff();
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      const targetUid = side === 'attacker' ? seq.attackerId : seq.defenderId;
+      const res = grantOrFlipNobzRiled(prev, targetUid, {
+        flipToEngage,
+        grantRiled: gainRiled,
+        sourceLabel: side === 'attacker' ? '抓取攻击骰' : '抓取防御骰',
+      });
+      return {
+        ...res.nextState,
+        shootingModal: {
+          ...seq,
+          riledGainedInAction:
+            side === 'defender' && res.gainedRiled ? true : seq.riledGainedInAction,
+        },
+      };
+    });
+  };
+
+  const handleTriggerRiledIgnoreShooting = () => {
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!defender) return prev;
+      const nextSeq = activateRiledIgnoreDamageForShooting(seq, defender);
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        shootingModal: nextSeq,
+      };
+    });
+  };
+
+  const handleTriggerLuckyGrotShooting = (side: 'attacker' | 'defender') => {
+    setGameState((prev) => {
+      if (!prev || !prev.shootingModal) return prev;
+      const seq = prev.shootingModal;
+      const attacker = prev.operatives.find((o) => o.uid === seq.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
+      if (!attacker || !defender) return prev;
+      const actingOp = side === 'attacker' ? attacker : defender;
+      const isActingEnemy = actingOp.side === 'enemy';
+      const actingTeam = isActingEnemy ? prev.enemy : prev.player;
+      if (
+        !isNobzGrot(actingOp) ||
+        actingTeam.cp < 1 ||
+        actingTeam.activePloys.includes('ploy_nobz_lucky_grot')
+      ) {
+        return prev;
+      }
+      const nextTeam = {
+        ...actingTeam,
+        cp: actingTeam.cp - 1,
+        activePloys: [...actingTeam.activePloys, 'ploy_nobz_lucky_grot'],
+      };
+      const nextPlayer = isActingEnemy ? prev.player : nextTeam;
+      const nextEnemy = isActingEnemy ? nextTeam : prev.enemy;
+      const nextSeq = applyLuckyGrotToShooting(
+        seq,
+        side,
+        actingOp,
+        attacker.side === 'player' ? nextPlayer : nextEnemy,
+        defender.side === 'player' ? nextPlayer : nextEnemy,
+        defender
+      );
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        player: nextPlayer,
+        enemy: nextEnemy,
+        shootingModal: nextSeq,
+        battleLog: [
+          ...prev.battleLog,
+          `🍀【${actingOp.template.shortName}】发动【走运的屁精 Lucky Grot】(-1 CP)，改骰并丢弃未命中骰！`,
+        ].slice(-40),
+      };
+    });
+  };
+
   const handleRerollAttackDie = (dieId: string) => {
     sfx.playDiceClatter(1);
     setGameState((prev) => {
@@ -1129,7 +1210,10 @@ export function App() {
       const defender = prev.operatives.find((o) => o.uid === seq.defenderId);
       if (!attacker || !defender) return { ...prev, shootingModal: null };
 
-      const finalDmg = Math.max(0, seq.totalDamage - seq.drSavedDamage);
+      const finalDmg = Math.max(
+        0,
+        seq.totalDamage - seq.drSavedDamage - (seq.riledIgnoredDamage ?? 0)
+      );
       const stunHit = seq.weapon.rules.includes('stun') && seq.finalCritHits > 0;
 
       let cur: GameState = {
@@ -1158,6 +1242,10 @@ export function App() {
             defender.template.shortName
           }】，造成 ${finalDmg} 点伤害${
             seq.drSavedDamage > 0 ? ` (顽强免伤抵消 ${seq.drSavedDamage} 点)` : ''
+          }${
+            (seq.riledIgnoredDamage ?? 0) > 0
+              ? ` (激怒1D6免伤 ${seq.riledIgnoredDamage} 点)`
+              : ''
           }！`,
         ],
       };
@@ -1167,7 +1255,12 @@ export function App() {
         defender.uid,
         finalDmg,
         attacker.uid,
-        stunHit
+        stunHit,
+        {
+          spentRiledInAction: Boolean(seq.riledSpentInAction),
+          gainedRiledInAction: Boolean(seq.riledGainedInAction),
+          isCritOrDevastatingOnly: (seq.riledEligibleNormalDamage ?? 0) === 0,
+        }
       ).nextState;
 
       const blastQueue: NonNullable<GameState['pendingShootingQueue']> = [];
@@ -1537,8 +1630,16 @@ export function App() {
           defender.uid,
           defDmg,
           attacker.uid,
-          Boolean(duel.stunAppliedToDef)
+          Boolean(duel.stunAppliedToDef),
+          {
+            spentRiledInAction: Boolean(duel.defenderSpentRiled),
+            isCritOrDevastatingOnly: false,
+          }
         ).nextState;
+      } else if (duel.defenderSpentRiled) {
+        cur = applyDamageToOperative(cur, defender.uid, 0, attacker.uid, false, {
+          spentRiledInAction: true,
+        }).nextState;
       }
       if (atkDmg > 0 || duel.stunAppliedToAtk) {
         cur = applyDamageToOperative(
@@ -1546,15 +1647,191 @@ export function App() {
           attacker.uid,
           atkDmg,
           defender.uid,
-          Boolean(duel.stunAppliedToAtk)
+          Boolean(duel.stunAppliedToAtk),
+          {
+            spentRiledInAction: Boolean(duel.attackerSpentRiled),
+            isCritOrDevastatingOnly: false,
+          }
         ).nextState;
+      } else if (duel.attackerSpentRiled) {
+        cur = applyDamageToOperative(cur, attacker.uid, 0, defender.uid, false, {
+          spentRiledInAction: true,
+        }).nextState;
       }
 
       if (attacker.side === 'player') {
         cur = markTutorialStep(cur, 3);
       }
 
+      // Prompt 'Ere We Go! if Engage non-Grot Nob killed enemy after Charge with remaining distance and no CR enemies
+      const atkAfter = cur.operatives.find((o) => o.uid === attacker.uid);
+      const defAfter = cur.operatives.find((o) => o.uid === defender.uid);
+      const atkTeamAfter = attacker.side === 'player' ? cur.player : cur.enemy;
+      if (
+        atkAfter &&
+        atkAfter.hp > 0 &&
+        defAfter &&
+        defAfter.hp <= 0 &&
+        isNonGrotNob(atkAfter) &&
+        atkAfter.order === 'engage' &&
+        atkAfter.hasChargedThisTurn &&
+        (atkAfter.chargeRemainingInches ?? 0) >= 0.8 &&
+        !atkTeamAfter.activePloys.includes('ploy_nobz_ere_we_go') &&
+        getEnemiesInControlRange(atkAfter, cur.operatives).length === 0
+      ) {
+        cur = {
+          ...cur,
+          battleLog: [
+            ...cur.battleLog,
+            `💨【${atkAfter.template.shortName}】击倒敌军且交战区清空！可点击「咱走着! 再冲锋」消耗 1 CP 以剩余 ${atkAfter.chargeRemainingInches}" 免费二次冲锋！`,
+          ].slice(-40),
+        };
+      }
+
       return resolvePostActionLifecycle(cur, attacker.uid, duel.resumeAiActorId);
+    });
+  };
+
+  const handleFlipNobzEngageAndRileMelee = (
+    side: 'attacker' | 'defender',
+    flipToEngage: boolean,
+    gainRiled: boolean
+  ) => {
+    sfx.playStormOrBuff();
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      const targetUid = side === 'attacker' ? duel.attackerId : duel.defenderId;
+      return grantOrFlipNobzRiled(prev, targetUid, {
+        flipToEngage,
+        grantRiled: gainRiled,
+        sourceLabel: side === 'attacker' ? '抓取肉搏攻骰' : '抓取迎战骰',
+      }).nextState;
+    });
+  };
+
+  const handleToggleMeleeRiledEffect = (
+    side: 'attacker' | 'defender',
+    mode: 'strike_d3' | 'ignore_1d6'
+  ) => {
+    sfx.playClick();
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      if (side === 'attacker') {
+        return {
+          ...prev,
+          meleeModal: {
+            ...duel,
+            attackerRiledStrikeArmed:
+              mode === 'strike_d3' ? !duel.attackerRiledStrikeArmed : duel.attackerRiledStrikeArmed,
+            attackerRiledIgnoreEnabled:
+              mode === 'ignore_1d6' ? !duel.attackerRiledIgnoreEnabled : duel.attackerRiledIgnoreEnabled,
+          },
+        };
+      }
+      return {
+        ...prev,
+        meleeModal: {
+          ...duel,
+          defenderRiledStrikeArmed:
+            mode === 'strike_d3' ? !duel.defenderRiledStrikeArmed : duel.defenderRiledStrikeArmed,
+          defenderRiledIgnoreEnabled:
+            mode === 'ignore_1d6' ? !duel.defenderRiledIgnoreEnabled : duel.defenderRiledIgnoreEnabled,
+        },
+      };
+    });
+  };
+
+  const handleTriggerLuckyGrotMelee = (side: 'attacker' | 'defender') => {
+    setGameState((prev) => {
+      if (!prev || !prev.meleeModal) return prev;
+      const duel = prev.meleeModal;
+      const attacker = prev.operatives.find((o) => o.uid === duel.attackerId);
+      const defender = prev.operatives.find((o) => o.uid === duel.defenderId);
+      if (!attacker || !defender) return prev;
+      const actingOp = side === 'attacker' ? attacker : defender;
+      const isActingEnemy = actingOp.side === 'enemy';
+      const actingTeam = isActingEnemy ? prev.enemy : prev.player;
+      if (
+        !isNobzGrot(actingOp) ||
+        actingTeam.cp < 1 ||
+        actingTeam.activePloys.includes('ploy_nobz_lucky_grot')
+      ) {
+        return prev;
+      }
+      const nextTeam = {
+        ...actingTeam,
+        cp: actingTeam.cp - 1,
+        activePloys: [...actingTeam.activePloys, 'ploy_nobz_lucky_grot'],
+      };
+      const hitT = side === 'attacker' ? duel.atkExpectedHit : duel.defExpectedHit;
+      const critT = side === 'attacker' ? duel.atkExpectedCrit : duel.defExpectedCrit;
+      const nextDuel = applyLuckyGrotToMelee(duel, side, actingOp, hitT, critT);
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        player: isActingEnemy ? prev.player : nextTeam,
+        enemy: isActingEnemy ? nextTeam : prev.enemy,
+        meleeModal: nextDuel,
+        battleLog: [
+          ...prev.battleLog,
+          `🍀【${actingOp.template.shortName}】发动【走运的屁精 Lucky Grot】(-1 CP)，偷换近战骰并丢弃未命中骰！`,
+        ].slice(-40),
+      };
+    });
+  };
+
+  const handleTriggerEreWeGo = () => {
+    if (!gameState || !activeOp) return;
+    pushUndoSnapshot(gameState);
+    sfx.playStormOrBuff();
+    setGameState((prev) => {
+      if (!prev || !prev.selectedOperativeId) return prev;
+      const op = prev.operatives.find((o) => o.uid === prev.selectedOperativeId);
+      if (
+        !op ||
+        !isNonGrotNob(op) ||
+        op.order !== 'engage' ||
+        !op.hasChargedThisTurn ||
+        (op.chargeRemainingInches ?? 0) < 0.8
+      ) {
+        return prev;
+      }
+      const isEnemy = op.side === 'enemy';
+      const team = isEnemy ? prev.enemy : prev.player;
+      if (team.cp < 1 || team.activePloys.includes('ploy_nobz_ere_we_go')) {
+        return prev;
+      }
+      if (getEnemiesInControlRange(op, prev.operatives).length > 0) {
+        return prev;
+      }
+      const nextTeam = {
+        ...team,
+        cp: team.cp - 1,
+        activePloys: [...team.activePloys, 'ploy_nobz_ere_we_go'],
+      };
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        player: isEnemy ? prev.player : nextTeam,
+        enemy: isEnemy ? nextTeam : prev.enemy,
+        actionMode: 'charge',
+        operatives: prev.operatives.map((o) =>
+          o.uid === op.uid
+            ? {
+                ...o,
+                ap: o.ap + 1,
+                hasChargedThisTurn: false,
+                chargeRemainingInches: 0,
+              }
+            : o
+        ),
+        battleLog: [
+          ...prev.battleLog,
+          `💨【${op.template.shortName}】发动【咱走着! 'Ere We Go!】(-1 CP)，免费开启第二次冲锋！`,
+        ].slice(-40),
+      };
     });
   };
 
@@ -1617,6 +1894,132 @@ export function App() {
       return next;
     });
   };
+
+  const memoMatchAdv = useMemo(
+    () => (gameState ? computeMatchAdvantage(gameState) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      gameState?.stateVersion,
+      gameState?.phase,
+      gameState?.turningPoint,
+      gameState?.operatives,
+      gameState?.player.score,
+      gameState?.enemy.score,
+    ]
+  );
+
+  const handleInspectOperative = useCallback((uid: string) => {
+    setGameState((p) => (p ? { ...p, inspectOperativeId: uid } : p));
+  }, []);
+
+  const handleRepositionDeploymentAt = useCallback((x: number, y: number) => {
+    const st = latestGameStateRef.current;
+    if (!st?.selectedOperativeId) return;
+    const opId = st.selectedOperativeId;
+    sfx.playMove();
+    setGameState((prev) => (prev ? repositionDeploymentOperative(prev, opId, x, y) : prev));
+  }, []);
+
+  const handleCommitUniqueActionAt = useCallback(
+    (x: number, y: number, targetUid?: string) => {
+      const st = latestGameStateRef.current;
+      if (!st?.selectedOperativeId || !st.selectedUniqueActionId) return;
+      const opId = st.selectedOperativeId;
+      pushUndoSnapshot(st);
+      sfx.playStormOrBuff();
+      setGameState((prev) => {
+        if (!prev || !prev.selectedUniqueActionId) return prev;
+        const next = markTutorialStep(
+          performUniqueActionImmediate(prev, opId, prev.selectedUniqueActionId, x, y, targetUid),
+          2
+        );
+        return resolvePostActionLifecycle(next, opId);
+      });
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleCommitEquipmentAt = useCallback(
+    (x: number, y: number) => {
+      const st = latestGameStateRef.current;
+      if (!st?.selectedOperativeId) return;
+      const opId = st.selectedOperativeId;
+      const eqMap: Record<string, EquipmentId> = {
+        throw_smoke: 'eq_smoke_grenade',
+        throw_eq_frag: 'eq_frag_pack',
+        place_eq_barricade: 'eq_barricade',
+      };
+      const eqId = eqMap[st.actionMode];
+      if (!eqId) return;
+      pushUndoSnapshot(st);
+      sfx.playExplosion();
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = markTutorialStep(performEquipmentAction(prev, opId, eqId, x, y), 2);
+        return resolvePostActionLifecycle(next, opId);
+      });
+    },
+    [pushUndoSnapshot]
+  );
+
+  const handleCommitStrategyStormAt = useCallback((x: number, y: number) => {
+    const st = latestGameStateRef.current;
+    if (!st) return;
+    sfx.playStormOrBuff();
+    const stormOwner: TeamSide =
+      st.mode === 'online_pvp' && st.onlineRole === 'enemy' ? 'enemy' : 'player';
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const existing = prev.zoneTokens.find(
+        (z) => z.type === 'storm' && z.owner === stormOwner
+      );
+      const nextZones = existing
+        ? prev.zoneTokens.map((z) => (z.id === existing.id ? { ...z, x, y } : z))
+        : [
+            ...prev.zoneTokens,
+            {
+              id: `storm_${stormOwner}`,
+              type: 'storm' as const,
+              owner: stormOwner,
+              x,
+              y,
+              radius: 6.0,
+              label: '6" 元素风暴',
+            },
+          ];
+      return {
+        ...prev,
+        stateVersion: prev.stateVersion + 1,
+        actionMode: 'idle',
+        zoneTokens: nextZones,
+        battleLog: [
+          ...prev.battleLog,
+          `❄️ 战略弈策：已将 6" 元素风暴部署至 (${x.toFixed(1)}", ${y.toFixed(1)}")！`,
+        ],
+      };
+    });
+  }, []);
+
+  const handleToggleFloorViewMode = useCallback((mode: FloorViewMode) => {
+    sfx.playClick();
+    setGameState((p) => (p ? { ...p, floorViewMode: mode } : p));
+  }, []);
+
+  const handleChangeTargetMoveFloor = useCallback((floor: FloorLevel) => {
+    sfx.playClick();
+    setGameState((p) => (p ? { ...p, targetMoveFloor: floor } : p));
+  }, []);
+
+  const handleSwitchBuildingFloorInPlace = useCallback(() => {
+    const st = latestGameStateRef.current;
+    if (!st?.selectedOperativeId) return;
+    const opId = st.selectedOperativeId;
+    pushUndoSnapshot(st);
+    sfx.playMove();
+    setGameState((p) =>
+      p ? resolvePostActionLifecycle(switchOperativeBuildingFloor(p, opId), opId) : p
+    );
+  }, [pushUndoSnapshot]);
 
   if (!gameState || gameState.screen === 'setup') {
     return (
@@ -1789,7 +2192,7 @@ export function App() {
     (o) => o.side === currentTeamForHud.side && o.hp > 0
   ).length;
 
-  const matchAdv = computeMatchAdvantage(gameState);
+  const matchAdv = memoMatchAdv!;
 
   return (
     <div className="battle-app-shell">
@@ -2080,37 +2483,21 @@ export function App() {
             {clockCfg.enabled &&
               clockCfg.stepSeconds > 0 &&
               gameState.phase === 'firefight' &&
-              gameState.screen === 'battle' &&
-              (() => {
-                const activeRes =
-                  gameState.activeTurnSide === 'enemy'
-                    ? gameState.enemyReserveSeconds ?? clockCfg.reserveSeconds
-                    : gameState.playerReserveSeconds ?? clockCfg.reserveSeconds;
-                const isBlitz = activeRes <= 0;
-                const isBurningReserve = activeRes > 0 && turnSecondsLeft === 0;
-                return (
-                  <span
-                    className={`byoyomi-clock-pill ${
-                      isBlitz
-                        ? 'urgent blitz-mode'
-                        : isBurningReserve
-                        ? 'reserve-burning'
-                        : turnSecondsLeft <= 12
-                        ? 'urgent'
-                        : ''
-                    }`}
-                    title="三段式竞技棋钟：单步时间耗尽后自动扣减备用时间；一旦备用时间归零，后续每一步强制进入 10 秒快棋倒计时！"
-                  >
-                    {isBlitz
-                      ? `⚡ 快棋读秒 ${turnSecondsLeft}s (备用耗尽!)`
-                      : isBurningReserve
-                      ? `⏳ 消耗备用时 ${formatClockMmSs(activeRes)}`
-                      : `⏱️ 步时 ${formatClockMmSs(turnSecondsLeft)} · 🔋备 ${formatClockMmSs(
-                          activeRes
-                        )}`}
-                  </span>
-                );
-              })()}
+              gameState.screen === 'battle' && (
+                <MatchClockPill
+                  enabled={clockCfg.enabled}
+                  active={clockActive}
+                  stepSeconds={clockCfg.stepSeconds}
+                  blitzSeconds={clockCfg.blitzSeconds}
+                  activeReserveSeconds={
+                    gameState.activeTurnSide === 'enemy'
+                      ? gameState.enemyReserveSeconds ?? clockCfg.reserveSeconds
+                      : gameState.playerReserveSeconds ?? clockCfg.reserveSeconds
+                  }
+                  clockTurnKey={clockTurnKey}
+                  onClockTickEvent={handleClockTickEvent}
+                />
+              )}
 
             <button
               id="chess-undo-btn"
@@ -2749,121 +3136,17 @@ export function App() {
             state={gameState}
             canControlActiveSide={canControlActiveSide}
             onSelectOperative={handleSelectOperative}
-            onInspectOperative={(uid) =>
-              setGameState((p) => (p ? { ...p, inspectOperativeId: uid } : p))
-            }
+            onInspectOperative={handleInspectOperative}
             onCommitMove={handleCommitMove}
             onSelectShootTarget={handleSelectShootTarget}
             onSelectFightTarget={handleSelectFightTarget}
-            onRepositionDeploymentAt={(x, y) => {
-              if (!activeOp) return;
-              sfx.playMove();
-              setGameState((prev) =>
-                prev
-                  ? repositionDeploymentOperative(prev, activeOp.uid, x, y)
-                  : prev
-              );
-            }}
-            onCommitUniqueActionAt={(x, y, targetUid) => {
-              if (!activeOp || !gameState.selectedUniqueActionId) return;
-              pushUndoSnapshot(gameState);
-              sfx.playStormOrBuff();
-              setGameState((prev) => {
-                if (!prev || !prev.selectedUniqueActionId) return prev;
-                const next = markTutorialStep(
-                  performUniqueActionImmediate(
-                    prev,
-                    activeOp.uid,
-                    prev.selectedUniqueActionId,
-                    x,
-                    y,
-                    targetUid
-                  ),
-                  2
-                );
-                return resolvePostActionLifecycle(next, activeOp.uid);
-              });
-            }}
-            onCommitEquipmentAt={(x, y) => {
-              if (!activeOp) return;
-              pushUndoSnapshot(gameState);
-              sfx.playExplosion();
-              const eqMap: Record<string, EquipmentId> = {
-                throw_smoke: 'eq_smoke_grenade',
-                throw_eq_frag: 'eq_frag_pack',
-                place_eq_barricade: 'eq_barricade',
-              };
-              const eqId = eqMap[gameState.actionMode];
-              if (!eqId) return;
-              setGameState((prev) => {
-                if (!prev) return prev;
-                const next = markTutorialStep(
-                  performEquipmentAction(prev, activeOp.uid, eqId, x, y),
-                  2
-                );
-                return resolvePostActionLifecycle(next, activeOp.uid);
-              });
-            }}
-            onCommitStrategyStormAt={(x, y) => {
-              sfx.playStormOrBuff();
-              const stormOwner: TeamSide =
-                gameState.mode === 'online_pvp' && gameState.onlineRole === 'enemy'
-                  ? 'enemy'
-                  : 'player';
-              setGameState((prev) => {
-                if (!prev) return prev;
-                const existing = prev.zoneTokens.find(
-                  (z) => z.type === 'storm' && z.owner === stormOwner
-                );
-                const nextZones = existing
-                  ? prev.zoneTokens.map((z) =>
-                      z.id === existing.id ? { ...z, x, y } : z
-                    )
-                  : [
-                      ...prev.zoneTokens,
-                      {
-                        id: `storm_${stormOwner}`,
-                        type: 'storm' as const,
-                        owner: stormOwner,
-                        x,
-                        y,
-                        radius: 6.0,
-                        label: '6" 元素风暴',
-                      },
-                    ];
-                return {
-                  ...prev,
-                  stateVersion: prev.stateVersion + 1,
-                  actionMode: 'idle',
-                  zoneTokens: nextZones,
-                  battleLog: [
-                    ...prev.battleLog,
-                    `❄️ 战略弈策：已将 6" 元素风暴部署至 (${x.toFixed(1)}", ${y.toFixed(1)}")！`,
-                  ],
-                };
-              });
-            }}
-            onToggleFloorViewMode={(mode: FloorViewMode) => {
-              sfx.playClick();
-              setGameState((p) => (p ? { ...p, floorViewMode: mode } : p));
-            }}
-            onChangeTargetMoveFloor={(floor: FloorLevel) => {
-              sfx.playClick();
-              setGameState((p) => (p ? { ...p, targetMoveFloor: floor } : p));
-            }}
-            onSwitchBuildingFloorInPlace={() => {
-              if (!activeOp) return;
-              pushUndoSnapshot(gameState);
-              sfx.playMove();
-              setGameState((p) =>
-                p
-                  ? resolvePostActionLifecycle(
-                      switchOperativeBuildingFloor(p, activeOp.uid),
-                      activeOp.uid
-                    )
-                  : p
-              );
-            }}
+            onRepositionDeploymentAt={handleRepositionDeploymentAt}
+            onCommitUniqueActionAt={handleCommitUniqueActionAt}
+            onCommitEquipmentAt={handleCommitEquipmentAt}
+            onCommitStrategyStormAt={handleCommitStrategyStormAt}
+            onToggleFloorViewMode={handleToggleFloorViewMode}
+            onChangeTargetMoveFloor={handleChangeTargetMoveFloor}
+            onSwitchBuildingFloorInPlace={handleSwitchBuildingFloorInPlace}
           />
         </main>
 
@@ -3473,6 +3756,34 @@ export function App() {
           </div>
         )}
 
+      {/* 'ERE WE GO! FOLLOW-UP CHARGE BANNER (Official Nobz Mob Firefight Ploy) */}
+      {activeOp &&
+        gameState.phase === 'firefight' &&
+        canControlActiveSide &&
+        isNonGrotNob(activeOp) &&
+        activeOp.order === 'engage' &&
+        activeOp.hasChargedThisTurn &&
+        (activeOp.chargeRemainingInches ?? 0) >= 0.8 &&
+        engagedEnemies.length === 0 &&
+        !(
+          activeOp.side === 'player' ? gameState.player : gameState.enemy
+        ).activePloys.includes('ploy_nobz_ere_we_go') &&
+        (activeOp.side === 'player' ? gameState.player : gameState.enemy).cp >= 1 && (
+          <div className="contextual-subtray" style={{ background: '#451a14', borderColor: '#f59e0b' }}>
+            <span className="subtray-label" style={{ color: '#fde68a' }}>
+              💨「咱走着! 'Ere We Go!」可发动（1 CP）：【{activeOp.template.shortName}】击倒敌军且交战区清空，可用剩余 {activeOp.chargeRemainingInches}" 免费二次冲锋！
+            </span>
+            <button
+              id="trigger-ere-we-go-btn"
+              type="button"
+              className="combat-ploy-cast-chip"
+              onClick={handleTriggerEreWeGo}
+            >
+              💨 发动「咱走着!」(1 CP) 再冲锋！
+            </button>
+          </div>
+        )}
+
       {/* BOTTOM TACTICAL COMMAND DECK */}
       <footer className="battle-bottom-deck">
         <div className="selected-unit-bar">
@@ -3518,6 +3829,21 @@ export function App() {
               <div className="hud-hp-ap-block">
                 <div className="hud-hp-pill">
                   HP {activeOp.hp}/{activeOp.maxHp}
+                  {(activeOp.riledTokens ?? 0) > 0 && (
+                    <span
+                      style={{
+                        marginLeft: 6,
+                        padding: '1px 5px',
+                        borderRadius: 4,
+                        background: '#991b1b',
+                        border: '1px solid #f59e0b',
+                        color: '#fde68a',
+                        fontSize: 11,
+                      }}
+                    >
+                      😡激怒
+                    </span>
+                  )}
                 </div>
                 <div className="hud-ap-row">
                   <span>
@@ -3920,6 +4246,9 @@ export function App() {
             );
           }}
           onQuickActivatePloy={handleActivatePloy}
+          onFlipNobzEngageAndRile={handleFlipNobzEngageAndRileShooting}
+          onTriggerRiledIgnoreShooting={handleTriggerRiledIgnoreShooting}
+          onTriggerLuckyGrotShooting={handleTriggerLuckyGrotShooting}
         />
       )}
 
@@ -3941,6 +4270,9 @@ export function App() {
             );
           }}
           onQuickActivatePloy={handleActivatePloy}
+          onFlipNobzEngageAndRileMelee={handleFlipNobzEngageAndRileMelee}
+          onToggleMeleeRiledEffect={handleToggleMeleeRiledEffect}
+          onTriggerLuckyGrotMelee={handleTriggerLuckyGrotMelee}
         />
       )}
 
@@ -4039,8 +4371,8 @@ export function App() {
             role="dialog"
             aria-label="战役终局战报"
           >
-            <div className="kt-winged-skull">🪽 💀 🪽</div>
-            <div className="kt-crimson-banner" style={{ paddingRight: 14 }}>
+            <WingedSkullCrest variant="skull" />
+            <div className="kt-crimson-banner">
               <span className="kt-rivet-dot" />
               <span>🏆 对弈收官结算说明 · BATTLE REPORT</span>
               <span className="kt-rivet-dot" />

@@ -194,12 +194,17 @@ describe('Tactical Library Data & Rich KT Tactics', () => {
 
     const enemyTurnState = {
       ...afterMend,
+      phase: 'strategy' as const,
       activeTurnSide: 'enemy' as const,
       selectedOperativeId: killaBoss.uid,
+      operatives: afterMend.operatives.map((o) =>
+        o.uid === killaBoss.uid
+          ? { ...o, x: sgt.x + 1.1, y: sgt.y, order: 'engage' as const }
+          : o
+      ),
     };
     const afterStuckIn = activateOrTogglePloy(enemyTurnState, stuckInPloy, 'enemy');
-    expect(afterStuckIn.operatives.find((o) => o.uid === killaBoss.uid)!.ap).toBe(
-      killaBoss.ap + 1
-    );
+    expect(stuckInPloy.type).toBe('strategy');
+    expect(afterStuckIn.enemy.activePloys).toContain('ploy_nobz_get_stuck_in');
   });
 });

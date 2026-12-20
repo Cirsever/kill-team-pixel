@@ -33,6 +33,8 @@ import {
   executeMeleeAttackerRoll,
   executeShootingAttackRoll,
   getBestMeleeWeapon,
+  isNonGrotNob,
+  rollD3,
   rollD6,
 } from './combat';
 import {
@@ -936,6 +938,9 @@ export function activateOrTogglePloy(
   };
 
   let nextOps = state.operatives;
+  let nextMeleeModal = state.meleeModal;
+  let nextShootingModal = state.shootingModal;
+  let extraPloyLog = '';
   const isPlusOneAp = [
     'ploy_bounding_lope',
     'ploy_counter_charge',
@@ -944,13 +949,145 @@ export function activateOrTogglePloy(
     'ploy_command_override',
     'ploy_recon_sweep',
     'ploy_lotd_unrelenting_wrath',
-    'ploy_nobz_get_stuck_in',
   ].includes(ploy.id);
 
   if (isPlusOneAp && state.selectedOperativeId) {
     nextOps = nextOps.map((o) =>
       o.uid === state.selectedOperativeId ? { ...o, ap: o.ap + 1 } : o
     );
+  } else if (ploy.id === 'ploy_nobz_get_stuck_in') {
+    const preferred = state.selectedOperativeId
+      ? nextOps.find((o) => o.uid === state.selectedOperativeId)
+      : undefined;
+    const isEligible = (o: OperativeInstance) =>
+      o.side === team.side &&
+      o.hp > 0 &&
+      !o.inReserve &&
+      o.order === 'engage' &&
+      isNonGrotNob(o) &&
+      getEnemiesInControlRange(o, nextOps).length > 0;
+    const fighter =
+      preferred && isEligible(preferred)
+        ? preferred
+        : nextOps.find(isEligible);
+    if (!fighter) {
+      return {
+        ...state,
+        battleLog: [
+          ...state.battleLog,
+          '⚠️ 没有处于【⚔️交战】态且 1" 交战区内有敌军的非屁精老大，无法发动【冲进去干架 Get Stuck In】！',
+        ].slice(-40),
+      };
+    }
+    const targets = getEnemiesInControlRange(fighter, nextOps).sort(
+      (a, b) => a.hp - b.hp
+    );
+    const enemyTarget = targets[0];
+    const weapon = getBestMeleeWeapon(fighter);
+    const oppTeamState = actingEnemySide ? state.player : state.enemy;
+    const duel = autoCompleteMeleeDuel(
+      createMeleeDuel(
+        fighter,
+        enemyTarget,
+        weapon,
+        nextTeam,
+        oppTeamState,
+        nextOps,
+        state.zoneTokens
+      ),
+      fighter,
+      enemyTarget,
+      nextTeam,
+      oppTeamState
+    );
+    const atkDmgTaken = Math.max(0, fighter.hp - duel.attackerHp);
+    const defDmgTaken = Math.max(0, enemyTarget.hp - duel.defenderHp);
+    const afterBase: GameState = {
+      ...state,
+      stateVersion: state.stateVersion + 1,
+      player: actingEnemySide ? state.player : nextTeam,
+      enemy: actingEnemySide ? nextTeam : state.enemy,
+      operatives: nextOps,
+      battleLog: [
+        ...state.battleLog,
+        `⚔️ 战略团策【${ploy.name}】(-${ploy.cpCost} CP)：【${fighter.template.shortName}】立即免费【Fight / Hack / Klobber】迎砍【${enemyTarget.template.shortName}】（造成 ${defDmgTaken} 伤，承受 ${atkDmgTaken} 伤）！`,
+      ].slice(-40),
+    };
+    let finalState = afterBase;
+    if (defDmgTaken > 0 || duel.stunAppliedToDef) {
+      finalState = applyDamageToOperative(
+        finalState,
+        enemyTarget.uid,
+        defDmgTaken,
+        fighter.uid,
+        Boolean(duel.stunAppliedToDef),
+        { spentRiledInAction: duel.defenderSpentRiled }
+      ).nextState;
+    }
+    if (atkDmgTaken > 0 || duel.stunAppliedToAtk) {
+      finalState = applyDamageToOperative(
+        finalState,
+        fighter.uid,
+        atkDmgTaken,
+        enemyTarget.uid,
+        Boolean(duel.stunAppliedToAtk),
+        { spentRiledInAction: duel.attackerSpentRiled }
+      ).nextState;
+    }
+    return finalState;
+  } else if (ploy.id === 'ploy_nobz_duff_up' && nextMeleeModal && !nextMeleeModal.finished) {
+    nextMeleeModal = {
+      ...nextMeleeModal,
+      duffUpActive: true,
+      log: [
+        ...nextMeleeModal.log,
+        '💢「照脸猛揍 Duff Up」生效：本次肉搏序列双方禁止格挡！',
+      ],
+    };
+    extraPloyLog = ' 本次肉搏双方均不可格挡！';
+  } else if (
+    ploy.id === 'ploy_nobz_up_for_a_scrap' &&
+    nextShootingModal &&
+    !nextShootingModal.upForAScrapUsed
+  ) {
+    const defNob = nextOps.find((o) => o.uid === nextShootingModal!.defenderId);
+    const atkEnemy = nextOps.find((o) => o.uid === nextShootingModal!.attackerId);
+    const netDmg = Math.max(
+      0,
+      nextShootingModal.totalDamage -
+        nextShootingModal.drSavedDamage -
+        (nextShootingModal.riledIgnoredDamage ?? 0)
+    );
+    if (
+      defNob &&
+      atkEnemy &&
+      defNob.side === team.side &&
+      isNonGrotNob(defNob) &&
+      defNob.order === 'engage' &&
+      defNob.hp - netDmg > 0 &&
+      edgeDistance(defNob, atkEnemy) <= 2.05
+    ) {
+      const scrapDmg = rollD3() + 1;
+      const baseWithScrap: GameState = {
+        ...state,
+        stateVersion: state.stateVersion + 1,
+        player: actingEnemySide ? state.player : nextTeam,
+        enemy: actingEnemySide ? nextTeam : state.enemy,
+        shootingModal: {
+          ...nextShootingModal,
+          upForAScrapUsed: true,
+          summaryLines: [
+            ...nextShootingModal.summaryLines,
+            `💢「干一架正好 Up For A Scrap」：对【${atkEnemy.template.shortName}】反击造成 ${scrapDmg} 点伤害 (1D3+1)！`,
+          ],
+        },
+        battleLog: [
+          ...state.battleLog,
+          `💢【${defNob.template.shortName}】发动【干一架正好 Up For A Scrap】，反击 2" 内【${atkEnemy.template.shortName}】造成 ${scrapDmg} 伤！`,
+        ].slice(-40),
+      };
+      return applyDamageToOperative(baseWithScrap, atkEnemy.uid, scrapDmg, defNob.uid).nextState;
+    }
   } else if (
     (ploy.id === 'ploy_grandfather_gift' ||
       ploy.id === 'ploy_machine_heal' ||
@@ -1000,11 +1137,13 @@ export function activateOrTogglePloy(
     player: actingEnemySide ? state.player : nextTeam,
     enemy: actingEnemySide ? nextTeam : state.enemy,
     operatives: nextOps,
+    meleeModal: nextMeleeModal,
+    shootingModal: nextShootingModal,
     battleLog: [
       ...state.battleLog,
       `🏳️ 发动${ploy.type === 'strategy' ? '战略' : '交火'}团策【${ploy.name}】(-${
         ploy.cpCost
-      } CP，剩 ${nextTeam.cp} CP)！${
+      } CP，剩 ${nextTeam.cp} CP)！${extraPloyLog}${
         comboCount >= 2 ? `🔥 本轮已叠加 ${comboCount} 项团策生效中！` : ''
       }`,
     ].slice(-40),
@@ -1401,15 +1540,84 @@ export function getEligibleCounteractOperatives(
   );
 }
 
+export function grantOrFlipNobzRiled(
+  state: GameState,
+  opUid: string,
+  options?: {
+    flipToEngage?: boolean;
+    grantRiled?: boolean;
+    sourceLabel?: string;
+  }
+): { nextState: GameState; flipped: boolean; gainedRiled: boolean } {
+  const op = state.operatives.find((o) => o.uid === opUid);
+  if (!op || op.hp <= 0 || !isNonGrotNob(op)) {
+    return { nextState: state, flipped: false, gainedRiled: false };
+  }
+  const shouldFlip = Boolean(options?.flipToEngage) && op.order === 'conceal';
+  const shouldGain = (options?.grantRiled ?? true) && (op.riledTokens ?? 0) < 1;
+  if (!shouldFlip && !shouldGain) {
+    return { nextState: state, flipped: false, gainedRiled: false };
+  }
+  const tagParts: string[] = [];
+  if (shouldFlip) tagParts.push('翻转为⚔️交战');
+  if (shouldGain) tagParts.push('获得😡激怒');
+  return {
+    flipped: shouldFlip,
+    gainedRiled: shouldGain,
+    nextState: {
+      ...state,
+      stateVersion: state.stateVersion + 1,
+      operatives: state.operatives.map((o) =>
+        o.uid === opUid
+          ? {
+              ...o,
+              order: shouldFlip ? 'engage' : o.order,
+              riledTokens: shouldGain ? 1 : o.riledTokens,
+            }
+          : o
+      ),
+      battleLog: [
+        ...state.battleLog,
+        `😡【${op.template.shortName}】(${options?.sourceLabel ?? '强者为王'})：${tagParts.join(' + ')}！`,
+      ].slice(-40),
+    },
+  };
+}
+
 export function applyDamageToOperative(
   state: GameState,
   targetId: string,
   damage: number,
   attackerId?: string,
-  stunApplied = false
-): { nextState: GameState; killed: boolean; savedByFang: boolean } {
+  stunApplied = false,
+  opts?: {
+    spentRiledInAction?: boolean;
+    gainedRiledInAction?: boolean;
+    allowAutoRiledIgnore?: boolean;
+    isCritOrDevastatingOnly?: boolean;
+    riledIgnoreRollOverride?: number;
+  }
+): {
+  nextState: GameState;
+  killed: boolean;
+  savedByFang: boolean;
+  riledIgnoredDamage: number;
+} {
   if (damage <= 0 && !stunApplied) {
-    return { nextState: state, killed: false, savedByFang: false };
+    if (opts?.spentRiledInAction) {
+      return {
+        nextState: {
+          ...state,
+          operatives: state.operatives.map((op) =>
+            op.uid === targetId ? { ...op, riledTokens: 0 } : op
+          ),
+        },
+        killed: false,
+        savedByFang: false,
+        riledIgnoredDamage: 0,
+      };
+    }
+    return { nextState: state, killed: false, savedByFang: false, riledIgnoredDamage: 0 };
   }
 
   let savedByFang = false;
@@ -1418,10 +1626,31 @@ export function applyDamageToOperative(
 
   const targetBefore = state.operatives.find((o) => o.uid === targetId);
   if (!targetBefore || targetBefore.hp <= 0) {
-    return { nextState: state, killed: false, savedByFang: false };
+    return { nextState: state, killed: false, savedByFang: false, riledIgnoredDamage: 0 };
   }
 
-  let newHp = Math.max(0, targetBefore.hp - damage);
+  let riledIgnoredDamage = 0;
+  let riledIgnoreRollUsed = 0;
+  let spentRiledHere = Boolean(opts?.spentRiledInAction);
+  let effectiveDamage = damage;
+
+  if (
+    opts?.allowAutoRiledIgnore &&
+    !opts?.spentRiledInAction &&
+    !opts?.gainedRiledInAction &&
+    !opts?.isCritOrDevastatingOnly &&
+    effectiveDamage > 0 &&
+    isNonGrotNob(targetBefore) &&
+    targetBefore.order === 'engage' &&
+    (targetBefore.riledTokens ?? 0) > 0
+  ) {
+    riledIgnoreRollUsed = opts.riledIgnoreRollOverride ?? rollD6();
+    riledIgnoredDamage = Math.min(effectiveDamage, riledIgnoreRollUsed);
+    effectiveDamage = Math.max(0, effectiveDamage - riledIgnoredDamage);
+    spentRiledHere = true;
+  }
+
+  let newHp = Math.max(0, targetBefore.hp - effectiveDamage);
 
   if (newHp === 0 && targetBefore.template.sprite.startsWith('sw_')) {
     const fang = state.operatives.find(
@@ -1464,7 +1693,7 @@ export function applyDamageToOperative(
       op.implanted ||
       Boolean(
         attacker &&
-          damage > 0 &&
+          effectiveDamage > 0 &&
           (attacker.side === 'player' ? state.player.tacOp.id : state.enemy.tacOp.id) ===
             'implant'
       );
@@ -1476,8 +1705,8 @@ export function applyDamageToOperative(
     const gainRiled =
       !killed &&
       actualDmg > 0 &&
-      op.template.sprite.startsWith('nob_') &&
-      !isGrotOperative(op);
+      !spentRiledHere &&
+      isNonGrotNob(op);
 
     const immuneToAplMod =
       op.template.passives.some((p) => p.id === 'gear_nobz_bosspole') &&
@@ -1490,7 +1719,7 @@ export function applyDamageToOperative(
       ...op,
       hp: newHp,
       implanted: nextImplanted,
-      riledTokens: gainRiled ? 1 : op.riledTokens,
+      riledTokens: spentRiledHere ? 0 : gainRiled ? 1 : op.riledTokens,
       aplModifier: nextAplMod,
       ap: applyStun ? Math.max(0, op.ap + apDelta) : op.ap,
       stunUntilNextActivation: applyStun ? true : op.stunUntilNextActivation,
@@ -1503,22 +1732,35 @@ export function applyDamageToOperative(
   const logs = [...state.battleLog];
   const fx = [...state.effects];
 
+  if (riledIgnoredDamage > 0) {
+    logs.push(
+      `😡【${targetBefore.template.shortName}】消耗【激怒】投出 ${riledIgnoreRollUsed} (1D6)，免疫 ${riledIgnoredDamage} 点伤害！`
+    );
+  }
+
   if (
     !killed &&
     actualDmg > 0 &&
-    targetBefore.template.sprite.startsWith('nob_') &&
-    !isGrotOperative(targetBefore)
+    !spentRiledHere &&
+    isNonGrotNob(targetBefore) &&
+    (targetBefore.riledTokens ?? 0) < 1
   ) {
-    logs.push(`😡【${targetBefore.template.shortName}】挨揍激发【激怒 Riled】标记！下次近战攻击骰 +1！`);
+    logs.push(
+      `😡【${targetBefore.template.shortName}】挨揍激发【激怒 Riled】标记！（【⚔️交战】态下可消耗投 1D6 免伤或肉搏追加 +1D3 伤）`
+    );
   }
 
-  if (damage > 0) {
+  if (effectiveDamage > 0 || riledIgnoredDamage > 0) {
     fx.push(
       makeEffect({
         type: 'damage',
         x: targetBefore.x,
         y: targetBefore.y,
-        text: savedByFang ? `-${damage} (狼医免死!)` : `-${damage}`,
+        text: savedByFang
+          ? `-${effectiveDamage} (狼医免死!)`
+          : riledIgnoredDamage > 0
+          ? `-${effectiveDamage} (激怒免${riledIgnoredDamage})`
+          : `-${effectiveDamage}`,
         color: '#ff5252',
       })
     );
@@ -1606,6 +1848,7 @@ export function applyDamageToOperative(
     },
     killed,
     savedByFang,
+    riledIgnoredDamage,
   };
 }
 
@@ -2064,6 +2307,7 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
       hasMovedThisActivation: false,
       hasDashedThisActivation: false,
       hasChargedThisTurn: false,
+      chargeRemainingInches: 0,
       shootCountThisActivation: 0,
       fightCountThisActivation: 0,
       onGuard: false,
@@ -2826,7 +3070,8 @@ export function executeSingleAiActivation(
             target.uid,
             defDmg,
             liveActor.uid,
-            Boolean(duel.stunAppliedToDef)
+            Boolean(duel.stunAppliedToDef),
+            { spentRiledInAction: duel.defenderSpentRiled }
           ).nextState;
         }
         if (atkDmg > 0 || duel.stunAppliedToAtk) {
@@ -2835,7 +3080,8 @@ export function executeSingleAiActivation(
             liveActor.uid,
             atkDmg,
             target.uid,
-            Boolean(duel.stunAppliedToAtk)
+            Boolean(duel.stunAppliedToAtk),
+            { spentRiledInAction: duel.attackerSpentRiled }
           ).nextState;
         }
         actionSummaries.push(`近战劈砍【${target.template.shortName}】(-${defDmg}血)`);
@@ -3082,7 +3328,12 @@ export function executeSingleAiActivation(
           chosen.target.uid,
           finalDmg,
           liveActor.uid,
-          stunHit
+          stunHit,
+          {
+            isCritOrDevastatingOnly: (seq.riledEligibleNormalDamage ?? 0) === 0,
+            allowAutoRiledIgnore:
+              (seq.riledEligibleNormalDamage ?? 0) > 0 && finalDmg >= 4,
+          }
         ).nextState;
 
         if (bestWeapon.rules.includes('blast_2')) {
@@ -3173,10 +3424,7 @@ export function executeSingleAiActivation(
       if (isMeleeSpecialist) {
         const chargeExtra =
           aiExtraBase +
-          (curState.enemy.activePloys.includes('ploy_savage_fury') ||
-          curState.enemy.activePloys.includes('ploy_nobz_riled_up')
-            ? 1
-            : 0);
+          (curState.enemy.activePloys.includes('ploy_savage_fury') ? 1 : 0);
         let charged = false;
         for (const pTarget of playerOps.sort(
           (a, b) =>
@@ -3205,6 +3453,7 @@ export function executeSingleAiActivation(
             ignoreInjured
           );
           if (prev.valid) {
+            const chargeBudget = getEffectiveMoveStat(liveActor, ignoreInjured) + 2 + chargeExtra;
             curState = {
               ...curState,
               operatives: curState.operatives.map((o) =>
@@ -3216,6 +3465,7 @@ export function executeSingleAiActivation(
                       elevation: prev.destElevation,
                       ap: o.ap - 1,
                       hasChargedThisTurn: true,
+                      chargeRemainingInches: Math.max(0, Math.round((chargeBudget - prev.totalInches) * 10) / 10),
                     }
                   : o
               ),
@@ -3922,6 +4172,57 @@ export function performUniqueActionImmediate(
   }
 
   if (def.effectType === 'heal_ally' || def.effectType === 'buff_ally') {
+    if (def.id === 'ua_stop_mukkin_about') {
+      const clickedAlly =
+        curState.operatives.find(
+          (o) =>
+            o.uid === targetOpUid &&
+            o.side === actor.side &&
+            o.hp > 0 &&
+            isNonGrotNob(o) &&
+            edgeDistance(actor, o) <= (def.range ?? 6) + 0.05
+        ) ||
+        curState.operatives.find(
+          (o) =>
+            o.side === actor.side &&
+            o.hp > 0 &&
+            isNonGrotNob(o) &&
+            distPoints(o.x, o.y, targetX, targetY) <= 1.5 &&
+            edgeDistance(actor, o) <= (def.range ?? 6) + 0.05
+        ) ||
+        curState.operatives.find(
+          (o) =>
+            o.side === actor.side &&
+            o.hp > 0 &&
+            isNonGrotNob(o) &&
+            (o.riledTokens ?? 0) < 1 &&
+            edgeDistance(actor, o) <= (def.range ?? 6) + 0.05
+        ) ||
+        actor;
+      return {
+        ...curState,
+        operatives: curState.operatives.map((o) =>
+          o.uid === clickedAlly.uid && isNonGrotNob(o)
+            ? { ...o, riledTokens: 1 }
+            : o
+        ),
+        effects: [
+          ...curState.effects,
+          makeEffect({
+            type: 'callout',
+            x: clickedAlly.x,
+            y: clickedAlly.y,
+            text: '😡 激怒 Riled!',
+            color: '#f59e0b',
+          }),
+        ],
+        battleLog: [
+          ...curState.battleLog,
+          `📢【${actor.template.shortName}】咆哮「别磨蹭了！」：【${clickedAlly.template.shortName}】立即获得【😡 激怒 Riled】标记！`,
+        ],
+      };
+    }
+
     const isVexilla = def.id === 'ua_lotd_vexilla';
     const nextPyroCap = Math.min(4, curState.turningPoint + 1);
     const ally =

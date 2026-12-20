@@ -23,6 +23,8 @@ import {
   computeFreeMovePreview,
   evaluateShootingTarget,
   getEffectiveMoveStat,
+  isValidStandingSpot,
+  resolveErgonomicMovePreview,
 } from '../engine/geometry';
 import type { OperativeInstance } from '../types/game';
 
@@ -465,5 +467,141 @@ describe('KT3E Tabletop Rules Alignment', () => {
     } finally {
       Math.random = origRandom;
     }
+  });
+
+  it('resolveErgonomicMovePreview clamps over-range moves, routes around 1" enemy bubbles, and coerces Dash on 2-story buildings to 1F', () => {
+    const state = buildVolkusState();
+    const aodOp = state.operatives.find((o) => o.side === 'player')!;
+    const enemyOp = state.operatives.find((o) => o.side === 'enemy')!;
+    const stationedAlly: OperativeInstance = {
+      ...aodOp,
+      x: 11,
+      y: 22.8,
+      elevation: 1,
+    };
+    const blockingEnemy: OperativeInstance = {
+      ...enemyOp,
+      x: 11,
+      y: 19,
+      elevation: 1,
+    };
+    const ops = state.operatives.map((o) =>
+      o.uid === stationedAlly.uid
+        ? stationedAlly
+        : o.uid === blockingEnemy.uid
+        ? blockingEnemy
+        : { ...o, x: 2, y: 2 }
+    );
+
+    // Clicking far beyond 6" range smoothly clamps along the path with autoClamped: true
+    const farClamped = resolveErgonomicMovePreview(
+      stationedAlly,
+      11,
+      8,
+      'move',
+      state.killzone,
+      ops,
+      [],
+      0,
+      [],
+      1,
+      false
+    );
+    expect(farClamped.valid).toBe(true);
+    expect(farClamped.autoClamped).toBe(true);
+    expect(farClamped.totalInches).toBeLessThanOrEqual(farClamped.maxInches + 0.05);
+
+    // Strict preview still rejects Dash climbing onto 2F Vantage, while ergonomic preview enters 1F cleanly
+    const vantageSouth = state.killzone.terrains.find((t) => t.id === 'vk_vantage_s')!;
+    const dashTargetX = vantageSouth.x + vantageSouth.width / 2;
+    const dashTargetY = vantageSouth.y + vantageSouth.height / 2;
+    const moverNearBldg: OperativeInstance = {
+      ...aodOp,
+      x: dashTargetX,
+      y: vantageSouth.y + vantageSouth.height + 1.1,
+      elevation: 1,
+    };
+    const dashOps = state.operatives.map((o) =>
+      o.uid === moverNearBldg.uid ? moverNearBldg : { ...o, x: 2, y: 2 }
+    );
+
+    const strictDash = computeFreeMovePreview(
+      moverNearBldg,
+      dashTargetX,
+      dashTargetY,
+      'dash',
+      state.killzone,
+      dashOps,
+      [],
+      0,
+      [],
+      2,
+      false
+    );
+    expect(strictDash.valid).toBe(false);
+
+    const smoothDash = resolveErgonomicMovePreview(
+      moverNearBldg,
+      dashTargetX,
+      dashTargetY,
+      'dash',
+      state.killzone,
+      dashOps,
+      [],
+      0,
+      [],
+      2,
+      false
+    );
+    expect(smoothDash.valid).toBe(true);
+    expect(smoothDash.destElevation).toBe(1);
+    expect(smoothDash.climbPenaltyInches).toBe(0);
+  });
+
+  it('allows standing on Volkus 2F deck edge above 1F ruin stub while still forbidding 1F/2F base overlap', () => {
+    const state = buildVolkusState();
+    const smOp = state.operatives.find((o) => o.side === 'player')!;
+    const allyOp = state.operatives.find((o) => o.side === 'player' && o.uid !== smOp.uid)!;
+    // vk_vantage_s spans x: 5.2..9.4, y: 20.2..23.2; vk_wall_s1 overlaps its north edge at y: 19.6..20.35
+    const upperMover: OperativeInstance = { ...smOp, x: 7.0, y: 21.8, elevation: 2 };
+    const clearOps = state.operatives.map((o) =>
+      o.uid === upperMover.uid ? upperMover : { ...o, x: 18, y: 2 }
+    );
+    const edgeSpot2F = isValidStandingSpot(7.0, 20.4, upperMover, state.killzone, clearOps, false, 2);
+    expect(edgeSpot2F.ok).toBe(true);
+
+    // Standing directly underneath an operative on 2F remains strictly blocked per tabletop base separation
+    const opsWith2FUnit = clearOps.map((o) =>
+      o.uid === allyOp.uid ? { ...o, x: 7.0, y: 21.5, elevation: 2 as const } : o
+    );
+    const overlap1F = isValidStandingSpot(7.0, 21.5, upperMover, state.killzone, opsWith2FUnit, false, 1);
+    expect(overlap1F.ok).toBe(false);
+    expect(overlap1F.reason).toContain('不可重叠');
+  });
+
+  it('renders 40mm Boss Nobz visibly larger than 32mm Marines and 25mm Grots', async () => {
+    const { getOperativeRenderMetrics } = await import('../renderer/pixelSprites');
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    const aod = ALL_ROSTERS.find((r) => r.id === 'aod_intercession')!;
+    const tau = ALL_ROSTERS.find((r) => r.id === 'tau_pathfinders')!;
+
+    const dakkaBoss = nobz.operatives.find((o) => o.templateId === 'nob_dakka_boss')!;
+    const klobberBoss = nobz.operatives.find((o) => o.templateId === 'nob_klobber_boss')!;
+    const gunGrot = nobz.operatives.find((o) => o.templateId === 'nob_gun_grot')!;
+    const marine = aod.operatives.find((o) => o.baseSize === '32mm')!;
+    const pathfinder = tau.operatives.find((o) => o.baseSize === '25mm')!;
+
+    const mBoss = getOperativeRenderMetrics(dakkaBoss);
+    const mKlobber = getOperativeRenderMetrics(klobberBoss);
+    const mMarine = getOperativeRenderMetrics(marine);
+    const mPathfinder = getOperativeRenderMetrics(pathfinder);
+    const mGrot = getOperativeRenderMetrics(gunGrot);
+
+    expect(mBoss.targetH).toBeGreaterThan(mMarine.targetH);
+    expect(mKlobber.targetH).toBeGreaterThan(mMarine.targetH);
+    expect(mMarine.targetH).toBeGreaterThan(mPathfinder.targetH);
+    expect(mPathfinder.targetH).toBeGreaterThan(mGrot.targetH);
+    expect(mGrot.targetH).toBeLessThanOrEqual(24);
+    expect(mKlobber.targetH).toBeGreaterThanOrEqual(45);
   });
 });

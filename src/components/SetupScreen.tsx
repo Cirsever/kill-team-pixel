@@ -57,6 +57,7 @@ import {
   getFactionHeroDataUrl,
   getOperativeDataUrl,
 } from '../renderer/pixelSprites';
+import { WingedSkullCrest } from './ImperialCrests';
 import { PixelD6Cube } from './PixelDiceRoller';
 import { OperativeDetailModal } from './OperativeDetailModal';
 import { CodexModal } from './CardsAndCodexModal';
@@ -988,7 +989,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               ‹ {mode === 'pvp' ? '返回对弈大厅 (退出盲选)' : setupStep === 'mission' ? '返回编队' : '对弈大厅'}
             </button>
           )}
-          <span className="crest-wings">🪽💀🪽</span>
+          <WingedSkullCrest variant="skull" compact />
           <h1>
             {setupStep === 'lobby'
               ? '杀戮小队 · 战棋对弈大厅'

@@ -9,6 +9,7 @@ import type {
 import { sfx } from '../engine/sfx';
 import { getOperativeDataUrl } from '../renderer/pixelSprites';
 import { getCombinedPloysForRoster } from '../data/tactics';
+import { isNobzGrot, isNonGrotNob } from '../engine/combat';
 import { AnimatedDiceRow } from './PixelDiceRoller';
 
 interface ShootingModalProps {
@@ -23,6 +24,13 @@ interface ShootingModalProps {
   onApplyFinalDamage: () => void;
   onToggleFastDice?: () => void;
   onQuickActivatePloy?: (ploy: PloyCard) => void;
+  onFlipNobzEngageAndRile?: (
+    side: 'attacker' | 'defender',
+    flipToEngage: boolean,
+    gainRiled: boolean
+  ) => void;
+  onTriggerRiledIgnoreShooting?: () => void;
+  onTriggerLuckyGrotShooting?: (side: 'attacker' | 'defender') => void;
 }
 
 export const ShootingModal: React.FC<ShootingModalProps> = ({
@@ -37,6 +45,9 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
   onApplyFinalDamage,
   onToggleFastDice,
   onQuickActivatePloy,
+  onFlipNobzEngageAndRile,
+  onTriggerRiledIgnoreShooting,
+  onTriggerLuckyGrotShooting,
 }) => {
   const [atkAnimDone, setAtkAnimDone] = useState(false);
   const [defAnimDone, setDefAnimDone] = useState(false);
@@ -70,21 +81,26 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
     humanTeam.activePloys.includes(p.id)
   );
 
+  const canHumanControlAtk =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === attacker.side
+      : attacker.side === 'player' || state.mode !== 'pve';
+  const canHumanControlDef =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === defender.side
+      : defender.side === 'player' || state.mode !== 'pve';
+
   const canHumanRerollAtk =
     atkAnimDone &&
     (seq.stage === 'roll_defense' || seq.stage === 'settled') &&
-    (state.mode === 'online_pvp'
-      ? state.onlineRole === attacker.side
-      : attacker.side === 'player' || state.mode !== 'pve') &&
+    canHumanControlAtk &&
     !seq.attackerRerolled &&
     (atkTeam.cp >= 1 || atkTeam.freeRerollAvailable);
 
   const canHumanRerollDef =
     defAnimDone &&
     seq.stage === 'settled' &&
-    (state.mode === 'online_pvp'
-      ? state.onlineRole === defender.side
-      : defender.side === 'player' || state.mode !== 'pve') &&
+    canHumanControlDef &&
     !seq.defenderRerolled &&
     (defTeam.cp >= 1 || defTeam.freeRerollAvailable);
 
@@ -102,7 +118,44 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
   ).length;
   const atkCritsCount = seq.attackDice.filter((d) => d.status === 'crit').length;
 
-  const netDamageAfterDr = Math.max(0, seq.totalDamage - seq.drSavedDamage);
+  const netDamageAfterDr = Math.max(
+    0,
+    seq.totalDamage - seq.drSavedDamage - (seq.riledIgnoredDamage ?? 0)
+  );
+
+  const showDefMightBar =
+    onFlipNobzEngageAndRile &&
+    canHumanControlDef &&
+    isNonGrotNob(defender) &&
+    (seq.stage === 'roll_defense' || seq.stage === 'confirm_target') &&
+    (defender.order === 'conceal' || (defender.riledTokens ?? 0) < 1);
+
+  const showAtkMightBar =
+    onFlipNobzEngageAndRile &&
+    canHumanControlAtk &&
+    isNonGrotNob(attacker) &&
+    (seq.stage === 'confirm_target' || seq.stage === 'roll_attack') &&
+    (attacker.order === 'conceal' || (attacker.riledTokens ?? 0) < 1);
+
+  const luckyGrotAtkReady =
+    Boolean(onTriggerLuckyGrotShooting) &&
+    canHumanControlAtk &&
+    isNobzGrot(attacker) &&
+    seq.stage === 'roll_defense' &&
+    atkAnimDone &&
+    !seq.luckyGrotUsedAtk &&
+    !seq.attackerRerolled &&
+    seq.attackDice.some((d) => d.status === 'fail');
+
+  const luckyGrotDefReady =
+    Boolean(onTriggerLuckyGrotShooting) &&
+    canHumanControlDef &&
+    isNobzGrot(defender) &&
+    seq.stage === 'settled' &&
+    defAnimDone &&
+    !seq.luckyGrotUsedDef &&
+    !seq.defenderRerolled &&
+    seq.defenseDice.some((d) => d.status === 'fail');
 
   return (
     <div className="kt-modal-backdrop">
@@ -144,7 +197,9 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
 
         {/* Inline Multi-Ploy Quick Cast Bar inside Shooting Modal */}
         {onQuickActivatePloy &&
-          (seq.stage === 'confirm_target' || seq.stage === 'roll_defense') && (
+          (seq.stage === 'confirm_target' ||
+            seq.stage === 'roll_defense' ||
+            seq.stage === 'settled') && (
             <div className="combat-inline-ploy-bar">
               <span className="combat-ploy-bar-label">
                 🏳️ 团策叠加 ({humanTeam.cp} CP)：
@@ -156,23 +211,93 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
               ))}
               {humanFirefightPloys
                 .filter((fp) => !humanTeam.activePloys.includes(fp.id))
-                .map((fp) => (
-                  <button
-                    key={fp.id}
-                    type="button"
-                    className="combat-ploy-cast-chip"
-                    disabled={humanTeam.cp < fp.cpCost}
-                    title={fp.description}
-                    onClick={() => {
-                      sfx.playStormOrBuff();
-                      onQuickActivatePloy(fp);
-                    }}
-                  >
-                    + 发动【{fp.name}】({fp.cpCost}CP)
-                  </button>
-                ))}
+                .map((fp) => {
+                  const isLuckyGrot = fp.id === 'ploy_nobz_lucky_grot';
+                  const isUpForScrap = fp.id === 'ploy_nobz_up_for_a_scrap';
+                  if (isLuckyGrot && !luckyGrotAtkReady && !luckyGrotDefReady) {
+                    return null;
+                  }
+                  if (
+                    isUpForScrap &&
+                    !(
+                      seq.stage === 'settled' &&
+                      defAnimDone &&
+                      !seq.upForAScrapUsed &&
+                      canHumanControlDef &&
+                      isNonGrotNob(defender) &&
+                      defender.order === 'engage' &&
+                      defender.hp - netDamageAfterDr > 0 &&
+                      netDamageAfterDr > 0 &&
+                      seq.targeting.distanceInches <= 2.05
+                    )
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <button
+                      key={fp.id}
+                      type="button"
+                      className="combat-ploy-cast-chip"
+                      disabled={humanTeam.cp < fp.cpCost}
+                      title={fp.description}
+                      onClick={() => {
+                        sfx.playStormOrBuff();
+                        if (isLuckyGrot && onTriggerLuckyGrotShooting) {
+                          onTriggerLuckyGrotShooting(
+                            luckyGrotDefReady ? 'defender' : 'attacker'
+                          );
+                        } else {
+                          onQuickActivatePloy(fp);
+                        }
+                      }}
+                    >
+                      + 发动【{fp.name}】({fp.cpCost}CP)
+                    </button>
+                  );
+                })}
             </div>
           )}
+
+        {/* Might Makes Right: Collect Attack / Defense Dice Conceal->Engage & Gain Riled */}
+        {(showAtkMightBar || showDefMightBar) && (
+          <div className="combat-inline-ploy-bar" style={{ background: '#3b1512', borderColor: '#f59e0b' }}>
+            <span className="combat-ploy-bar-label" style={{ color: '#fde68a' }}>
+              😡 强者为王 (Might Makes Right)：
+            </span>
+            {showAtkMightBar && (
+              <button
+                type="button"
+                className="combat-ploy-cast-chip"
+                onClick={() =>
+                  onFlipNobzEngageAndRile!(
+                    'attacker',
+                    attacker.order === 'conceal',
+                    (attacker.riledTokens ?? 0) < 1
+                  )
+                }
+              >
+                {attacker.order === 'conceal' ? '⚔️ 攻手转交战' : ''}
+                {(attacker.riledTokens ?? 0) < 1 ? ' + 😡激怒' : ''}
+              </button>
+            )}
+            {showDefMightBar && (
+              <button
+                type="button"
+                className="combat-ploy-cast-chip"
+                onClick={() =>
+                  onFlipNobzEngageAndRile!(
+                    'defender',
+                    defender.order === 'conceal',
+                    (defender.riledTokens ?? 0) < 1
+                  )
+                }
+              >
+                {defender.order === 'conceal' ? '⚔️ 守方转交战' : ''}
+                {(defender.riledTokens ?? 0) < 1 ? ' + 😡获得激怒' : ''}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Combatants Header */}
         <div className="combat-vs-row">
@@ -321,6 +446,49 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
                 → 抵消 {seq.drSavedDamage} 点伤害！
               </div>
             )}
+            {seq.riledSpentInAction && seq.riledIgnoreRoll !== undefined && (
+              <div className="dr-rolls-line" style={{ color: '#fde68a', background: 'rgba(127, 29, 29, 0.72)', padding: '4px 8px', borderRadius: 6, marginTop: 4 }}>
+                😡 激怒 1D6 免伤投骰：[{seq.riledIgnoreRoll}] → 免除{' '}
+                <strong>{seq.riledIgnoredDamage ?? 0}</strong> 点普通伤害！
+              </div>
+            )}
+            {onTriggerRiledIgnoreShooting &&
+              canHumanControlDef &&
+              isNonGrotNob(defender) &&
+              defender.order === 'engage' &&
+              ((defender.riledTokens ?? 0) > 0 || seq.riledAvailableAtStart) &&
+              !seq.riledSpentInAction &&
+              !seq.riledGainedInAction &&
+              seq.totalDamage - seq.drSavedDamage > 0 && (() => {
+                const eligibleNormal = Math.max(
+                  0,
+                  Math.min(
+                    seq.totalDamage - seq.drSavedDamage,
+                    seq.riledEligibleNormalDamage ?? 0
+                  )
+                );
+                if (eligibleNormal <= 0) {
+                  return (
+                    <div className="dr-rolls-line" style={{ opacity: 0.85, marginTop: 4 }}>
+                      ⚠️ 本次受伤全为暴击/毁灭伤害，按规则不可消耗【激怒】1D6 免伤
+                    </div>
+                  );
+                }
+                return (
+                  <button
+                    id="trigger-riled-ignore-shoot-btn"
+                    type="button"
+                    className="kt-secondary-cta"
+                    style={{ marginTop: 6, borderColor: '#f59e0b', color: '#fde68a', background: '#7f1d1d' }}
+                    onClick={() => {
+                      sfx.playDiceClatter(1);
+                      onTriggerRiledIgnoreShooting();
+                    }}
+                  >
+                    😡 消耗【激怒】投 1D6 免疫普通伤害（可抵消至多 {eligibleNormal} 伤）
+                  </button>
+                );
+              })()}
             <div className="combat-dmg-big">
               最终造成 <span>{netDamageAfterDr}</span> 点伤害！ (剩余 HP：
               {Math.max(0, defender.hp - netDamageAfterDr)}/{defender.maxHp})
@@ -420,6 +588,16 @@ interface MeleeModalProps {
   onCloseFinishedMelee: () => void;
   onToggleFastDice?: () => void;
   onQuickActivatePloy?: (ploy: PloyCard) => void;
+  onFlipNobzEngageAndRileMelee?: (
+    side: 'attacker' | 'defender',
+    flipToEngage: boolean,
+    gainRiled: boolean
+  ) => void;
+  onToggleMeleeRiledEffect?: (
+    side: 'attacker' | 'defender',
+    mode: 'strike_d3' | 'ignore_1d6'
+  ) => void;
+  onTriggerLuckyGrotMelee?: (side: 'attacker' | 'defender') => void;
 }
 
 export const MeleeModal: React.FC<MeleeModalProps> = ({
@@ -434,6 +612,9 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
   onCloseFinishedMelee,
   onToggleFastDice,
   onQuickActivatePloy,
+  onFlipNobzEngageAndRileMelee,
+  onToggleMeleeRiledEffect,
+  onTriggerLuckyGrotMelee,
 }) => {
   const [atkAnimDone, setAtkAnimDone] = useState(false);
   const [defAnimDone, setDefAnimDone] = useState(false);
@@ -471,7 +652,8 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
       let act = rec.action;
       if (
         act === 'parry' &&
-        (oppPool.length === 0 ||
+        (duel.duffUpActive ||
+          oppPool.length === 0 ||
           (die.status === 'normal' &&
             (oppWeapon.rules.includes('brutal') ||
               !oppPool.some((od) => od.status === 'normal'))))
@@ -500,7 +682,17 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
     humanTeam.activePloys.includes(p.id)
   );
 
+  const canHumanControlAtk =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === attacker.side
+      : attacker.side === 'player' || state.mode !== 'pve';
+  const canHumanControlDef =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === defender.side
+      : defender.side === 'player' || state.mode !== 'pve';
+
   const canParryWith = (die: RolledDie, isAtkSide: boolean): boolean => {
+    if (duel.duffUpActive) return false;
     const oppPool = isAtkSide ? duel.defenderPool : duel.attackerPool;
     const oppWeapon = isAtkSide ? duel.defenderWeapon : duel.attackerWeapon;
     if (oppPool.length === 0) return false;
@@ -517,6 +709,53 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
       : duel.stage === 'roll_defender'
       ? 3
       : 4;
+
+  const luckyGrotAtkReady =
+    Boolean(onTriggerLuckyGrotMelee) &&
+    canHumanControlAtk &&
+    isNobzGrot(attacker) &&
+    duel.stage === 'roll_defender' &&
+    atkAnimDone &&
+    !duel.luckyGrotUsedAtk &&
+    duel.attackerRawRolls.some((d) => d.status === 'fail');
+
+  const luckyGrotDefReady =
+    Boolean(onTriggerLuckyGrotMelee) &&
+    canHumanControlDef &&
+    isNobzGrot(defender) &&
+    duel.stage === 'duel' &&
+    defAnimDone &&
+    !duel.luckyGrotUsedDef &&
+    !duel.finished &&
+    duel.defenderRawRolls.some((d) => d.status === 'fail');
+
+  const atkCanSpendRiled =
+    canHumanControlAtk &&
+    isNonGrotNob(attacker) &&
+    attacker.order === 'engage' &&
+    Boolean(duel.attackerStartedWithRiled) &&
+    !duel.attackerSpentRiled;
+
+  const defCanSpendRiled =
+    canHumanControlDef &&
+    isNonGrotNob(defender) &&
+    defender.order === 'engage' &&
+    Boolean(duel.defenderStartedWithRiled) &&
+    !duel.defenderSpentRiled;
+
+  const showAtkCollectRiled =
+    Boolean(onFlipNobzEngageAndRileMelee) &&
+    canHumanControlAtk &&
+    isNonGrotNob(attacker) &&
+    (duel.stage === 'confirm_target' || duel.stage === 'roll_attacker') &&
+    (attacker.order === 'conceal' || (attacker.riledTokens ?? 0) < 1);
+
+  const showDefCollectRiled =
+    Boolean(onFlipNobzEngageAndRileMelee) &&
+    canHumanControlDef &&
+    isNonGrotNob(defender) &&
+    duel.stage === 'roll_defender' &&
+    (defender.order === 'conceal' || (defender.riledTokens ?? 0) < 1);
 
   return (
     <div className="kt-modal-backdrop">
@@ -557,7 +796,9 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
 
         {/* Inline Multi-Ploy Quick Cast Bar inside Melee Modal */}
         {onQuickActivatePloy &&
-          (duel.stage === 'confirm_target' || duel.stage === 'roll_defender') && (
+          (duel.stage === 'confirm_target' ||
+            duel.stage === 'roll_defender' ||
+            (duel.stage === 'duel' && !duel.finished)) && (
             <div className="combat-inline-ploy-bar">
               <span className="combat-ploy-bar-label">
                 🏳️ 团策叠加 ({humanTeam.cp} CP)：
@@ -569,23 +810,131 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
               ))}
               {humanFirefightPloys
                 .filter((fp) => !humanTeam.activePloys.includes(fp.id))
-                .map((fp) => (
-                  <button
-                    key={fp.id}
-                    type="button"
-                    className="combat-ploy-cast-chip"
-                    disabled={humanTeam.cp < fp.cpCost}
-                    title={fp.description}
-                    onClick={() => {
-                      sfx.playStormOrBuff();
-                      onQuickActivatePloy(fp);
-                    }}
-                  >
-                    + 发动【{fp.name}】({fp.cpCost}CP)
-                  </button>
-                ))}
+                .map((fp) => {
+                  const isLuckyGrot = fp.id === 'ploy_nobz_lucky_grot';
+                  if (isLuckyGrot && !luckyGrotAtkReady && !luckyGrotDefReady) {
+                    return null;
+                  }
+                  if (
+                    fp.id === 'ploy_nobz_up_for_a_scrap' ||
+                    fp.id === 'ploy_nobz_ere_we_go'
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <button
+                      key={fp.id}
+                      type="button"
+                      className="combat-ploy-cast-chip"
+                      disabled={humanTeam.cp < fp.cpCost}
+                      title={fp.description}
+                      onClick={() => {
+                        sfx.playStormOrBuff();
+                        if (isLuckyGrot && onTriggerLuckyGrotMelee) {
+                          onTriggerLuckyGrotMelee(
+                            luckyGrotDefReady ? 'defender' : 'attacker'
+                          );
+                        } else {
+                          onQuickActivatePloy(fp);
+                        }
+                      }}
+                    >
+                      + 发动【{fp.name}】({fp.cpCost}CP)
+                    </button>
+                  );
+                })}
             </div>
           )}
+
+        {duel.duffUpActive && (
+          <div className="combat-inline-ploy-bar" style={{ background: '#4a1212', borderColor: '#ef4444' }}>
+            <span className="combat-ploy-bar-label" style={{ color: '#fecaca' }}>
+              💢「照脸猛揍 Duff Up」生效中：本次肉搏序列双方均禁止【格挡 Parry】！
+            </span>
+          </div>
+        )}
+
+        {(showAtkCollectRiled ||
+          showDefCollectRiled ||
+          (duel.stage === 'duel' && !duel.finished && (atkCanSpendRiled || defCanSpendRiled))) && (
+          <div className="combat-inline-ploy-bar" style={{ background: '#3b1512', borderColor: '#f59e0b' }}>
+            <span className="combat-ploy-bar-label" style={{ color: '#fde68a' }}>
+              😡 强者为王 (Riled)：
+            </span>
+            {showAtkCollectRiled && (
+              <button
+                type="button"
+                className="combat-ploy-cast-chip"
+                onClick={() =>
+                  onFlipNobzEngageAndRileMelee!(
+                    'attacker',
+                    attacker.order === 'conceal',
+                    (attacker.riledTokens ?? 0) < 1
+                  )
+                }
+              >
+                {attacker.order === 'conceal' ? '⚔️ 主攻转交战' : ''}
+                {(attacker.riledTokens ?? 0) < 1 ? ' + 😡获得激怒' : ''}
+              </button>
+            )}
+            {showDefCollectRiled && (
+              <button
+                type="button"
+                className="combat-ploy-cast-chip"
+                onClick={() =>
+                  onFlipNobzEngageAndRileMelee!(
+                    'defender',
+                    defender.order === 'conceal',
+                    (defender.riledTokens ?? 0) < 1
+                  )
+                }
+              >
+                {defender.order === 'conceal' ? '⚔️ 迎战转交战' : ''}
+                {(defender.riledTokens ?? 0) < 1 ? ' + 😡获得激怒' : ''}
+              </button>
+            )}
+            {duel.stage === 'duel' && !duel.finished && onToggleMeleeRiledEffect && atkCanSpendRiled && (
+              <>
+                <button
+                  type="button"
+                  className="combat-ploy-cast-chip"
+                  style={duel.attackerRiledStrikeArmed ? { background: '#b45309', color: '#fff' } : undefined}
+                  onClick={() => onToggleMeleeRiledEffect('attacker', 'strike_d3')}
+                >
+                  {duel.attackerRiledStrikeArmed ? '✅ 已蓄力: 劈砍+1D3伤' : '😡 下次劈砍消耗激怒 +1D3 伤'}
+                </button>
+                <button
+                  type="button"
+                  className="combat-ploy-cast-chip"
+                  style={duel.attackerRiledIgnoreEnabled ? { background: '#b45309', color: '#fff' } : undefined}
+                  onClick={() => onToggleMeleeRiledEffect('attacker', 'ignore_1d6')}
+                >
+                  {duel.attackerRiledIgnoreEnabled ? '✅ 已开启: 受普通伤1D6免伤' : '🛡️ 受普通击打时激怒投1D6免伤'}
+                </button>
+              </>
+            )}
+            {duel.stage === 'duel' && !duel.finished && onToggleMeleeRiledEffect && defCanSpendRiled && (
+              <>
+                <button
+                  type="button"
+                  className="combat-ploy-cast-chip"
+                  style={duel.defenderRiledStrikeArmed ? { background: '#b45309', color: '#fff' } : undefined}
+                  onClick={() => onToggleMeleeRiledEffect('defender', 'strike_d3')}
+                >
+                  {duel.defenderRiledStrikeArmed ? '✅ 迎战劈砍+1D3伤' : '😡 迎战劈砍消耗激怒 +1D3 伤'}
+                </button>
+                <button
+                  type="button"
+                  className="combat-ploy-cast-chip"
+                  style={duel.defenderRiledIgnoreEnabled ? { background: '#b45309', color: '#fff' } : undefined}
+                  onClick={() => onToggleMeleeRiledEffect('defender', 'ignore_1d6')}
+                >
+                  {duel.defenderRiledIgnoreEnabled ? '✅ 已开启: 受普通伤1D6免伤' : '🛡️ 受普通击打时激怒投1D6免伤'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Fighters + Live Duel HP */}
         <div className="combat-vs-row">

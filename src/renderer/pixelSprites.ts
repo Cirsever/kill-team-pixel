@@ -10,7 +10,56 @@ import {
 } from '../assets/hdPixelSprites';
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
+const boardSpriteCache = new Map<string, OperativeBoardSpriteInfo>();
 const hdImageCache = new Map<SpriteArchetype, HTMLImageElement>();
+
+export interface OperativeBoardSpriteInfo {
+  canvas: HTMLCanvasElement;
+  drawWidth: number;
+  drawHeight: number;
+}
+
+export function getOperativeRenderMetrics(tmpl: OperativeTemplate): {
+  targetH: number;
+  maxW: number;
+} {
+  const s = tmpl.sprite;
+  // 1. Tiny 25mm Grots (clearly smaller than Ork Nobz & Marines!)
+  if (s === 'nob_bomb_grot' || s === 'nob_gun_grot' || s === 'nob_knife_grot') {
+    return { targetH: 22, maxW: 24 };
+  }
+  // 2. Compact 25mm Beasts / Shield Drones
+  if (s === 'ork_squig' || s === 'tau_shield_drone') {
+    return { targetH: 24, maxW: 26 };
+  }
+  // 3. Quadruped Wolves on 60x35mm Oval Bases
+  if (s === 'fenrisian_wolf' || s === 'cyber_wolf') {
+    return { targetH: 32, maxW: 48 };
+  }
+  // 4. Light 25mm/28mm Operatives (AdMech Skitarii, T'au Pathfinders, Stealth Drone/Marksman)
+  if (tmpl.baseSize === '25mm' || tmpl.baseSize === '28mm') {
+    return { targetH: 32, maxW: 34 };
+  }
+  // 5. Towering 40mm Bosses & Heavy Specialists (Nobz Bosses, Captains, Heavy Int, Snipers, Sicarians)
+  if (tmpl.baseSize === '40mm') {
+    if (s === 'nob_dakka_boss') {
+      // Wide twin-shoota pose must keep tall Boss stature without width clamping shrinking height
+      return { targetH: 44, maxW: 58 };
+    }
+    if (s === 'nob_killa_boss' || s === 'nob_klobber_boss' || s === 'sm_heavy') {
+      return { targetH: 48, maxW: 50 };
+    }
+    return { targetH: 46, maxW: 48 };
+  }
+  // 6. Standard 32mm Marines / Wolves / Kommandos / LotD / Recon Drone
+  if (s === 'pm_icon' || s === 'lotd_ancient') {
+    return { targetH: 44, maxW: 38 };
+  }
+  if (s === 'sw_frosteye' || s === 'ork_snipa' || s === 'ork_dakka' || s === 'ork_breacha') {
+    return { targetH: 38, maxW: 44 };
+  }
+  return { targetH: 38, maxW: 38 };
+}
 
 function getDecodedHdSpriteImage(
   archetype: SpriteArchetype
@@ -25,6 +74,136 @@ function getDecodedHdSpriteImage(
     hdImageCache.set(archetype, img);
   }
   return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export function preloadOperativeHdSprites(
+  templates: OperativeTemplate[],
+  onAnyLoaded: () => void
+): () => void {
+  if (typeof Image === 'undefined') return () => {};
+  let active = true;
+  const cleanups: Array<() => void> = [];
+  const seen = new Set<SpriteArchetype>();
+
+  for (const tmpl of templates) {
+    if (seen.has(tmpl.sprite)) continue;
+    seen.add(tmpl.sprite);
+    const url = HD_OPERATIVE_SPRITE_URLS[tmpl.sprite];
+    if (!url) continue;
+    let img = hdImageCache.get(tmpl.sprite);
+    if (!img) {
+      img = new Image();
+      img.src = url;
+      hdImageCache.set(tmpl.sprite, img);
+    }
+    if (!(img.complete && img.naturalWidth > 0)) {
+      const handler = () => {
+        if (active) onAnyLoaded();
+      };
+      img.addEventListener('load', handler);
+      cleanups.push(() => img?.removeEventListener('load', handler));
+    }
+  }
+  return () => {
+    active = false;
+    for (const c of cleanups) c();
+  };
+}
+
+function measureOpaqueBounds(
+  canvas: HTMLCanvasElement
+): { minX: number; minY: number; w: number; h: number } {
+  const cw = canvas.width;
+  const ch = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { minX: 0, minY: 0, w: cw, h: ch };
+  const data = ctx.getImageData(0, 0, cw, ch).data;
+  let minX = cw;
+  let minY = ch;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < ch; y++) {
+    const rowOff = y * cw * 4;
+    for (let x = 0; x < cw; x++) {
+      if (data[rowOff + x * 4 + 3] > 18) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    return { minX: 0, minY: 0, w: cw, h: ch };
+  }
+  return {
+    minX,
+    minY,
+    w: maxX - minX + 1,
+    h: maxY - minY + 1,
+  };
+}
+
+export function getOperativeBoardSprite(
+  tmpl: OperativeTemplate,
+  frame: 0 | 1 = 0,
+  renderScale = 3
+): OperativeBoardSpriteInfo {
+  const hdImg = getDecodedHdSpriteImage(tmpl.sprite);
+  const key = `${tmpl.templateId}_${hdImg ? 'hd' : 'proc'}_${frame}_s${renderScale}`;
+  const cached = boardSpriteCache.get(key);
+  if (cached) return cached;
+
+  const { targetH, maxW } = getOperativeRenderMetrics(tmpl);
+  let srcCanvas: HTMLCanvasElement;
+  let isHd = false;
+
+  if (hdImg) {
+    isHd = true;
+    const rawC = document.createElement('canvas');
+    rawC.width = hdImg.naturalWidth;
+    rawC.height = hdImg.naturalHeight;
+    const rCtx = rawC.getContext('2d')!;
+    rCtx.drawImage(hdImg, 0, 0);
+    srcCanvas = rawC;
+  } else {
+    srcCanvas = getOperativePixelCanvas(tmpl, false, frame, false);
+  }
+
+  const bounds = measureOpaqueBounds(srcCanvas);
+  const scale = Math.min(maxW / bounds.w, targetH / bounds.h);
+  const drawWidth = Math.max(12, Math.round(bounds.w * scale));
+  const drawHeight = Math.max(12, Math.round(bounds.h * scale));
+
+  // Pre-bake directly at final 3x Retina pixel size for crispness & zero per-frame scaling cost
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, Math.round(drawWidth * renderScale));
+  out.height = Math.max(1, Math.round(drawHeight * renderScale));
+  const oCtx = out.getContext('2d')!;
+  oCtx.imageSmoothingEnabled = isHd;
+  if (isHd) {
+    oCtx.imageSmoothingQuality = 'high';
+  }
+  const bobShiftY = isHd && frame === 1 ? Math.round(-1.2 * renderScale) : 0;
+  oCtx.drawImage(
+    srcCanvas,
+    bounds.minX,
+    bounds.minY,
+    bounds.w,
+    bounds.h,
+    0,
+    Math.max(0, bobShiftY),
+    out.width,
+    out.height - Math.abs(bobShiftY)
+  );
+
+  const info: OperativeBoardSpriteInfo = {
+    canvas: out,
+    drawWidth,
+    drawHeight,
+  };
+  boardSpriteCache.set(key, info);
+  return info;
 }
 
 function shadeColor(hex: string, percent: number): string {
@@ -124,12 +303,13 @@ function applyPixelOutline(
 export function getOperativePixelCanvas(
   tmpl: OperativeTemplate,
   withStickerBorder = false,
-  frame: 0 | 1 = 0
+  frame: 0 | 1 = 0,
+  includeProceduralBase = true
 ): HTMLCanvasElement {
   const hdImg = getDecodedHdSpriteImage(tmpl.sprite);
   const key = `${tmpl.templateId}_${hdImg ? 'hd' : 'proc'}_${
     withStickerBorder ? 'stk' : 'raw'
-  }_${frame}`;
+  }_${frame}_${includeProceduralBase ? 'b1' : 'b0'}`;
   const cached = spriteCache.get(key);
   if (cached) return cached;
 
@@ -169,27 +349,28 @@ export function getOperativePixelCanvas(
   const cTrim = tmpl.trimColor;
   const bob = frame === 1 ? 1 : 0;
 
-  // 1. Draw Scenic Citadel Miniature Base at bottom (y = 26..29)
-  const isOvalWolf = tmpl.baseSize === '60x35mm';
-  const baseW = isOvalWolf ? 24 : tmpl.baseSize === '40mm' ? 20 : tmpl.baseSize === '25mm' ? 14 : 17;
-  const bx = Math.floor((W - baseW) / 2);
-  px(ctx, bx + 1, 28, baseW - 2, 2, '#1f2328'); // dark bevel rim
-  px(ctx, bx, 27, baseW, 2, '#3c434d');
-  px(ctx, bx + 2, 26, baseW - 4, 2, '#69727a'); // slate stone top
-  // Scenic tuft/snow/toxic detail on base
-  if (tmpl.sprite.startsWith('sw_') || tmpl.sprite === 'fenrisian_wolf') {
-    px(ctx, bx + 3, 26, 4, 1, '#dceff7'); // Fenrisian snow patch
-    px(ctx, bx + baseW - 6, 26, 3, 1, '#dceff7');
-  } else if (tmpl.sprite.startsWith('pm_')) {
-    px(ctx, bx + 4, 26, 5, 1, '#9be846'); // Nurgle slime pool
-  } else if (tmpl.sprite.startsWith('lotd_')) {
-    px(ctx, bx + 3, 26, 4, 1, '#ff6b24'); // Armageddon glowing embers
-    px(ctx, bx + baseW - 6, 26, 3, 1, '#ffbe3d');
-  } else if (tmpl.sprite.startsWith('nob_')) {
-    px(ctx, bx + 3, 26, 5, 1, '#b34b2a'); // Armageddon rust-ash dirt
-    px(ctx, bx + baseW - 5, 26, 3, 1, '#5e5852');
-  } else {
-    px(ctx, bx + 4, 26, 3, 1, '#859663'); // grass/rubble
+  // 1. Draw Scenic Citadel Miniature Base at bottom (only for portraits/cards, NOT duplicate base on battlefield!)
+  if (includeProceduralBase) {
+    const isOvalWolf = tmpl.baseSize === '60x35mm';
+    const baseW = isOvalWolf ? 24 : tmpl.baseSize === '40mm' ? 20 : tmpl.baseSize === '25mm' ? 14 : 17;
+    const bx = Math.floor((W - baseW) / 2);
+    px(ctx, bx + 1, 28, baseW - 2, 2, '#1f2328'); // dark bevel rim
+    px(ctx, bx, 27, baseW, 2, '#3c434d');
+    px(ctx, bx + 2, 26, baseW - 4, 2, '#69727a'); // slate stone top
+    if (tmpl.sprite.startsWith('sw_') || tmpl.sprite === 'fenrisian_wolf') {
+      px(ctx, bx + 3, 26, 4, 1, '#dceff7'); // Fenrisian snow patch
+      px(ctx, bx + baseW - 6, 26, 3, 1, '#dceff7');
+    } else if (tmpl.sprite.startsWith('pm_')) {
+      px(ctx, bx + 4, 26, 5, 1, '#9be846'); // Nurgle slime pool
+    } else if (tmpl.sprite.startsWith('lotd_')) {
+      px(ctx, bx + 3, 26, 4, 1, '#ff6b24'); // Armageddon glowing embers
+      px(ctx, bx + baseW - 6, 26, 3, 1, '#ffbe3d');
+    } else if (tmpl.sprite.startsWith('nob_')) {
+      px(ctx, bx + 3, 26, 5, 1, '#b34b2a'); // Armageddon rust-ash dirt
+      px(ctx, bx + baseW - 5, 26, 3, 1, '#5e5852');
+    } else {
+      px(ctx, bx + 4, 26, 3, 1, '#859663'); // grass/rubble
+    }
   }
 
   // Special Case A: Fenrisian Wolf / Cyberwolf (4-legged snarling beast!)
@@ -281,27 +462,27 @@ export function getOperativePixelCanvas(
     tmpl.sprite === 'nob_gun_grot' ||
     tmpl.sprite === 'nob_knife_grot'
   ) {
-    const y0 = 15 + bob;
+    const y0 = 17 + bob;
     // Little hunched body
-    px(ctx, 12, y0 + 4, 8, 6, cSec);
-    px(ctx, 13, y0 + 9, 2, 3, '#47782a');
-    px(ctx, 17, y0 + 9, 2, 3, '#47782a');
-    // Oversized pointy-eared green Grot head!
-    px(ctx, 11, y0, 10, 5, '#6bb347');
-    px(ctx, 8, y0 + 1, 3, 2, '#5a9c39'); // left ear
-    px(ctx, 21, y0 + 1, 3, 2, '#5a9c39'); // right ear
-    px(ctx, 16, y0 + 2, 2, 1, '#ffe04d'); // mischievous yellow eye
-    px(ctx, 19, y0 + 2, 2, 1, '#ffe04d');
+    px(ctx, 13, y0 + 4, 6, 5, cSec);
+    px(ctx, 14, y0 + 8, 2, 3, '#47782a');
+    px(ctx, 17, y0 + 8, 2, 3, '#47782a');
+    // Compact pointy-eared green Grot head
+    px(ctx, 12, y0, 8, 4, '#6bb347');
+    px(ctx, 10, y0 + 1, 2, 2, '#5a9c39'); // left ear
+    px(ctx, 20, y0 + 1, 2, 2, '#5a9c39'); // right ear
+    px(ctx, 16, y0 + 2, 1, 1, '#ffe04d'); // mischievous yellow eye
+    px(ctx, 18, y0 + 2, 1, 1, '#ffe04d');
     if (tmpl.sprite === 'nob_bomb_grot') {
-      // Huge bulging dynamite sack!
-      px(ctx, 9, y0 + 3, 6, 6, '#a63826');
-      px(ctx, 11, y0 + 1, 2, 2, '#ffbe3d'); // lit fuse spark!
+      // Dynamite sack
+      px(ctx, 10, y0 + 3, 4, 5, '#a63826');
+      px(ctx, 11, y0 + 2, 2, 1, '#ffbe3d'); // lit fuse spark
     } else if (tmpl.sprite === 'nob_gun_grot') {
-      px(ctx, 17, y0 + 5, 9, 2, '#3a414a'); // long sneaky shoota
-      px(ctx, 24, y0 + 5, 2, 2, '#919da8');
+      px(ctx, 17, y0 + 5, 7, 2, '#3a414a'); // sneaky shoota
+      px(ctx, 23, y0 + 5, 2, 1, '#919da8');
     } else {
-      px(ctx, 20, y0 + 4, 5, 2, '#cfd6de'); // rusty shiv
-      px(ctx, 23, y0 + 3, 2, 1, '#d9534f');
+      px(ctx, 19, y0 + 4, 4, 2, '#cfd6de'); // rusty shiv
+      px(ctx, 22, y0 + 3, 1, 1, '#d9534f');
     }
     const finished = applyPixelOutline(raw, '#14161c', withStickerBorder ? '#f5eedc' : undefined);
     spriteCache.set(key, finished);

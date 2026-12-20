@@ -255,6 +255,7 @@ export function getEnemiesInControlRange(
   return allOperatives.filter(
     (other) =>
       other.hp > 0 &&
+      !other.inReserve &&
       other.side !== op.side &&
       areOperativesOnSameFloor(op, other) &&
       edgeDistance(op, other) <= 1.05
@@ -273,6 +274,15 @@ export function isTerrainBlockingMoveSegment(t: TerrainFeature, canBreachWalls?:
     return !canBreachWalls;
   }
   return false;
+}
+
+function terrainRectsOverlap(a: TerrainFeature, b: TerrainFeature): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
 }
 
 export function isValidStandingSpot(
@@ -294,17 +304,22 @@ export function isValidStandingSpot(
     return { ok: false, reason: '超出杀戮区战场边缘' };
   }
 
+  const targetFloor: FloorLevel =
+    destElevation ?? (isPointOnVantage(x, y, killzone) ? mover.elevation ?? 2 : 1);
+  const vantageAtSpot = targetFloor === 2 ? getVantageBuildingAt(x, y, killzone) : null;
+
   for (const t of killzone.terrains) {
     if (isTerrainImpassableForStand(t)) {
+      // On 2F Vantage decks, overlapping 1F ruin wall stubs (e.g. Volkus) do not occupy the upper floor deck
+      if (vantageAtSpot && t.trait === 'heavy' && terrainRectsOverlap(t, vantageAtSpot)) {
+        continue;
+      }
       const d = pointToRectDist(x, y, t.x, t.y, t.width, t.height);
       if (d < r * 0.68) {
         return { ok: false, reason: `不可停留在【${t.name}】障碍内部` };
       }
     }
   }
-
-  const targetFloor: FloorLevel =
-    destElevation ?? (isPointOnVantage(x, y, killzone) ? mover.elevation ?? 2 : 1);
 
   for (const other of allOperatives) {
     if (other.uid === mover.uid || other.hp <= 0 || other.inReserve) continue;
@@ -343,11 +358,24 @@ function segmentClearForMove(
   killzone: KillzoneMap,
   allOperatives: OperativeInstance[],
   allowEngagementAtEnd: boolean,
-  isFallBack = false
+  isFallBack = false,
+  destFloor?: FloorLevel
 ): boolean {
   const pad = getBaseRadiusInches(mover.template.baseSize) * 0.55;
+  const startVantage =
+    getOperativeFloor(mover, killzone) === 2 ? getVantageBuildingAt(ax, ay, killzone) : null;
+  const endVantage =
+    (destFloor ?? 1) === 2 ? getVantageBuildingAt(bx, by, killzone) : null;
+
   for (const t of killzone.terrains) {
     if (isTerrainBlockingMoveSegment(t, mover.template.canBreachWalls)) {
+      if (
+        t.trait === 'heavy' &&
+        ((endVantage && terrainRectsOverlap(t, endVantage)) ||
+          (startVantage && terrainRectsOverlap(t, startVantage)))
+      ) {
+        continue;
+      }
       const hit = segmentIntersectsRect(
         ax,
         ay,
@@ -397,7 +425,8 @@ function findSmartPath(
   killzone: KillzoneMap,
   allOperatives: OperativeInstance[],
   allowEngagementAtEnd: boolean,
-  isFallBack = false
+  isFallBack = false,
+  destFloor?: FloorLevel
 ): Array<{ x: number; y: number }> | null {
   if (
     segmentClearForMove(
@@ -409,7 +438,8 @@ function findSmartPath(
       killzone,
       allOperatives,
       allowEngagementAtEnd,
-      isFallBack
+      isFallBack,
+      destFloor
     )
   ) {
     return [
@@ -418,7 +448,8 @@ function findSmartPath(
     ];
   }
 
-  const r = getBaseRadiusInches(mover.template.baseSize) * 0.85;
+  const moverBaseR = getBaseRadiusInches(mover.template.baseSize);
+  const r = moverBaseR * 0.85;
   const nodes: Array<{ x: number; y: number }> = [
     { x: startX, y: startY },
     { x: destX, y: destY },
@@ -443,12 +474,45 @@ function findSmartPath(
       ];
       for (const c of corners) {
         if (
-          c.x > 0.6 &&
-          c.x < killzone.boardWidth - 0.6 &&
-          c.y > 0.6 &&
-          c.y < killzone.boardHeight - 0.6
+          c.x > moverBaseR + 0.12 &&
+          c.x < killzone.boardWidth - moverBaseR - 0.12 &&
+          c.y > moverBaseR + 0.12 &&
+          c.y < killzone.boardHeight - moverBaseR - 0.12
         ) {
           nodes.push(c);
+        }
+      }
+    }
+  }
+
+  // Add octagonal waypoints around same-floor enemies' 1" control zones so paths smoothly skirt around bubbles
+  if (!allowEngagementAtEnd) {
+    const startFloor = getOperativeFloor(mover, killzone);
+    const initiallyEngagedIds = new Set(
+      isFallBack ? getEnemiesInControlRange(mover, allOperatives).map((e) => e.uid) : []
+    );
+    for (const other of allOperatives) {
+      if (
+        other.hp <= 0 ||
+        other.inReserve ||
+        other.side === mover.side ||
+        initiallyEngagedIds.has(other.uid) ||
+        getOperativeFloor(other, killzone) !== startFloor
+      ) {
+        continue;
+      }
+      const bubbleR = moverBaseR + getBaseRadiusInches(other.template.baseSize) + 1.06;
+      for (let k = 0; k < 8; k++) {
+        const ang = (k * Math.PI) / 4;
+        const wx = other.x + Math.cos(ang) * bubbleR;
+        const wy = other.y + Math.sin(ang) * bubbleR;
+        if (
+          wx > moverBaseR + 0.12 &&
+          wx < killzone.boardWidth - moverBaseR - 0.12 &&
+          wy > moverBaseR + 0.12 &&
+          wy < killzone.boardHeight - moverBaseR - 0.12
+        ) {
+          nodes.push({ x: wx, y: wy });
         }
       }
     }
@@ -485,7 +549,8 @@ function findSmartPath(
           killzone,
           allOperatives,
           isFinalLeg ? allowEngagementAtEnd : false,
-          u === 0 && isFallBack
+          u === 0 && isFallBack,
+          isFinalLeg ? destFloor : getOperativeFloor(mover, killzone)
         )
       ) {
         const w = distPoints(nodes[u].x, nodes[u].y, nodes[v].x, nodes[v].y);
@@ -517,8 +582,8 @@ export function applySoftTacticalSnap(
   let y = rawY;
   for (const obj of killzone.objectives) {
     const d = distPoints(x, y, obj.x, obj.y);
-    if (d > 1.75 && d < 2.15) {
-      const ratio = 1.68 / d;
+    if (d > 1.62 && d < 1.85) {
+      const ratio = 1.52 / d;
       x = obj.x + (x - obj.x) * ratio;
       y = obj.y + (y - obj.y) * ratio;
       break;
@@ -577,8 +642,21 @@ export function computeFreeMovePreview(
     }
   } else {
     const snapped = applySoftTacticalSnap(rawDestX, rawDestY, killzone);
-    destX = snapped.x;
-    destY = snapped.y;
+    if (snapped.x !== rawDestX || snapped.y !== rawDestY) {
+      const snapCheck = isValidStandingSpot(
+        snapped.x,
+        snapped.y,
+        mover,
+        killzone,
+        allOperatives,
+        false,
+        desiredFloor
+      );
+      if (snapCheck.ok) {
+        destX = snapped.x;
+        destY = snapped.y;
+      }
+    }
   }
 
   const destBuilding = getVantageBuildingAt(destX, destY, killzone);
@@ -734,7 +812,8 @@ export function computeFreeMovePreview(
     killzone,
     allOperatives,
     mode === 'charge',
-    mode === 'fall_back'
+    mode === 'fall_back',
+    destElevation
   );
 
   if (!path) {
@@ -863,6 +942,250 @@ export function computeFreeMovePreview(
     contestedObjectives,
     reasonIfInvalid: valid ? undefined : `超出最大距离 (${totalInches}" / ${maxInches}")`,
   };
+}
+
+function pushPointOutOfObstaclesAndBubbles(
+  rawX: number,
+  rawY: number,
+  mover: OperativeInstance,
+  killzone: KillzoneMap,
+  allOperatives: OperativeInstance[],
+  desiredFloor: FloorLevel
+): { x: number; y: number } {
+  const r = getBaseRadiusInches(mover.template.baseSize);
+  const padBoard = r + 0.14;
+  let x = Math.max(padBoard, Math.min(killzone.boardWidth - padBoard, rawX));
+  let y = Math.max(padBoard, Math.min(killzone.boardHeight - padBoard, rawY));
+
+  for (let pass = 0; pass < 2; pass++) {
+    const vantageAtSpot = desiredFloor === 2 ? getVantageBuildingAt(x, y, killzone) : null;
+    for (const t of killzone.terrains) {
+      if (!isTerrainImpassableForStand(t)) continue;
+      if (vantageAtSpot && t.trait === 'heavy' && terrainRectsOverlap(t, vantageAtSpot)) {
+        continue;
+      }
+      const d = pointToRectDist(x, y, t.x, t.y, t.width, t.height);
+      const minGap = r * 0.72;
+      if (d < minGap) {
+        const cx = Math.max(t.x, Math.min(x, t.x + t.width));
+        const cy = Math.max(t.y, Math.min(y, t.y + t.height));
+        const dx = x - cx;
+        const dy = y - cy;
+        const len = Math.hypot(dx, dy);
+        if (len > 0.001) {
+          x = cx + (dx / len) * (minGap + 0.04);
+          y = cy + (dy / len) * (minGap + 0.04);
+        } else {
+          // Cursor deep inside terrain rect -> push out toward nearest edge
+          const leftD = x - t.x;
+          const rightD = t.x + t.width - x;
+          const topD = y - t.y;
+          const botD = t.y + t.height - y;
+          const m = Math.min(leftD, rightD, topD, botD);
+          if (m === leftD) x = t.x - minGap - 0.04;
+          else if (m === rightD) x = t.x + t.width + minGap + 0.04;
+          else if (m === topD) y = t.y - minGap - 0.04;
+          else y = t.y + t.height + minGap + 0.04;
+        }
+      }
+    }
+
+    for (const other of allOperatives) {
+      if (other.uid === mover.uid || other.hp <= 0 || other.inReserve) continue;
+      const otherFloor = getOperativeFloor(other, killzone);
+      const otherR = getBaseRadiusInches(other.template.baseSize);
+      const minReq =
+        other.side !== mover.side && otherFloor === desiredFloor
+          ? r + otherR + 1.05
+          : r + otherR + 0.04;
+      const dx = x - other.x;
+      const dy = y - other.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < minReq) {
+        const pushAng =
+          dist > 0.01 ? Math.atan2(dy, dx) : Math.atan2(mover.y - other.y, mover.x - other.x);
+        x = other.x + Math.cos(pushAng) * minReq;
+        y = other.y + Math.sin(pushAng) * minReq;
+      }
+    }
+
+    x = Math.max(padBoard, Math.min(killzone.boardWidth - padBoard, x));
+    y = Math.max(padBoard, Math.min(killzone.boardHeight - padBoard, y));
+  }
+
+  return { x, y };
+}
+
+export function resolveErgonomicMovePreview(
+  mover: OperativeInstance,
+  rawDestX: number,
+  rawDestY: number,
+  mode: 'move' | 'dash' | 'fall_back' | 'charge',
+  killzone: KillzoneMap,
+  allOperatives: OperativeInstance[],
+  zoneTokens: BattlefieldZoneToken[],
+  extraMoveInches = 0,
+  teamEquipment: EquipmentId[] = [],
+  desiredFloor: FloorLevel = 2,
+  ignoreInjuredPenalty = false
+): MovePreview {
+  // Dash on a 2-story building smoothly enters 1F instead of stalling on "Dash cannot climb 2F"
+  const rawBuilding = getVantageBuildingAt(rawDestX, rawDestY, killzone);
+  const startFloor = getOperativeFloor(mover, killzone);
+  const effectiveFloor: FloorLevel =
+    mode === 'dash' && startFloor === 1 && rawBuilding?.twoStory ? 1 : desiredFloor;
+
+  const direct = computeFreeMovePreview(
+    mover,
+    rawDestX,
+    rawDestY,
+    mode,
+    killzone,
+    allOperatives,
+    zoneTokens,
+    extraMoveInches,
+    teamEquipment,
+    effectiveFloor,
+    ignoreInjuredPenalty
+  );
+
+  if (direct.valid || mode === 'charge' || mover.hp <= 0) {
+    return direct;
+  }
+
+  const startEngaged = getEnemiesInControlRange(mover, allOperatives).length > 0;
+  if (startEngaged && mode !== 'fall_back') {
+    return direct;
+  }
+
+  const tryFloors: FloorLevel[] =
+    mode === 'dash' ||
+    effectiveFloor === 1 ||
+    (!rawBuilding?.twoStory && startFloor === 1)
+      ? [1]
+      : [effectiveFloor, 1];
+
+  const pushed = pushPointOutOfObstaclesAndBubbles(
+    rawDestX,
+    rawDestY,
+    mover,
+    killzone,
+    allOperatives,
+    effectiveFloor
+  );
+
+  // If radial obstacle/bubble push-out already landed on a valid in-range spot, return it directly!
+  if (Math.hypot(pushed.x - rawDestX, pushed.y - rawDestY) > 0.02) {
+    for (const fl of tryFloors) {
+      const pushedRes = computeFreeMovePreview(
+        mover,
+        pushed.x,
+        pushed.y,
+        mode,
+        killzone,
+        allOperatives,
+        zoneTokens,
+        extraMoveInches,
+        teamEquipment,
+        fl,
+        ignoreInjuredPenalty
+      );
+      if (pushedRes.valid) {
+        return { ...pushedRes, autoClamped: true };
+      }
+    }
+  }
+
+  const angleTiers: number[][] = [
+    [0],
+    [0.21, -0.21], // ±12 deg
+    [0.42, -0.42], // ±24 deg
+    [0.68, -0.68], // ±39 deg
+  ];
+
+  const candidateTargets = [
+    { x: pushed.x, y: pushed.y },
+    { x: rawDestX, y: rawDestY },
+  ];
+
+  for (const tgt of candidateTargets) {
+    const dx = tgt.x - mover.x;
+    const dy = tgt.y - mover.y;
+    const rawLen = Math.hypot(dx, dy);
+    if (rawLen < 0.08) continue;
+    const baseAngle = Math.atan2(dy, dx);
+    const maxRay = Math.min(rawLen, direct.maxInches + 0.15);
+
+    for (const tier of angleTiers) {
+      let tierBest: { res: MovePreview; dist: number } | null = null;
+
+      for (const deltaAng of tier) {
+        const ang = baseAngle + deltaAng;
+        const ux = Math.cos(ang);
+        const uy = Math.sin(ang);
+
+        for (const fl of tryFloors) {
+          let lo = 0.08;
+          let hi = maxRay;
+          let bestLocal: MovePreview | null = null;
+          let bestDist = 0;
+
+          // Check outer boundary first, then binary search farthest valid spot along ray
+          const edgeRes = computeFreeMovePreview(
+            mover,
+            mover.x + ux * hi,
+            mover.y + uy * hi,
+            mode,
+            killzone,
+            allOperatives,
+            zoneTokens,
+            extraMoveInches,
+            teamEquipment,
+            fl,
+            ignoreInjuredPenalty
+          );
+          if (edgeRes.valid) {
+            bestLocal = edgeRes;
+            bestDist = hi;
+          } else {
+            for (let step = 0; step < 7; step++) {
+              const mid = (lo + hi) * 0.5;
+              const probe = computeFreeMovePreview(
+                mover,
+                mover.x + ux * mid,
+                mover.y + uy * mid,
+                mode,
+                killzone,
+                allOperatives,
+                zoneTokens,
+                extraMoveInches,
+                teamEquipment,
+                fl,
+                ignoreInjuredPenalty
+              );
+              if (probe.valid) {
+                bestLocal = probe;
+                bestDist = mid;
+                lo = mid;
+              } else {
+                hi = mid;
+              }
+            }
+          }
+
+          if (bestLocal && (!tierBest || bestDist > tierBest.dist)) {
+            tierBest = { res: bestLocal, dist: bestDist };
+          }
+        }
+      }
+
+      if (tierBest && tierBest.dist >= 0.35) {
+        return { ...tierBest.res, autoClamped: true };
+      }
+    }
+  }
+
+  return direct;
 }
 
 export function checkCoverBetween(

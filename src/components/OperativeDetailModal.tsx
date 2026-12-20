@@ -10,6 +10,7 @@ import {
   getUniqueActionRichMeta,
 } from '../data/equipment';
 import { getOperativeDataUrl } from '../renderer/pixelSprites';
+import { PurityWaxSeal, WingedSkullCrest } from './ImperialCrests';
 
 interface OperativeDetailModalProps {
   template: OperativeTemplate;
@@ -55,12 +56,12 @@ export const OperativeDetailModal: React.FC<OperativeDetailModalProps> = ({
         </button>
 
         {/* Winged Skull Crest + Crimson Header */}
-        <div className="kt-winged-skull">🪽 💀 🪽</div>
+        <WingedSkullCrest variant="skull" />
         <div className="kt-crimson-banner">
           <span className="kt-rivet-dot" />
           <span>角色数据卡 · DATACARD</span>
           <span className="kt-rivet-dot" />
-          <span className="kt-purity-seal" title="帝皇纯洁印记">💮</span>
+          <PurityWaxSeal />
         </div>
 
         {/* Top Hero Layout */}
@@ -86,6 +87,19 @@ export const OperativeDetailModal: React.FC<OperativeDetailModalProps> = ({
             >
               {order === 'engage' ? '▲ 交战命令' : '▼ 隐蔽命令'}
             </div>
+            {(liveInstance?.riledTokens ?? 0) > 0 && (
+              <div
+                className="kt-order-pill"
+                style={{
+                  marginTop: 4,
+                  background: '#7f1d1d',
+                  borderColor: '#f59e0b',
+                  color: '#fde68a',
+                }}
+              >
+                😡 激怒 Riled ×{liveInstance?.riledTokens}
+              </div>
+            )}
           </div>
 
           <div className="kt-datacard-right-col">

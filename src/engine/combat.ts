@@ -61,11 +61,12 @@ export function inspectWeaponPoolExpectation(
 
   if (
     weapon.type === 'melee' &&
+    attacker.template.sprite.startsWith('nob_') &&
+    !attacker.template.templateId.includes('grot') &&
     (attacker.riledTokens ?? 0) > 0 &&
     attacker.order === 'engage'
   ) {
-    numAttacks = Math.min(5, numAttacks + 1);
-    modifiers.push('😡 激怒标记 (Riled)：攻击骰 +1 颗，狂暴反击！');
+    modifiers.push('😡 激怒标记 (Riled)：劈砍时可消耗追加 +1D3 伤害，受普通击打时可消耗投 1D6 免伤');
   }
 
   if (
@@ -198,6 +199,24 @@ export function inspectWeaponPoolExpectation(
   return { numAttacks, hitTarget, critTarget, hasAccurate, accurateCount, modifiers };
 }
 
+export function isNonGrotNob(op: OperativeInstance): boolean {
+  return (
+    op.template.sprite.startsWith('nob_') &&
+    !op.template.templateId.includes('grot')
+  );
+}
+
+export function isNobzGrot(op: OperativeInstance): boolean {
+  return (
+    op.template.sprite.startsWith('nob_') &&
+    op.template.templateId.includes('grot')
+  );
+}
+
+export function rollD3(): number {
+  return Math.floor(Math.random() * 3) + 1;
+}
+
 export function rollWeaponAttackPool(
   attacker: OperativeInstance,
   defender: OperativeInstance,
@@ -207,7 +226,13 @@ export function rollWeaponAttackPool(
   allOperatives: OperativeInstance[],
   zoneTokens: BattlefieldZoneToken[],
   targeting?: TargetingPreview
-): { dice: RolledDie[]; notes: string[] } {
+): {
+  dice: RolledDie[];
+  notes: string[];
+  accurateRetainedCount: number;
+  rerolledAttackCount: number;
+  punishingRetainedCount: number;
+} {
   const exp = inspectWeaponPoolExpectation(
     attacker,
     defender,
@@ -239,8 +264,7 @@ export function rollWeaponAttackPool(
         attackerTeam.activePloys.includes('ploy_combat_doctrine') ||
         attackerTeam.activePloys.includes('ploy_montka') ||
         (weapon.type === 'ranged' &&
-          (attackerTeam.selectedSubOptionId === 'nobz_dakka_storm' ||
-            attackerTeam.activePloys.includes('ploy_nobz_dakka'))) ||
+          attackerTeam.selectedSubOptionId === 'nobz_dakka_storm') ||
         (weapon.type === 'ranged' &&
           attackerTeam.selectedSubOptionId === 'montka_strike' &&
           (targeting?.distanceInches ?? 99) <= 8))
@@ -267,7 +291,7 @@ export function rollWeaponAttackPool(
         attackerTeam.selectedSubOptionId === 'dueller' ||
         attackerTeam.selectedSubOptionId === 'goffs_brawl' ||
         attackerTeam.selectedSubOptionId === 'nobz_waaagh_bash' ||
-        attackerTeam.activePloys.includes('ploy_nobz_riled_up') ||
+        attackerTeam.activePloys.includes('ploy_nobz_waaagh') ||
         attackerTeam.activePloys.includes('ploy_lotd_supernatural') ||
         (attackerTeam.selectedSubOptionId === 'blackmanes' && inFriendlyStorm) ||
         attackerTeam.activePloys.includes('ploy_waaagh')));
@@ -297,8 +321,7 @@ export function rollWeaponAttackPool(
     (weapon.type === 'melee' &&
       (attackerTeam.activePloys.includes('ploy_pack_ambush') ||
         attackerTeam.activePloys.includes('ploy_death_howl') ||
-        attackerTeam.activePloys.includes('ploy_lotd_supernatural') ||
-        attackerTeam.activePloys.includes('ploy_nobz_riled_up')));
+        attackerTeam.activePloys.includes('ploy_lotd_supernatural')));
 
   if (
     hasSevere &&
@@ -315,8 +338,7 @@ export function rollWeaponAttackPool(
   if (
     !defenderArmouredUp &&
     (attackerTeam.selectedSubOptionId === 'plague_decay' ||
-      attackerTeam.selectedSubOptionId === 'lotd_vengeance' ||
-      (weapon.type === 'ranged' && attackerTeam.activePloys.includes('ploy_nobz_dakka'))) &&
+      attackerTeam.selectedSubOptionId === 'lotd_vengeance') &&
     !dice.some((d) => d.status === 'crit') &&
     dice.filter((d) => d.status === 'normal').length >= 2
   ) {
@@ -352,6 +374,19 @@ export function rollWeaponAttackPool(
     }
   }
 
+  const hasPunishing =
+    weapon.rules.includes('punishing') ||
+    (weapon.type === 'ranged' && attackerTeam.activePloys.includes('ploy_nobz_dakka'));
+  let punishingRetainedCount = 0;
+  if (hasPunishing && dice.some((d) => d.status === 'crit')) {
+    const failDie = dice.find((d) => d.status === 'fail');
+    if (failDie) {
+      failDie.status = 'normal';
+      punishingRetainedCount = 1;
+      notes.push('💢「惩罚 Punishing」触发：存在暴击，将 1 颗未命中骰保留为普通命中！');
+    }
+  }
+
   if (weapon.type === 'ranged' && targeting?.obscured) {
     for (const d of dice) {
       if (d.status === 'crit') d.status = 'normal';
@@ -362,7 +397,13 @@ export function rollWeaponAttackPool(
     }
   }
 
-  return { dice, notes };
+  return {
+    dice,
+    notes,
+    accurateRetainedCount: exp.accurateCount,
+    rerolledAttackCount: dice.filter((d) => d.rerolled).length,
+    punishingRetainedCount,
+  };
 }
 
 export function computeDefenseParams(
@@ -523,6 +564,11 @@ export function createShootingPreview(
     totalDamage: 0,
     drSavedDamage: 0,
     ironHaloSaved: 0,
+    riledAvailableAtStart: isNonGrotNob(defender) && (defender.riledTokens ?? 0) > 0,
+    riledSpentInAction: false,
+    riledGainedInAction: false,
+    riledIgnoredDamage: 0,
+    riledEligibleNormalDamage: 0,
     resumeAiActorId,
     summaryLines: [],
   };
@@ -538,7 +584,13 @@ export function executeShootingAttackRoll(
   allOperatives: OperativeInstance[],
   zoneTokens: BattlefieldZoneToken[]
 ): ShootingResolutionState {
-  const { dice: attackDice, notes } = rollWeaponAttackPool(
+  const {
+    dice: attackDice,
+    notes,
+    accurateRetainedCount,
+    rerolledAttackCount,
+    punishingRetainedCount,
+  } = rollWeaponAttackPool(
     attacker,
     defender,
     seq.weapon,
@@ -563,6 +615,9 @@ export function executeShootingAttackRoll(
     ...seq,
     stage: 'roll_defense',
     attackDice,
+    accurateRetainedCount,
+    rerolledAttackCount,
+    punishingRetainedCount,
     expectedDefenseDice: defParams.numDefDice,
     expectedSave: defParams.effectiveSave,
     expectedAutoCover: defParams.autoCoverCount,
@@ -590,6 +645,12 @@ export function executeShootingDefenseRoll(
     hasCrit
   );
 
+  const neverBeatenActive =
+    defenderTeam.activePloys.includes('ploy_nobz_never_beaten') && isNonGrotNob(defender);
+  const neverBeatenAuto = neverBeatenActive
+    ? Math.min(Math.max(0, defParams.numDefDice - defParams.autoCoverCount), seq.accurateRetainedCount ?? 0)
+    : 0;
+
   const defenseDice: RolledDie[] = [];
   for (let i = 0; i < defParams.numDefDice; i++) {
     if (i < defParams.autoCoverCount) {
@@ -597,6 +658,12 @@ export function executeShootingDefenseRoll(
         id: nextDieId(),
         value: defParams.autoCoverCrit ? 6 : defParams.effectiveSave,
         status: defParams.autoCoverCrit && i === 0 ? 'auto_cover_crit' : 'auto_cover',
+      });
+    } else if (i < defParams.autoCoverCount + neverBeatenAuto) {
+      defenseDice.push({
+        id: nextDieId(),
+        value: defParams.effectiveSave,
+        status: 'auto_cover',
       });
     } else {
       const v = rollD6();
@@ -635,6 +702,40 @@ export function executeShootingDefenseRoll(
           ? 'normal'
           : 'fail';
       extraLines.push('🛡️ 防御战术触发：自动重投 1 颗失败护甲骰');
+    }
+  }
+
+  if (neverBeatenActive) {
+    let nbRerolled = 0;
+    const targetRerolls = seq.rerolledAttackCount ?? 0;
+    while (nbRerolled < targetRerolls) {
+      const fd = defenseDice.find((d) => d.status === 'fail' && !d.rerolled);
+      if (!fd) break;
+      fd.value = rollD6();
+      fd.rerolled = true;
+      fd.status =
+        fd.value === 6
+          ? 'crit'
+          : fd.value >= defParams.effectiveSave
+          ? 'normal'
+          : 'fail';
+      nbRerolled++;
+    }
+
+    let nbPromoted = 0;
+    const targetPromotes = seq.punishingRetainedCount ?? 0;
+    while (nbPromoted < targetPromotes) {
+      const fd = defenseDice.find((d) => d.status === 'fail');
+      if (!fd) break;
+      fd.value = defParams.effectiveSave;
+      fd.status = 'normal';
+      nbPromoted++;
+    }
+
+    if (neverBeatenAuto + nbRerolled + nbPromoted > 0) {
+      extraLines.push(
+        `💚「兽人永不言败」镜像同步：免投保留 ${neverBeatenAuto} 颗、重投 ${nbRerolled} 颗、改判保留 ${nbPromoted} 颗防骰！`
+      );
     }
   }
 
@@ -799,12 +900,11 @@ export function recomputeShootingOutcome(
       const cut = Math.min(rawDmg, 2);
       rawDmg -= cut;
       haloSaved += cut;
-    } else if (defenderTeam.activePloys.includes('ploy_nobz_duff_up')) {
-      const cut = Math.min(rawDmg, 2);
-      rawDmg -= cut;
-      haloSaved += cut;
     }
   }
+
+  const nonEligibleDmg = atkCrits * critDmg + devastatingTotal;
+  const riledEligibleNormalDamage = Math.max(0, rawDmg - nonEligibleDmg);
 
   return {
     ...seq,
@@ -812,7 +912,155 @@ export function recomputeShootingOutcome(
     finalCritHits: atkCrits,
     totalDamage: rawDmg,
     ironHaloSaved: haloSaved,
+    riledEligibleNormalDamage,
+    riledIgnoredDamage: Math.min(riledEligibleNormalDamage, seq.riledIgnoredDamage ?? 0),
   };
+}
+
+export function activateRiledIgnoreDamageForShooting(
+  seq: ShootingResolutionState,
+  defender: OperativeInstance,
+  rollOverride?: number
+): ShootingResolutionState {
+  if (
+    !isNonGrotNob(defender) ||
+    defender.order !== 'engage' ||
+    seq.riledGainedInAction ||
+    seq.riledSpentInAction ||
+    ((defender.riledTokens ?? 0) <= 0 && !seq.riledAvailableAtStart)
+  ) {
+    return seq;
+  }
+
+  const eligibleMax = Math.max(
+    0,
+    Math.min(seq.totalDamage - seq.drSavedDamage, seq.riledEligibleNormalDamage ?? 0)
+  );
+  if (eligibleMax <= 0) {
+    return {
+      ...seq,
+      summaryLines: [
+        ...seq.summaryLines,
+        '⚠️ 本次仅含暴击或毁灭伤害（或无剩伤），无法消耗【激怒】免伤！',
+      ],
+    };
+  }
+
+  const roll = rollOverride ?? rollD6();
+  const ignored = Math.min(eligibleMax, roll);
+  return {
+    ...seq,
+    riledSpentInAction: true,
+    riledIgnoreRoll: roll,
+    riledIgnoredDamage: ignored,
+    summaryLines: [
+      ...seq.summaryLines,
+      `😡 消耗【激怒】投出 ${roll} (1D6)，免疫 ${ignored} 点普通伤害！`,
+    ],
+  };
+}
+
+export function applyLuckyGrotToShooting(
+  seq: ShootingResolutionState,
+  forSide: 'attacker' | 'defender',
+  actingOp: OperativeInstance,
+  attackerTeam: TeamRuntimeState,
+  defenderTeam: TeamRuntimeState,
+  defender: OperativeInstance,
+  donorDieId?: string,
+  targetDieId?: string
+): ShootingResolutionState {
+  if (!isNobzGrot(actingOp)) return seq;
+
+  const allPool = [...seq.attackDice, ...seq.defenseDice].filter(
+    (d) => d.status !== 'discarded'
+  );
+  if (allPool.length === 0) return seq;
+
+  if (forSide === 'attacker' && !seq.luckyGrotUsedAtk) {
+    const nextAtk = seq.attackDice.map((d) => ({ ...d }));
+    const target =
+      (targetDieId ? nextAtk.find((d) => d.id === targetDieId) : undefined) ??
+      nextAtk.find((d) => d.status === 'fail');
+    const donor =
+      (donorDieId ? allPool.find((d) => d.id === donorDieId) : undefined) ??
+      allPool
+        .filter((d) => !target || d.id !== target.id)
+        .sort((a, b) => b.value - a.value)[0];
+
+    if (target && donor) {
+      target.value = donor.value;
+      target.status =
+        donor.value >= seq.expectedCrit
+          ? 'crit'
+          : donor.value >= seq.expectedHit
+          ? 'normal'
+          : 'fail';
+    }
+    for (const d of nextAtk) {
+      if (d.status === 'fail') d.status = 'discarded';
+    }
+
+    const updated: ShootingResolutionState = {
+      ...seq,
+      attackDice: nextAtk,
+      luckyGrotUsedAtk: true,
+      summaryLines: [
+        ...seq.summaryLines,
+        `🍀「走运的屁精 Lucky Grot」偷换攻骰为 ${donor?.value ?? '-'}，并丢弃其余未命中骰！`,
+      ],
+    };
+    return seq.stage === 'settled'
+      ? rollDisgustinglyResilientForSequence(
+          recomputeShootingOutcome(updated, defender, attackerTeam, defenderTeam),
+          defender,
+          defenderTeam
+        )
+      : updated;
+  }
+
+  if (forSide === 'defender' && !seq.luckyGrotUsedDef && seq.stage === 'settled') {
+    const nextDef = seq.defenseDice.map((d) => ({ ...d }));
+    const target =
+      (targetDieId
+        ? nextDef.find((d) => d.id === targetDieId && d.status !== 'auto_cover' && d.status !== 'auto_cover_crit')
+        : undefined) ?? nextDef.find((d) => d.status === 'fail');
+    const donor =
+      (donorDieId ? allPool.find((d) => d.id === donorDieId) : undefined) ??
+      allPool
+        .filter((d) => !target || d.id !== target.id)
+        .sort((a, b) => b.value - a.value)[0];
+
+    if (target && donor) {
+      target.value = donor.value;
+      target.status =
+        donor.value === 6
+          ? 'crit'
+          : donor.value >= seq.expectedSave
+          ? 'normal'
+          : 'fail';
+    }
+    for (const d of nextDef) {
+      if (d.status === 'fail') d.status = 'discarded';
+    }
+
+    const updated: ShootingResolutionState = {
+      ...seq,
+      defenseDice: nextDef,
+      luckyGrotUsedDef: true,
+      summaryLines: [
+        ...seq.summaryLines,
+        `🍀「走运的屁精 Lucky Grot」偷换防骰为 ${donor?.value ?? '-'}，并丢弃其余失败骰！`,
+      ],
+    };
+    return rollDisgustinglyResilientForSequence(
+      recomputeShootingOutcome(updated, defender, attackerTeam, defenderTeam),
+      defender,
+      defenderTeam
+    );
+  }
+
+  return seq;
 }
 
 export function applyPostDefenseMitigation(
@@ -910,6 +1158,17 @@ export function createMeleePreview(
     activeTurn: 'attacker',
     attackerHp: attacker.hp,
     defenderHp: defender.hp,
+    attackerStartedWithRiled: isNonGrotNob(attacker) && (attacker.riledTokens ?? 0) > 0,
+    defenderStartedWithRiled: isNonGrotNob(defender) && (defender.riledTokens ?? 0) > 0,
+    attackerSpentRiled: false,
+    defenderSpentRiled: false,
+    attackerRiledIgnoreEnabled: false,
+    defenderRiledIgnoreEnabled: false,
+    attackerRiledStrikeArmed: false,
+    defenderRiledStrikeArmed: false,
+    duffUpActive:
+      (attackerTeam.activePloys.includes('ploy_nobz_duff_up') && isNonGrotNob(attacker)) ||
+      (defenderTeam.activePloys.includes('ploy_nobz_duff_up') && isNonGrotNob(defender)),
     log: [],
     finished: false,
     resumeAiActorId,
@@ -1096,7 +1355,7 @@ export function computeMeleeCoachAdvice(
       bestDie.status === 'crit' ||
       (!oppHasBrutal && oppOppHasNormal(oppPool));
 
-    if (oppNextDmg >= myHp && canParryOppBest) {
+    if (oppNextDmg >= myHp && canParryOppBest && !duel.duffUpActive) {
       return {
         action: 'parry',
         dieId: bestDie.id,
@@ -1117,6 +1376,7 @@ export function computeMeleeCoachAdvice(
     }
 
     if (
+      !duel.duffUpActive &&
       !oppHasBrutal &&
       myOp.template.passives.some((p) => p.id === 'storm_shield') &&
       oppPool.filter((d) => d.status === 'normal').length >= 2
@@ -1148,9 +1408,17 @@ export function resolveMeleeStep(
   attacker: OperativeInstance,
   defender: OperativeInstance,
   attackerTeam: TeamRuntimeState,
-  defenderTeam: TeamRuntimeState
+  defenderTeam: TeamRuntimeState,
+  riledRollOverride?: number
 ): MeleeDuelState {
   if (duel.finished) return duel;
+
+  if (choice === 'parry' && duel.duffUpActive) {
+    return {
+      ...duel,
+      log: [...duel.log, '💢「照脸猛揍 Duff Up」生效中：本次肉搏序列禁止格挡！'],
+    };
+  }
 
   const isAtk = duel.activeTurn === 'attacker';
   const myPool = [...(isAtk ? duel.attackerPool : duel.defenderPool)];
@@ -1171,6 +1439,12 @@ export function resolveMeleeStep(
   let nextShockByDef = duel.shockUsedByDef ?? false;
   let nextStunToDef = duel.stunAppliedToDef ?? false;
   let nextStunToAtk = duel.stunAppliedToAtk ?? false;
+  let nextAtkSpentRiled = duel.attackerSpentRiled ?? false;
+  let nextDefSpentRiled = duel.defenderSpentRiled ?? false;
+  let nextAtkIgnoreEnabled = duel.attackerRiledIgnoreEnabled ?? false;
+  let nextDefIgnoreEnabled = duel.defenderRiledIgnoreEnabled ?? false;
+  let nextAtkStrikeArmed = duel.attackerRiledStrikeArmed ?? false;
+  let nextDefStrikeArmed = duel.defenderRiledStrikeArmed ?? false;
   const newLog = [...duel.log];
 
   if (choice === 'strike') {
@@ -1202,6 +1476,31 @@ export function resolveMeleeStep(
       dmg += 1;
     }
 
+    // Official Might Makes Right: Engage non-Grot Nob removes Riled to inflict +D3 additional strike damage
+    let riledStrikeBonus = 0;
+    const myStrikeArmed = isAtk ? nextAtkStrikeArmed : nextDefStrikeArmed;
+    const myStartedRiled = isAtk ? duel.attackerStartedWithRiled : duel.defenderStartedWithRiled;
+    const mySpentRiled = isAtk ? nextAtkSpentRiled : nextDefSpentRiled;
+    if (
+      myStrikeArmed &&
+      isNonGrotNob(myOp) &&
+      myOp.order === 'engage' &&
+      myStartedRiled &&
+      !mySpentRiled
+    ) {
+      riledStrikeBonus = riledRollOverride !== undefined ? Math.min(3, Math.max(1, riledRollOverride)) : rollD3();
+      dmg += riledStrikeBonus;
+      if (isAtk) {
+        nextAtkSpentRiled = true;
+        nextAtkStrikeArmed = false;
+        nextAtkIgnoreEnabled = false;
+      } else {
+        nextDefSpentRiled = true;
+        nextDefStrikeArmed = false;
+        nextDefIgnoreEnabled = false;
+      }
+    }
+
     // Official Klobber Boss 'Ard Git: reduce melee dmg >= 3 by 1
     const ardGitCut =
       dmg >= 3 && oppOp.template.passives.some((p) => p.id === 'nob_ard_git')
@@ -1212,15 +1511,48 @@ export function resolveMeleeStep(
     const mit = applyPostDefenseMitigation(dmg, oppOp, oppTeam);
     dmg = mit.finalDmg;
 
+    // Official Might Makes Right: Engage non-Grot Nob removes Riled to ignore 1D6 non-Crit / non-Devastating damage
+    let riledIgnored = 0;
+    let riledIgnoreRollVal = 0;
+    const oppIgnoreEnabled = isAtk ? nextDefIgnoreEnabled : nextAtkIgnoreEnabled;
+    const oppStartedRiled = isAtk ? duel.defenderStartedWithRiled : duel.attackerStartedWithRiled;
+    const oppSpentRiled = isAtk ? nextDefSpentRiled : nextAtkSpentRiled;
+    if (
+      oppIgnoreEnabled &&
+      chosenDie.status === 'normal' &&
+      dmg > 0 &&
+      isNonGrotNob(oppOp) &&
+      oppOp.order === 'engage' &&
+      oppStartedRiled &&
+      !oppSpentRiled
+    ) {
+      riledIgnoreRollVal = riledRollOverride !== undefined ? Math.min(6, Math.max(1, riledRollOverride)) : rollD6();
+      riledIgnored = Math.min(dmg, riledIgnoreRollVal);
+      dmg -= riledIgnored;
+      if (isAtk) {
+        nextDefSpentRiled = true;
+        nextDefIgnoreEnabled = false;
+        nextDefStrikeArmed = false;
+      } else {
+        nextAtkSpentRiled = true;
+        nextAtkIgnoreEnabled = false;
+        nextAtkStrikeArmed = false;
+      }
+    }
+
     if (isAtk) newDefHp = Math.max(0, newDefHp - dmg);
     else newAtkHp = Math.max(0, newAtkHp - dmg);
 
     let strikeMsg = `⚔️【${myOp.template.shortName}】使用${
       chosenDie.status === 'crit' ? '暴击' : '普通'
     }骰【劈砍】，造成 ${dmg} 点伤害${
-      ardGitCut > 0 ? ' (硬汉减伤 -1)' : ''
-    }${
+      riledStrikeBonus > 0 ? ` (激怒+1D3=${riledStrikeBonus})` : ''
+    }${ardGitCut > 0 ? ' (硬汉减伤 -1)' : ''}${
       mit.mitigated > 0 ? ` (对手顽强免伤 ${mit.mitigated} 点)` : ''
+    }${
+      riledIgnored > 0
+        ? ` (😡${oppOp.template.shortName}激怒1D6=${riledIgnoreRollVal}免伤-${riledIgnored})`
+        : ''
     }！`;
 
     // KT3E Shock: first critical strike in a fight discards opponent's unresolved normal success (or crit if none)
@@ -1334,6 +1666,12 @@ export function resolveMeleeStep(
     shockUsedByDef: nextShockByDef,
     stunAppliedToDef: nextStunToDef,
     stunAppliedToAtk: nextStunToAtk,
+    attackerSpentRiled: nextAtkSpentRiled,
+    defenderSpentRiled: nextDefSpentRiled,
+    attackerRiledIgnoreEnabled: nextAtkIgnoreEnabled,
+    defenderRiledIgnoreEnabled: nextDefIgnoreEnabled,
+    attackerRiledStrikeArmed: nextAtkStrikeArmed,
+    defenderRiledStrikeArmed: nextDefStrikeArmed,
     log: newLog,
     finished,
   };
@@ -1343,6 +1681,73 @@ export function resolveMeleeStep(
     coachRecommendation: finished
       ? undefined
       : computeMeleeCoachAdvice(nextState, attacker, defender, attackerTeam, defenderTeam),
+  };
+}
+
+export function applyLuckyGrotToMelee(
+  duel: MeleeDuelState,
+  forSide: 'attacker' | 'defender',
+  actingOp: OperativeInstance,
+  hitTarget: number,
+  critTarget: number,
+  donorDieId?: string,
+  targetDieId?: string
+): MeleeDuelState {
+  if (!isNobzGrot(actingOp)) return duel;
+  const allPool = [...duel.attackerRawRolls, ...duel.defenderRawRolls].filter(
+    (d) => d.status !== 'discarded'
+  );
+  if (allPool.length === 0) return duel;
+
+  const isAtk = forSide === 'attacker';
+  if ((isAtk && duel.luckyGrotUsedAtk) || (!isAtk && duel.luckyGrotUsedDef)) {
+    return duel;
+  }
+
+  const raw = (isAtk ? duel.attackerRawRolls : duel.defenderRawRolls).map((d) => ({ ...d }));
+  const target =
+    (targetDieId ? raw.find((d) => d.id === targetDieId) : undefined) ??
+    raw.find((d) => d.status === 'fail');
+  const donor =
+    (donorDieId ? allPool.find((d) => d.id === donorDieId) : undefined) ??
+    allPool
+      .filter((d) => !target || d.id !== target.id)
+      .sort((a, b) => b.value - a.value)[0];
+
+  if (target && donor) {
+    target.value = donor.value;
+    target.status =
+      donor.value >= critTarget ? 'crit' : donor.value >= hitTarget ? 'normal' : 'fail';
+  }
+  for (const d of raw) {
+    if (d.status === 'fail') d.status = 'discarded';
+  }
+
+  const nextPool = raw
+    .filter((d) => d.status === 'crit' || d.status === 'normal')
+    .sort((a, b) => (a.status === 'crit' && b.status !== 'crit' ? -1 : 1));
+
+  const nextAtkPool = isAtk ? nextPool : duel.attackerPool;
+  const nextDefPool = isAtk ? duel.defenderPool : nextPool;
+  const finished =
+    duel.stage === 'duel' && nextAtkPool.length === 0 && nextDefPool.length === 0;
+  const nextTurn =
+    nextAtkPool.length > 0 ? 'attacker' : nextDefPool.length > 0 ? 'defender' : duel.activeTurn;
+
+  return {
+    ...duel,
+    attackerRawRolls: isAtk ? raw : duel.attackerRawRolls,
+    defenderRawRolls: isAtk ? duel.defenderRawRolls : raw,
+    attackerPool: nextAtkPool,
+    defenderPool: nextDefPool,
+    luckyGrotUsedAtk: isAtk ? true : duel.luckyGrotUsedAtk,
+    luckyGrotUsedDef: isAtk ? duel.luckyGrotUsedDef : true,
+    activeTurn: nextTurn,
+    finished,
+    log: [
+      ...duel.log,
+      `🍀「走运的屁精 Lucky Grot」偷换近战骰为 ${donor?.value ?? '-'}，并丢弃其余未命中骰！`,
+    ],
   };
 }
 
@@ -1367,12 +1772,50 @@ export function autoCompleteMeleeDuel(
     const die = pool.find((d) => d.id === dieId) || pool[0];
     if (
       action === 'parry' &&
-      (oppPool.length === 0 ||
+      (cur.duffUpActive ||
+        oppPool.length === 0 ||
         (die.status === 'normal' &&
           (oppWeapon.rules.includes('brutal') || !oppPool.some((od) => od.status === 'normal'))))
     ) {
       action = 'strike';
     }
+
+    // Smart Riled auto-decisions during autoComplete
+    const isAtk = cur.activeTurn === 'attacker';
+    const myOp = isAtk ? attacker : defender;
+    const oppOp = isAtk ? defender : attacker;
+    const myWeapon = isAtk ? cur.attackerWeapon : cur.defenderWeapon;
+    const oppHp = isAtk ? cur.defenderHp : cur.attackerHp;
+    const baseStrike = die.status === 'crit' ? myWeapon.dmgCrit : myWeapon.dmgNormal;
+    if (
+      action === 'strike' &&
+      isNonGrotNob(myOp) &&
+      myOp.order === 'engage' &&
+      (isAtk ? cur.attackerStartedWithRiled && !cur.attackerSpentRiled : cur.defenderStartedWithRiled && !cur.defenderSpentRiled) &&
+      oppHp > baseStrike &&
+      oppHp <= baseStrike + 3
+    ) {
+      cur = {
+        ...cur,
+        attackerRiledStrikeArmed: isAtk ? true : cur.attackerRiledStrikeArmed,
+        defenderRiledStrikeArmed: isAtk ? cur.defenderRiledStrikeArmed : true,
+      };
+    }
+    if (
+      action === 'strike' &&
+      die.status === 'normal' &&
+      isNonGrotNob(oppOp) &&
+      oppOp.order === 'engage' &&
+      (isAtk ? cur.defenderStartedWithRiled && !cur.defenderSpentRiled : cur.attackerStartedWithRiled && !cur.attackerSpentRiled) &&
+      baseStrike >= 4
+    ) {
+      cur = {
+        ...cur,
+        attackerRiledIgnoreEnabled: isAtk ? cur.attackerRiledIgnoreEnabled : true,
+        defenderRiledIgnoreEnabled: isAtk ? true : cur.defenderRiledIgnoreEnabled,
+      };
+    }
+
     cur = resolveMeleeStep(cur, die.id, action, attacker, defender, attackerTeam, defenderTeam);
   }
   return cur;
