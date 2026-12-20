@@ -151,13 +151,95 @@ export function serializeBoardForLlm(state: GameState) {
 }
 
 /**
+ * Returns true for OpenAI reasoning / GPT-5 / o-series models that reject
+ * legacy `max_tokens` (and often custom `temperature` values).
+ */
+export function usesCompletionTokensParam(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  const base = m.includes('/') ? m.split('/').pop()! : m;
+  return /^(o1|o3|o4|gpt-5)(-|$|\.)/.test(base);
+}
+
+/**
+ * Sends a Chat Completions request with automatic compatibility handling for
+ * both legacy (`max_tokens` + `temperature`) and newer (`max_completion_tokens`,
+ * default temperature) OpenAI-compatible endpoints.
+ */
+async function postChatCompletionWithCompat(
+  endpoint: string,
+  headers: Record<string, string>,
+  model: string,
+  messages: Array<{ role: 'system' | 'user'; content: string }>,
+  opts: { legacyMaxTokens: number; completionMaxTokens: number; temperature: number },
+  signal: AbortSignal
+): Promise<Response> {
+  let useCompletionTokens = usesCompletionTokensParam(model);
+  let omitTemperature = useCompletionTokens;
+
+  const makeBody = () => {
+    const body: Record<string, unknown> = {
+      model,
+      messages,
+    };
+    if (!omitTemperature) {
+      body.temperature = opts.temperature;
+    }
+    if (useCompletionTokens) {
+      body.max_completion_tokens = opts.completionMaxTokens;
+    } else {
+      body.max_tokens = opts.legacyMaxTokens;
+    }
+    return JSON.stringify(body);
+  };
+
+  let res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    signal,
+    body: makeBody(),
+  });
+
+  // Up to 2 automatic retries for unknown-model providers that reject max_tokens or temperature
+  for (let attempt = 0; attempt < 2 && res.status === 400; attempt++) {
+    let errText = '';
+    try {
+      const cloned = res.clone();
+      const errJson = (await cloned.json()) as { error?: { message?: string } };
+      errText = errJson.error?.message ?? '';
+    } catch {
+      break;
+    }
+    const lower = errText.toLowerCase();
+    let changed = false;
+    if (lower.includes('max_completion_tokens') && !useCompletionTokens) {
+      useCompletionTokens = true;
+      changed = true;
+    }
+    if (lower.includes('temperature') && !omitTemperature) {
+      omitTemperature = true;
+      changed = true;
+    }
+    if (!changed) break;
+
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal,
+      body: makeBody(),
+    });
+  }
+
+  return res;
+}
+
+/**
  * Calls an OpenAI-compatible LLM endpoint to pick the next tactical move for the red AI side.
  * Returns null on timeout/error/missing config so callers fall back seamlessly to the built-in AI.
  */
 export async function requestLlmTacticalDecision(
   state: GameState,
   config: LlmAiConfig,
-  timeoutMs = 8000
+  timeoutMs = 12000
 ): Promise<LlmAiDecision | null> {
   if (!config.enabled || !config.baseUrl.trim() || !config.model.trim()) {
     return null;
@@ -184,20 +266,21 @@ export async function requestLlmTacticalDecision(
       headers.Authorization = `Bearer ${config.apiKey.trim()}`;
     }
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
+    const res = await postChatCompletionWithCompat(
+      endpoint,
       headers,
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: config.model.trim(),
+      config.model.trim(),
+      [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: JSON.stringify(snapshot) },
+      ],
+      {
+        legacyMaxTokens: 180,
+        completionMaxTokens: 1024,
         temperature: 0.35,
-        max_tokens: 180,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: JSON.stringify(snapshot) },
-        ],
-      }),
-    });
+      },
+      controller.signal
+    );
 
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -263,7 +346,7 @@ export interface LlmConnectionTestResult {
  */
 export async function testLlmConnection(
   config: LlmAiConfig,
-  timeoutMs = 10000
+  timeoutMs = 15000
 ): Promise<LlmConnectionTestResult> {
   const baseUrl = config.baseUrl.trim().replace(/\/+$/, '');
   const model = config.model.trim();
@@ -287,17 +370,18 @@ export async function testLlmConnection(
     if (config.apiKey.trim()) {
       headers.Authorization = `Bearer ${config.apiKey.trim()}`;
     }
-    const res = await fetch(endpoint, {
-      method: 'POST',
+    const res = await postChatCompletionWithCompat(
+      endpoint,
       headers,
-      signal: controller.signal,
-      body: JSON.stringify({
-        model,
+      model,
+      [{ role: 'user', content: '请只回复 OK' }],
+      {
+        legacyMaxTokens: 16,
+        completionMaxTokens: 256,
         temperature: 0,
-        max_tokens: 16,
-        messages: [{ role: 'user', content: '请只回复 OK' }],
-      }),
-    });
+      },
+      controller.signal
+    );
     const latencyMs = Math.round(performance.now() - startedAt);
     if (!res.ok) {
       let detail = '';

@@ -244,4 +244,56 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
     expect(marksman.apl).toBe(2);
     expect(marksman.save).toBe(5);
   });
+
+  it('auto-switches from max_tokens to max_completion_tokens and omits temperature on newer/reasoning models', async () => {
+    const { testLlmConnection, usesCompletionTokensParam } = await import('../engine/llmAi');
+    expect(usesCompletionTokensParam('gpt-5-mini')).toBe(true);
+    expect(usesCompletionTokensParam('openai/o3-mini')).toBe(true);
+    expect(usesCompletionTokensParam('o4-mini')).toBe(true);
+    expect(usesCompletionTokensParam('gpt-4o-mini')).toBe(false);
+    expect(usesCompletionTokensParam('deepseek-chat')).toBe(false);
+
+    const origFetch = globalThis.fetch;
+    const seenBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      seenBodies.push(body);
+      if ('max_tokens' in body) {
+        return new Response(
+          JSON.stringify({
+            error: { message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if ('temperature' in body) {
+        return new Response(
+          JSON.stringify({
+            error: { message: "Unsupported value: 'temperature' does not support 0 with this model." },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: 'OK' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const res = await testLlmConnection({
+        enabled: true,
+        baseUrl: 'https://api.example.com/v1',
+        model: 'custom-reasoning-model',
+        apiKey: 'test-key',
+      });
+      expect(res.ok).toBe(true);
+      expect(seenBodies.length).toBe(3);
+      expect('max_completion_tokens' in seenBodies[2]).toBe(true);
+      expect('max_tokens' in seenBodies[2]).toBe(false);
+      expect('temperature' in seenBodies[2]).toBe(false);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });
