@@ -206,12 +206,19 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
     seqState = performObjectiveMissionAction(seqState, dakka.uid, 'C');
     expect(seqState.player.score.critVp).toBe(5);
 
-    // Verify end-of-TP advances LotD Pyromortis to level 2 & APL 3 cleanly
+    // Verify end-of-TP advances LotD Pyromortis to level 2 (+1 for Sergeant lotd_grasp => 3) & APL 3 cleanly
     const nextTpState = scoreEndOfTurningPointAndAdvance(seqState);
     expect(nextTpState.turningPoint).toBe(2);
-    const enemySgt = nextTpState.operatives.find((o) => o.side === 'enemy' && !o.inReserve)!;
-    expect(enemySgt.pyromortisBoost).toBe(2);
+    const enemySgt = nextTpState.operatives.find(
+      (o) => o.side === 'enemy' && o.template.templateId === 'lotd_sergeant'
+    )!;
+    const enemyAncient = nextTpState.operatives.find(
+      (o) => o.side === 'enemy' && o.template.templateId !== 'lotd_sergeant' && !o.inReserve
+    )!;
+    expect(enemySgt.pyromortisBoost).toBe(3);
     expect(enemySgt.ap).toBe(3);
+    expect(enemyAncient.pyromortisBoost).toBe(2);
+    expect(enemyAncient.ap).toBe(3);
   });
 
   it('verifies calibrated official KT3E stats across LotD, Wolf Scouts, AoD, Kommandos, and pure Pathfinders', () => {

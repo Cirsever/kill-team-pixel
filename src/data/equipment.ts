@@ -239,10 +239,13 @@ export function getUniqueActionRichMeta(ua: UniqueActionDef): UniqueActionRichMe
     case 'aoe_attack': {
       const isDynamite = ua.id === 'ua_ork_dynamite';
       const isStun = ua.id === 'ua_ork_stun_grenade';
+      const isSkavSquig = ua.id === 'ua_nobz_skav_squig';
       const isKrak = ua.id.includes('krak');
-      const icon = isDynamite ? '🧨' : isStun ? '💥' : '💣';
+      const icon = isDynamite ? '🧨' : isSkavSquig ? '🦷' : isStun ? '💥' : '💣';
       const dmgHint = isDynamite
         ? '造成 5~8 点重型毁灭爆破伤害'
+        : isSkavSquig
+        ? '投 D6 > 目标 APL 则震慑削减 -1 APL（无伤害）'
         : isStun
         ? '造成 2~4 点震荡伤并削减 -1 点行动点 (APL)'
         : isKrak
@@ -256,7 +259,7 @@ export function getUniqueActionRichMeta(ua: UniqueActionDef): UniqueActionRichMe
         aoeRadiusInches: 2.4,
         targetType: 'ground',
         shortBadge: `${icon}${ua.name}`,
-        aimPrompt: `点击周围 ${ua.range ?? 6}" 圈内位置投掷【${ua.name}】：对 2.4" 范围内所有敌军${dmgHint}！`,
+        aimPrompt: `点击周围 ${ua.range ?? 6}" 圈内位置施放【${ua.name}】：对 2.4" 范围内所有敌军${dmgHint}！`,
       };
     }
     case 'squig_boom':

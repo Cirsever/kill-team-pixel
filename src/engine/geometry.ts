@@ -368,7 +368,14 @@ function segmentClearForMove(
       isFallBack ? getEnemiesInControlRange(mover, allOperatives).map((e) => e.uid) : []
     );
     for (const other of allOperatives) {
-      if (other.hp <= 0 || other.side === mover.side) continue;
+      if (
+        other.hp <= 0 ||
+        other.inReserve ||
+        other.side === mover.side ||
+        !areOperativesOnSameFloor(mover, other)
+      ) {
+        continue;
+      }
       // During Fall Back, allowed to leave initially engaged enemies' 1" control range!
       if (initiallyEngagedIds.has(other.uid)) continue;
 
@@ -520,6 +527,15 @@ export function applySoftTacticalSnap(
   return { x, y };
 }
 
+export function getEffectiveMoveStat(
+  mover: OperativeInstance,
+  ignoreInjuredPenalty = false
+): number {
+  const isLotd = mover.template.sprite.startsWith('lotd_');
+  const injured = mover.hp < mover.maxHp / 2 && !isLotd && !ignoreInjuredPenalty;
+  return injured ? Math.max(1, mover.template.move - 2) : mover.template.move;
+}
+
 export function computeFreeMovePreview(
   mover: OperativeInstance,
   rawDestX: number,
@@ -530,7 +546,8 @@ export function computeFreeMovePreview(
   zoneTokens: BattlefieldZoneToken[],
   extraMoveInches = 0,
   teamEquipment: EquipmentId[] = [],
-  desiredFloor: FloorLevel = 2
+  desiredFloor: FloorLevel = 2,
+  ignoreInjuredPenalty = false
 ): MovePreview {
   let destX = rawDestX;
   let destY = rawDestY;
@@ -573,14 +590,15 @@ export function computeFreeMovePreview(
       : destBuilding.floor1Name || `${destBuilding.name} (1F)`
     : undefined;
 
-  // KT3E Counteract move cap is 2.0"!
+  // KT3E Counteract move cap is 2.0"! Injured (<50% HP) reduces Move by -2" (not Dash).
+  const effMove = getEffectiveMoveStat(mover, ignoreInjuredPenalty);
   const maxInches = mover.isCounteracting
     ? 2.0
     : mode === 'dash'
     ? 3 + extraMoveInches
     : mode === 'charge'
-    ? mover.template.move + 2 + extraMoveInches
-    : mover.template.move + extraMoveInches;
+    ? effMove + 2 + extraMoveInches
+    : effMove + extraMoveInches;
 
   const inStormAtStart = isPointInStorm(mover.x, mover.y, mover.side, zoneTokens);
   const inStormAtDest = isPointInStorm(destX, destY, mover.side, zoneTokens);
@@ -773,6 +791,26 @@ export function computeFreeMovePreview(
     Boolean(mover.personalGearIds?.includes('adm_sicarian_greaves'));
   const hasOptimisedGait = mover.template.passives.some((p) => p.id === 'optimised_gait');
 
+  if (mode === 'dash' && startFloor === 1 && destElevation === 2 && Boolean(destBuilding)) {
+    return {
+      valid: false,
+      destX,
+      destY,
+      destElevation,
+      isTwoStoryBuildingAtDest: Boolean(destBuilding),
+      buildingNameAtDest,
+      waypoints: path,
+      totalInches: Math.round(horizontalDist * 10) / 10,
+      climbPenaltyInches: 0,
+      maxInches,
+      inCoverFromEnemies: 0,
+      onVantage: endOnVantage,
+      inStorm: inStormAtDest,
+      contestedObjectives: [],
+      reasonIfInvalid: '桌面规则：【冲刺 Dash】禁止攀爬二层制高点（请改用【移动 Move】）！',
+    };
+  }
+
   let climbPenalty = 0;
   if (!hasClimbingGear) {
     // Climbing from 1F up to 2F Vantage costs +1.5" vertical distance; entering 1F costs 0"!
@@ -900,7 +938,8 @@ export function evaluateShootingTarget(
   weapon: WeaponProfile,
   killzone: KillzoneMap,
   allOperatives: OperativeInstance[],
-  zoneTokens: BattlefieldZoneToken[]
+  zoneTokens: BattlefieldZoneToken[],
+  options?: { ignoreConcealCoverRestriction?: boolean; ignoreHeavyMoveLimit?: boolean }
 ): TargetingPreview {
   const distanceInches = Math.round(edgeDistance(shooter, target) * 10) / 10;
 
@@ -919,6 +958,7 @@ export function evaluateShootingTarget(
   }
 
   if (
+    !options?.ignoreHeavyMoveLimit &&
     weapon.rules.includes('heavy_dash') &&
     (shooter.hasMovedThisActivation || shooter.hasChargedThisTurn)
   ) {
@@ -952,8 +992,10 @@ export function evaluateShootingTarget(
   const alliesEngagingTarget = allOperatives.filter(
     (op) =>
       op.hp > 0 &&
+      !op.inReserve &&
       op.side === shooter.side &&
       op.uid !== shooter.uid &&
+      areOperativesOnSameFloor(op, target) &&
       edgeDistance(op, target) <= 1.05
   );
   if (alliesEngagingTarget.length > 0) {
@@ -970,7 +1012,7 @@ export function evaluateShootingTarget(
     };
   }
 
-  if (weapon.range !== undefined && distanceInches > weapon.range + 0.05) {
+  if (!options?.ignoreConcealCoverRestriction && weapon.range !== undefined && distanceInches > weapon.range + 0.05) {
     return {
       valid: false,
       distanceInches,
@@ -1045,7 +1087,13 @@ export function evaluateShootingTarget(
     target.template.templateId === 'nob_bomb_grot' ||
     target.template.templateId === 'nob_gun_grot' ||
     target.template.templateId === 'nob_knife_grot';
-  if (isGrot && target.order === 'conceal' && inCover && distanceInches > 2.05) {
+  if (
+    !options?.ignoreConcealCoverRestriction &&
+    isGrot &&
+    target.order === 'conceal' &&
+    inCover &&
+    distanceInches > 2.05
+  ) {
     return {
       valid: false,
       distanceInches,
@@ -1067,10 +1115,13 @@ export function evaluateShootingTarget(
 
   const seekLight = weapon.rules.includes('seek_light');
   let vantageBreaksConceal = false;
+  let vantageRevealedConceal = false;
 
-  if (target.order === 'conceal' && inCover) {
+  if (!options?.ignoreConcealCoverRestriction && target.order === 'conceal' && inCover) {
     if (coverType === 'light' && (vantageAdvantage || seekLight)) {
       vantageBreaksConceal = true;
+      // KT3E Vantage vs Seek Light distinction: Vantage grants defender 1 Crit OR 2 Normal cover saves!
+      vantageRevealedConceal = vantageAdvantage && !seekLight;
     } else {
       return {
         valid: false,
@@ -1092,7 +1143,7 @@ export function evaluateShootingTarget(
     }
   }
 
-  // Obscuring (Heavy >2", Steam Vent, Smoke Grenade Token, Stealth Field, Storm Shroud)
+  // Obscuring (KT3E: Heavy >1" from both shooter & target, Steam Vent, Smoke Grenade Token, Stealth Field, Storm Shroud)
   let obscured = false;
   if (!target.omnispexScanned) {
     if (
@@ -1164,7 +1215,7 @@ export function evaluateShootingTarget(
           const dTarget =
             pointToRectDist(target.x, target.y, t.x, t.y, t.width, t.height) -
             getBaseRadiusInches(target.template.baseSize);
-          if (dShooter > 1.0 && dTarget > 2.0) {
+          if (dShooter > 1.0 && dTarget > 1.0) {
             obscured = true;
           }
         }
@@ -1174,14 +1225,21 @@ export function evaluateShootingTarget(
 
   if (target.markerlights >= 2 || weapon.rules.includes('saturate')) {
     inCover = false;
+    vantageRevealedConceal = false;
   }
 
   const vantageBonus = vantageAdvantage && target.order === 'engage';
 
   const tips: string[] = [];
-  if (vantageBreaksConceal) tips.push('🏔️ 制高点/探寻破除轻掩体隐蔽！');
+  if (vantageRevealedConceal) {
+    tips.push('🏔️ 制高点破隐：可锁定目标（对手掩体防骰升格为 1 暴击或 2 普通）');
+  } else if (vantageBreaksConceal) {
+    tips.push('👁️ 探寻轻掩体破隐！');
+  }
   if (vantageBonus) tips.push('🏔️ 制高点俯射：自动获得「精准 1」(保底1命中)！');
-  if (inCover) tips.push(`🛡️ 目标享【${coverType === 'heavy' ? '重' : '轻'}掩体】：保底自动成功 1 颗防骰`);
+  if (inCover && !vantageRevealedConceal) {
+    tips.push(`🛡️ 目标享【${coverType === 'heavy' ? '重' : '轻'}掩体】：保底自动成功 1 颗防骰`);
+  }
   if (obscured) tips.push('🌫️ 视线受【遮蔽】：攻击无法暴击且丢弃 1 颗命中骰');
   if (target.markerlights > 0) tips.push(`🎯 标记光束 (${target.markerlights}层) 加成生效`);
   if (tips.length === 0) tips.push('✅ 无遮挡清晰射界，全火力倾泻！');
@@ -1202,6 +1260,7 @@ export function evaluateShootingTarget(
     obscured,
     vantageBonus,
     vantageBreaksConceal,
+    vantageRevealedConceal,
     bunkerProtected,
     coachTip: tips.join(' · '),
   };

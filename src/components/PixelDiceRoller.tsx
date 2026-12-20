@@ -123,7 +123,10 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     dice.forEach((d, idx) => {
       // Auto-cover dice are already locked on the board immediately
-      const delay = d.status === 'auto_cover' ? 40 : 420 + idx * 105;
+      const delay =
+        d.status === 'auto_cover' || d.status === 'auto_cover_crit'
+          ? 40
+          : 420 + idx * 105;
       const t = setTimeout(() => {
         setLandedCount((prev) => Math.max(prev, idx + 1));
         if (idx === dice.length - 1 && onAnimationComplete) {
@@ -174,11 +177,15 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
     <div className="px-dice-tray-row">
       {dice.map((d, idx) => {
         const isStillTumbling =
-          (idx >= landedCount && d.status !== 'auto_cover') ||
+          (idx >= landedCount &&
+            d.status !== 'auto_cover' &&
+            d.status !== 'auto_cover_crit') ||
           rerollingDieId === d.id;
 
         const variant =
           d.status === 'crit'
+            ? 'crit'
+            : d.status === 'auto_cover_crit'
             ? 'crit'
             : d.status === 'auto_cover'
             ? 'cover'
@@ -191,6 +198,8 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
         const caption =
           d.status === 'crit'
             ? `💥${d.value} 暴击`
+            : d.status === 'auto_cover_crit'
+            ? '🛡️暴击掩体'
             : d.status === 'auto_cover'
             ? '🛡️掩体保底'
             : d.status === 'normal'

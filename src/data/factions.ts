@@ -2981,7 +2981,6 @@ export const ROSTER_LEGION_OF_DAMNED: RosterDefinition = {
       primaryColor: '#232028',
       secondaryColor: '#e6dcc5',
       trimColor: '#ff6b24',
-      doubleShootOrFight: true,
       weapons: [
         {
           id: 'lotd_sgt_bp',
@@ -3245,7 +3244,6 @@ export const ROSTER_LEGION_OF_DAMNED: RosterDefinition = {
       primaryColor: '#232028',
       secondaryColor: '#e6dcc5',
       trimColor: '#ff6b24',
-      doubleShootOrFight: true,
       weapons: [
         {
           id: 'lotd_sp1_bolt',
@@ -3289,7 +3287,6 @@ export const ROSTER_LEGION_OF_DAMNED: RosterDefinition = {
       primaryColor: '#232028',
       secondaryColor: '#e6dcc5',
       trimColor: '#ff6b24',
-      doubleShootOrFight: true,
       weapons: [
         {
           id: 'lotd_sp2_bp',
@@ -3333,7 +3330,6 @@ export const ROSTER_LEGION_OF_DAMNED: RosterDefinition = {
       primaryColor: '#232028',
       secondaryColor: '#e6dcc5',
       trimColor: '#ff6b24',
-      doubleShootOrFight: true,
       weapons: [
         {
           id: 'lotd_sp3_bolt',

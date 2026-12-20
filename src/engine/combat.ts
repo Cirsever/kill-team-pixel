@@ -33,6 +33,7 @@ export function inspectWeaponPoolExpectation(
   hitTarget: number;
   critTarget: number;
   hasAccurate: boolean;
+  accurateCount: number;
   modifiers: string[];
 } {
   const modifiers: string[] = [];
@@ -77,8 +78,10 @@ export function inspectWeaponPoolExpectation(
   }
 
   let hitTarget = weapon.hit;
+  const isLotdAttacker = attacker.template.sprite.startsWith('lotd_');
   if (
     attacker.hp < attacker.maxHp / 2 &&
+    !isLotdAttacker &&
     !attackerTeam.activePloys.includes('ploy_and_they_shall_know')
   ) {
     hitTarget = Math.min(6, hitTarget + 1);
@@ -105,16 +108,35 @@ export function inspectWeaponPoolExpectation(
   }
 
   if (weapon.type === 'melee') {
-    const supporters = allOperatives.filter(
-      (ally) =>
-        ally.hp > 0 &&
-        ally.side === attacker.side &&
-        ally.uid !== attacker.uid &&
-        edgeDistance(ally, defender) <= 1.05
-    );
+    const defFloor = defender.elevation ?? 1;
+    const supporters = allOperatives.filter((ally) => {
+      if (
+        ally.hp <= 0 ||
+        ally.inReserve ||
+        ally.side !== attacker.side ||
+        ally.uid === attacker.uid ||
+        (ally.elevation ?? 1) !== defFloor ||
+        edgeDistance(ally, defender) > 1.05
+      ) {
+        return false;
+      }
+      // KT3E Combat Support: ally must NOT be within control range of another enemy operative
+      const lockedByOtherEnemy = allOperatives.some(
+        (otherEnemy) =>
+          otherEnemy.hp > 0 &&
+          !otherEnemy.inReserve &&
+          otherEnemy.side !== attacker.side &&
+          otherEnemy.uid !== defender.uid &&
+          (otherEnemy.elevation ?? 1) === (ally.elevation ?? 1) &&
+          edgeDistance(ally, otherEnemy) <= 1.05
+      );
+      return !lockedByOtherEnemy;
+    });
     if (supporters.length > 0) {
-      hitTarget = Math.max(2, hitTarget - 1);
-      modifiers.push(`🐺 近战夹击支援 (${supporters.length}名友军)：命中强化至 ${hitTarget}+`);
+      hitTarget = Math.max(2, hitTarget - supporters.length);
+      modifiers.push(
+        `🐺 近战夹击支援 (${supporters.length}名友军)：命中强化至 ${hitTarget}+`
+      );
     }
   }
 
@@ -158,17 +180,22 @@ export function inspectWeaponPoolExpectation(
     modifiers.push('❄️ 元素风暴寒霜淬刃：近战暴击强化为 5+');
   }
 
-  const hasAccurate =
-    weapon.rules.includes('accurate_1') || Boolean(targeting?.vantageBonus);
-  if (hasAccurate) {
-    modifiers.push('🎯 精准 1 / 制高点俯射：1 颗攻击骰直接保底普通成功（少投1颗）');
+  const accurateCount = Math.min(
+    2,
+    (weapon.rules.includes('accurate_1') ? 1 : 0) + (targeting?.vantageBonus ? 1 : 0)
+  );
+  const hasAccurate = accurateCount > 0;
+  if (accurateCount > 0) {
+    modifiers.push(
+      `🎯 精准 ${accurateCount}（武器/高台俯射）：${accurateCount} 颗攻击骰直接保底普通成功（少投${accurateCount}颗）`
+    );
   }
 
   if (weapon.type === 'ranged' && targeting?.obscured) {
     modifiers.push('🌫️ 目标受【遮蔽 Obscured】：暴击将降为普通命中，并丢弃 1 颗成功骰');
   }
 
-  return { numAttacks, hitTarget, critTarget, hasAccurate, modifiers };
+  return { numAttacks, hitTarget, critTarget, hasAccurate, accurateCount, modifiers };
 }
 
 export function rollWeaponAttackPool(
@@ -196,7 +223,7 @@ export function rollWeaponAttackPool(
 
   const dice: RolledDie[] = [];
   for (let i = 0; i < exp.numAttacks; i++) {
-    if (i === 0 && exp.hasAccurate) {
+    if (i < exp.accurateCount) {
       dice.push({
         id: nextDieId(),
         value: exp.hitTarget,
@@ -260,6 +287,10 @@ export function rollWeaponAttackPool(
     }
   }
 
+  const defenderArmouredUp = defender.template.passives.some(
+    (p) => p.id === 'nob_armoured_up'
+  );
+
   const hasSevere =
     weapon.rules.includes('severe') ||
     (weapon.type === 'ranged' && attackerTeam.activePloys.includes('ploy_martial_protocol')) ||
@@ -271,7 +302,7 @@ export function rollWeaponAttackPool(
 
   if (
     hasSevere &&
-    !defender.template.passives.some((p) => p.id === 'nob_armoured_up') &&
+    !defenderArmouredUp &&
     !dice.some((d) => d.status === 'crit')
   ) {
     const normalDie = dice.find((d) => d.status === 'normal');
@@ -282,6 +313,7 @@ export function rollWeaponAttackPool(
   }
 
   if (
+    !defenderArmouredUp &&
     (attackerTeam.selectedSubOptionId === 'plague_decay' ||
       attackerTeam.selectedSubOptionId === 'lotd_vengeance' ||
       (weapon.type === 'ranged' && attackerTeam.activePloys.includes('ploy_nobz_dakka'))) &&
@@ -296,6 +328,7 @@ export function rollWeaponAttackPool(
   }
 
   if (
+    !defenderArmouredUp &&
     weapon.type === 'melee' &&
     attackerTeam.activePloys.includes('ploy_waaagh') &&
     dice.filter((d) => d.status === 'normal').length >= 2
@@ -311,7 +344,7 @@ export function rollWeaponAttackPool(
     weapon.rules.includes('rending') ||
     attackerTeam.activePloys.includes('ploy_virulent_blessing');
 
-  if (hasRending && dice.some((d) => d.status === 'crit')) {
+  if (!defenderArmouredUp && hasRending && dice.some((d) => d.status === 'crit')) {
     const normalDie = dice.find((d) => d.status === 'normal');
     if (normalDie) {
       normalDie.status = 'crit';
@@ -332,7 +365,7 @@ export function rollWeaponAttackPool(
   return { dice, notes };
 }
 
-function computeDefenseParams(
+export function computeDefenseParams(
   defender: OperativeInstance,
   weapon: WeaponProfile,
   targeting: TargetingPreview,
@@ -344,6 +377,7 @@ function computeDefenseParams(
   effectiveSave: number;
   piercingApplied: number;
   autoCoverCount: number;
+  autoCoverCrit: boolean;
   defNotes: string[];
 } {
   const defNotes: string[] = [];
@@ -370,16 +404,21 @@ function computeDefenseParams(
     );
   }
 
-  const useInvuln =
-    defender.template.invulnSave !== undefined &&
-    (piercing > 0 || defender.template.invulnSave < defender.template.save);
+  const armorSave =
+    defenderTeam.activePloys.includes('ploy_take_cover') && targeting.inCover
+      ? Math.min(defender.template.save, 4)
+      : defender.template.save;
 
-  const effectiveSave = useInvuln
-    ? defender.template.invulnSave!
-    : defenderTeam.activePloys.includes('ploy_take_cover') && targeting.inCover
-    ? Math.min(defender.template.save, 4)
-    : defender.template.save;
+  // Choose Invulnerable Save only when its expected successful saves exceed normal armor!
+  let useInvuln = false;
+  if (defender.template.invulnSave !== undefined) {
+    const armorDice = Math.max(0, 3 - piercing);
+    const armorExp = armorDice * ((7 - armorSave) / 6);
+    const invulnExp = 3 * ((7 - defender.template.invulnSave) / 6);
+    useInvuln = invulnExp > armorExp;
+  }
 
+  const effectiveSave = useInvuln ? defender.template.invulnSave! : armorSave;
   const numDefDice = useInvuln ? 3 : Math.max(0, 3 - piercing);
   const piercingApplied = useInvuln ? 0 : piercing;
 
@@ -389,14 +428,27 @@ function computeDefenseParams(
     defNotes.push(`⚡ 穿甲 ${piercingApplied}：防御方少投 ${piercingApplied} 颗护甲骰`);
   }
 
-  const autoCoverCount = targeting.inCover
-    ? defender.template.passives.some((p) => p.id === 'camo_cloak')
-      ? Math.min(numDefDice, 2)
-      : Math.min(numDefDice, 1)
-    : 0;
-
-  if (autoCoverCount > 0) {
-    defNotes.push(`🛡️ 掩体保护：保底自动成功 ${autoCoverCount} 颗防御骰`);
+  let autoCoverCount = 0;
+  let autoCoverCrit = false;
+  if (targeting.inCover && numDefDice > 0) {
+    if (targeting.vantageRevealedConceal) {
+      // KT3E Vantage vs Conceal+Light: retain 1 Critical cover save OR 2 Normal cover saves
+      if (numDefDice >= 2 && !(hasAttackCrit && effectiveSave >= 5)) {
+        autoCoverCount = Math.min(numDefDice, 2);
+        defNotes.push('🏔️ 高台破隐补偿：防御方自动保留 2 颗普通掩体防骰！');
+      } else {
+        autoCoverCount = 1;
+        autoCoverCrit = true;
+        defNotes.push('🏔️ 高台破隐补偿：防御方自动保留 1 颗【暴击】掩体防骰！');
+      }
+    } else {
+      autoCoverCount = defender.template.passives.some((p) => p.id === 'camo_cloak')
+        ? Math.min(numDefDice, 2)
+        : Math.min(numDefDice, 1);
+      if (autoCoverCount > 0) {
+        defNotes.push(`🛡️ 掩体保护：保底自动成功 ${autoCoverCount} 颗防御骰`);
+      }
+    }
   }
 
   if (defender.template.passives.some((p) => p.id === 'disgustingly_resilient')) {
@@ -408,6 +460,7 @@ function computeDefenseParams(
     effectiveSave,
     piercingApplied,
     autoCoverCount,
+    autoCoverCrit,
     defNotes,
   };
 }
@@ -457,6 +510,7 @@ export function createShootingPreview(
     expectedDefenseDice: defExp.numDefDice,
     expectedSave: defExp.effectiveSave,
     expectedAutoCover: defExp.autoCoverCount,
+    expectedAutoCoverCrit: defExp.autoCoverCrit,
     previewModifiers: [...atkExp.modifiers, ...defExp.defNotes],
     attackDice: [],
     defenseDice: [],
@@ -512,6 +566,7 @@ export function executeShootingAttackRoll(
     expectedDefenseDice: defParams.numDefDice,
     expectedSave: defParams.effectiveSave,
     expectedAutoCover: defParams.autoCoverCount,
+    expectedAutoCoverCrit: defParams.autoCoverCrit,
     piercingApplied: defParams.piercingApplied,
     summaryLines: [...notes, ...defParams.defNotes],
   };
@@ -540,8 +595,8 @@ export function executeShootingDefenseRoll(
     if (i < defParams.autoCoverCount) {
       defenseDice.push({
         id: nextDieId(),
-        value: defParams.effectiveSave,
-        status: 'auto_cover',
+        value: defParams.autoCoverCrit ? 6 : defParams.effectiveSave,
+        status: defParams.autoCoverCrit && i === 0 ? 'auto_cover_crit' : 'auto_cover',
       });
     } else {
       const v = rollD6();
@@ -552,11 +607,13 @@ export function executeShootingDefenseRoll(
   }
 
   const defInStorm = isPointInStorm(defender.x, defender.y, defender.side, zoneTokens);
+  const defInContagion = isPointInContagion(defender.x, defender.y, zoneTokens, defender.side);
   const freeDefReroll =
     (defInStorm &&
       (defenderTeam.activePloys.includes('ploy_cloaked_storm') ||
         defenderTeam.selectedSubOptionId === 'morkai')) ||
-    defenderTeam.activePloys.includes('ploy_cloud_of_flies') ||
+    (defenderTeam.activePloys.includes('ploy_cloud_of_flies') &&
+      (seq.targeting.inCover || defInContagion)) ||
     defenderTeam.activePloys.includes('ploy_and_they_shall_know') ||
     defenderTeam.selectedSubOptionId === 'bulwark' ||
     defenderTeam.selectedSubOptionId === 'rotten_resilience' ||
@@ -679,7 +736,9 @@ export function recomputeShootingOutcome(
   const devastatingPerCrit = seq.weapon.rules.includes('devastating_2') ? 2 : 0;
   const devastatingTotal = atkCrits * devastatingPerCrit;
 
-  let defCrits = seq.defenseDice.filter((d) => d.status === 'crit').length;
+  let defCrits = seq.defenseDice.filter(
+    (d) => d.status === 'crit' || d.status === 'auto_cover_crit'
+  ).length;
   let defNormals = seq.defenseDice.filter(
     (d) => d.status === 'normal' || d.status === 'auto_cover'
   ).length;
@@ -1032,8 +1091,10 @@ export function computeMeleeCoachAdvice(
   if (oppBestDie) {
     const oppNextDmg =
       oppBestDie.status === 'crit' ? oppWeapon.dmgCrit : oppWeapon.dmgNormal;
+    const oppHasBrutal = oppWeapon.rules.includes('brutal');
     const canParryOppBest =
-      bestDie.status === 'crit' || oppBestDie.status === 'normal';
+      bestDie.status === 'crit' ||
+      (!oppHasBrutal && oppOppHasNormal(oppPool));
 
     if (oppNextDmg >= myHp && canParryOppBest) {
       return {
@@ -1056,12 +1117,14 @@ export function computeMeleeCoachAdvice(
     }
 
     if (
+      !oppHasBrutal &&
       myOp.template.passives.some((p) => p.id === 'storm_shield') &&
       oppPool.filter((d) => d.status === 'normal').length >= 2
     ) {
+      const parryNorm = myPool.find((d) => d.status === 'normal') ?? myPool[myPool.length - 1];
       return {
         action: 'parry',
-        dieId: myPool[myPool.length - 1].id,
+        dieId: parryNorm.id,
         reason: '💡 风暴护盾专精：一次【格挡】可同时震飞对手 2 颗普通命中骰，血赚！',
       };
     }
@@ -1072,6 +1135,10 @@ export function computeMeleeCoachAdvice(
     dieId: bestDie.id,
     reason: '💡 压低敌方血线：优先打出高伤【劈砍】（带「冲击 Shock」词条更可顺带震飞敌骰）！',
   };
+}
+
+function oppOppHasNormal(pool: RolledDie[]): boolean {
+  return pool.some((d) => d.status === 'normal');
 }
 
 export function resolveMeleeStep(
@@ -1100,6 +1167,10 @@ export function resolveMeleeStep(
   const chosenDie = myPool.splice(idx, 1)[0];
   let newAtkHp = duel.attackerHp;
   let newDefHp = duel.defenderHp;
+  let nextShockByAtk = duel.shockUsedByAtk ?? false;
+  let nextShockByDef = duel.shockUsedByDef ?? false;
+  let nextStunToDef = duel.stunAppliedToDef ?? false;
+  let nextStunToAtk = duel.stunAppliedToAtk ?? false;
   const newLog = [...duel.log];
 
   if (choice === 'strike') {
@@ -1152,11 +1223,32 @@ export function resolveMeleeStep(
       mit.mitigated > 0 ? ` (对手顽强免伤 ${mit.mitigated} 点)` : ''
     }！`;
 
-    if (chosenDie.status === 'crit' && myWeapon.rules.includes('shock')) {
+    // KT3E Shock: first critical strike in a fight discards opponent's unresolved normal success (or crit if none)
+    const shockAlreadyUsed = isAtk ? nextShockByAtk : nextShockByDef;
+    if (chosenDie.status === 'crit' && myWeapon.rules.includes('shock') && !shockAlreadyUsed) {
+      if (isAtk) nextShockByAtk = true;
+      else nextShockByDef = true;
       const oppNormIdx = oppPool.findIndex((d) => d.status === 'normal');
       if (oppNormIdx !== -1) {
         oppPool.splice(oppNormIdx, 1);
-        strikeMsg += ' ⚡触发「冲击 Shock」震飞对手 1 颗普通命中骰！';
+        strikeMsg += ' ⚡首次暴击触发「冲击 Shock」震飞对手 1 颗普通命中骰！';
+      } else {
+        const oppCritIdx = oppPool.findIndex((d) => d.status === 'crit');
+        if (oppCritIdx !== -1) {
+          oppPool.splice(oppCritIdx, 1);
+          strikeMsg += ' ⚡首次暴击触发「冲击 Shock」震飞对手 1 颗暴击骰！';
+        }
+      }
+    }
+
+    // KT3E Stun in melee: critical strike inflicts -1 APL until target's next activation ends
+    if (chosenDie.status === 'crit' && myWeapon.rules.includes('stun')) {
+      if (isAtk && !nextStunToDef) {
+        nextStunToDef = true;
+        strikeMsg += ' ⚡「震慑 Stun」生效：对手 -1 APL！';
+      } else if (!isAtk && !nextStunToAtk) {
+        nextStunToAtk = true;
+        strikeMsg += ' ⚡「震慑 Stun」生效：主攻手 -1 APL！';
       }
     }
 
@@ -1238,6 +1330,10 @@ export function resolveMeleeStep(
     activeTurn: nextTurn,
     attackerHp: newAtkHp,
     defenderHp: newDefHp,
+    shockUsedByAtk: nextShockByAtk,
+    shockUsedByDef: nextShockByDef,
+    stunAppliedToDef: nextStunToDef,
+    stunAppliedToAtk: nextStunToAtk,
     log: newLog,
     finished,
   };
@@ -1267,11 +1363,13 @@ export function autoCompleteMeleeDuel(
     const dieId = rec ? rec.dieId : pool[0].id;
     let action = rec ? rec.action : 'strike';
     const oppPool = cur.activeTurn === 'attacker' ? cur.defenderPool : cur.attackerPool;
+    const oppWeapon = cur.activeTurn === 'attacker' ? cur.defenderWeapon : cur.attackerWeapon;
     const die = pool.find((d) => d.id === dieId) || pool[0];
     if (
       action === 'parry' &&
       (oppPool.length === 0 ||
-        (die.status === 'normal' && !oppPool.some((od) => od.status === 'normal')))
+        (die.status === 'normal' &&
+          (oppWeapon.rules.includes('brutal') || !oppPool.some((od) => od.status === 'normal'))))
     ) {
       action = 'strike';
     }

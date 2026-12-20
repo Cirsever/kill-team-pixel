@@ -14,6 +14,7 @@ import {
   edgeDistance,
   evaluateShootingTarget,
   getBaseRadiusInches,
+  getEffectiveMoveStat,
   getEnemiesInControlRange,
   getObjectiveControlInfo,
   getOperativeFloor,
@@ -346,10 +347,12 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         moveTargetFloor = getOperativeFloor(clickedOp, state.killzone);
       }
 
-      const teamEq =
-        selectedOp.side === 'player'
-          ? state.player.equipment
-          : state.enemy.equipment;
+      const activeTeam =
+        selectedOp.side === 'player' ? state.player : state.enemy;
+      const teamEq = activeTeam.equipment;
+      const ignoreInjuredPenalty = activeTeam.activePloys.includes(
+        'ploy_and_they_shall_know'
+      );
 
       const preview = computeFreeMovePreview(
         selectedOp,
@@ -361,7 +364,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
         state.zoneTokens,
         getExtraMoveInches(selectedOp),
         teamEq,
-        moveTargetFloor
+        moveTargetFloor,
+        ignoreInjuredPenalty
       );
       if (preview.valid) {
         onCommitMove(preview);
@@ -382,13 +386,19 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           selectedOp.template.weapons.find((w) => w.id === state.selectedWeaponId) ||
           selectedOp.template.weapons.find((w) => w.type === 'ranged');
         if (wep) {
+          const activeTeam =
+            selectedOp.side === 'player' ? state.player : state.enemy;
+          const ignoreHeavyMoveLimit =
+            activeTeam.activePloys.includes('ploy_montka') ||
+            activeTeam.activePloys.includes('lotd_burning_vanguard');
           const prev = evaluateShootingTarget(
             selectedOp,
             clickedOp,
             wep,
             state.killzone,
             state.operatives,
-            state.zoneTokens
+            state.zoneTokens,
+            { ignoreHeavyMoveLimit }
           );
           if (prev.valid) {
             onSelectShootTarget(clickedOp.uid, prev);
@@ -1334,10 +1344,15 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       if (selectedOp && selectedOp.hp > 0 && state.phase === 'firefight') {
         const sx = selectedOp.x * PX_PER_INCH;
         const sy = selectedOp.y * PX_PER_INCH;
-        const teamEq =
-          selectedOp.side === 'player'
-            ? state.player.equipment
-            : state.enemy.equipment;
+        const activeTeam =
+          selectedOp.side === 'player' ? state.player : state.enemy;
+        const teamEq = activeTeam.equipment;
+        const ignoreInjuredPenalty = activeTeam.activePloys.includes(
+          'ploy_and_they_shall_know'
+        );
+        const ignoreHeavyMoveLimit =
+          activeTeam.activePloys.includes('ploy_montka') ||
+          activeTeam.activePloys.includes('lotd_burning_vanguard');
 
         if (
           state.actionMode === 'move' ||
@@ -1346,13 +1361,14 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           state.actionMode === 'charge'
         ) {
           const extra = getExtraMoveInches(selectedOp);
+          const effMove = getEffectiveMoveStat(selectedOp, ignoreInjuredPenalty);
           const maxDist = selectedOp.isCounteracting
             ? 2.0
             : state.actionMode === 'dash'
             ? 3 + extra
             : state.actionMode === 'charge'
-            ? selectedOp.template.move + 2 + extra
-            : selectedOp.template.move + extra;
+            ? effMove + 2 + extra
+            : effMove + extra;
 
           ctx.save();
           ctx.strokeStyle =
@@ -1396,7 +1412,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               state.zoneTokens,
               extra,
               teamEq,
-              desiredMoveFloor
+              desiredMoveFloor,
+              ignoreInjuredPenalty
             );
 
             ctx.save();
@@ -1450,7 +1467,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
                     firstRanged,
                     kz,
                     state.operatives,
-                    state.zoneTokens
+                    state.zoneTokens,
+                    { ignoreHeavyMoveLimit }
                   );
                   if (sp.valid) {
                     ctx.strokeStyle = 'rgba(92, 225, 255, 0.45)';
@@ -1533,7 +1551,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
                 wep,
                 kz,
                 state.operatives,
-                state.zoneTokens
+                state.zoneTokens,
+                { ignoreHeavyMoveLimit }
               );
               const ex = en.x * PX_PER_INCH;
               const ey = en.y * PX_PER_INCH;

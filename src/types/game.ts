@@ -403,6 +403,7 @@ export interface OperativeInstance {
   hasMovedThisActivation: boolean;
   hasDashedThisActivation: boolean;
   hasChargedThisTurn: boolean;
+  hasShotHeavyThisActivation?: boolean;
   shootCountThisActivation: number;
   fightCountThisActivation: number;
   ironHaloUsed: boolean;
@@ -416,6 +417,7 @@ export interface OperativeInstance {
   inReserve?: boolean; // Legion of the Damned Arrive in Time of Need
   pyromortisBoost?: number; // Temporary +1 Pyromortis from Vexilla Mortis
   riledTokens?: number; // Nobz Mob Riled token (0..1)
+  stunUntilNextActivation?: boolean; // KT3E Stun (-1 APL) persists until next activation ends
   usedOnceBattleActions: string[];
   usedOnceTurnActions: string[];
   personalGearIds?: string[];
@@ -443,6 +445,7 @@ export interface TargetingPreview {
   obscured: boolean;
   vantageBonus: boolean;
   vantageBreaksConceal: boolean;
+  vantageRevealedConceal?: boolean;
   bunkerProtected?: boolean;
   blockedReason?: string;
   coachTip: string;
@@ -469,7 +472,7 @@ export interface MovePreview {
 export interface RolledDie {
   id: string;
   value: number;
-  status: 'crit' | 'normal' | 'fail' | 'auto_cover' | 'discarded';
+  status: 'crit' | 'normal' | 'fail' | 'auto_cover' | 'auto_cover_crit' | 'discarded';
   rerolled?: boolean;
 }
 
@@ -492,6 +495,7 @@ export interface ShootingResolutionState {
   expectedDefenseDice: number;
   expectedSave: number;
   expectedAutoCover: number;
+  expectedAutoCoverCrit?: boolean;
   previewModifiers: string[];
   attackDice: RolledDie[];
   defenseDice: RolledDie[];
@@ -506,6 +510,7 @@ export interface ShootingResolutionState {
   drRolls?: Array<{ val: number; saved: boolean }>;
   ironHaloSaved: number;
   isGuardOverwatch?: boolean;
+  isBlastSecondary?: boolean;
   resumeAiActorId?: string;
   summaryLines: string[];
 }
@@ -536,6 +541,10 @@ export interface MeleeDuelState {
   activeTurn: 'attacker' | 'defender';
   attackerHp: number;
   defenderHp: number;
+  shockUsedByAtk?: boolean;
+  shockUsedByDef?: boolean;
+  stunAppliedToDef?: boolean;
+  stunAppliedToAtk?: boolean;
   log: string[];
   finished: boolean;
   resumeAiActorId?: string;
@@ -603,6 +612,7 @@ export interface TeamRuntimeState {
   materialisedThisTurn?: number;
   signalPulsedThisTurn?: boolean;
   sequenceCodedObjectives?: Array<'A' | 'B' | 'C'>;
+  sssshhhhPreMoveCoords?: Record<string, { x: number; y: number }>;
 }
 
 export interface StrategyPhaseInfo {
@@ -716,6 +726,13 @@ export interface GameState {
   operatives: OperativeInstance[];
   zoneTokens: BattlefieldZoneToken[];
   shootingModal: ShootingResolutionState | null;
+  pendingShootingQueue?: Array<{
+    attackerId: string;
+    defenderId: string;
+    weaponId: string;
+    isBlastSecondary?: boolean;
+    resumeAiActorId?: string;
+  }>;
   meleeModal: MeleeDuelState | null;
   inspectOperativeId: string | null;
   battleLog: string[];

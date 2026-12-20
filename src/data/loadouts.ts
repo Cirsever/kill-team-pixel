@@ -1404,7 +1404,7 @@ export const PERSONAL_WARGEAR_POOL: PersonalWargearItem[] = [
     detailDesc:
       '官方规则：敌方特工在任一老大 6" 可见范围内激活时可触发，投 1 颗 D6，若点数高于其 APL 则令该敌方本次激活 -1 APL（无伤害，整局 1 次）。',
     extraUniqueAction: {
-      id: 'ua_ork_stun_grenade',
+      id: 'ua_nobz_skav_squig',
       name: '放出咬人史古格',
       nameEn: 'Unleash Skav Squig',
       apCost: 1,

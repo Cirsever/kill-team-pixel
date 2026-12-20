@@ -1,0 +1,469 @@
+import { describe, expect, it } from 'vitest';
+import { ALL_ROSTERS } from '../data/factions';
+import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
+import {
+  computeDefenseParams,
+  createMeleePreview,
+  createShootingPreview,
+  executeShootingDefenseRoll,
+  inspectWeaponPoolExpectation,
+  resolveMeleeStep,
+} from '../engine/combat';
+import {
+  activateOrTogglePloy,
+  advanceTurnAfterActivation,
+  applyDamageToOperative,
+  createInitialGameState,
+  executeSingleAiActivation,
+  passCounteractWindow,
+  performUniqueActionImmediate,
+  scoreEndOfTurningPointAndAdvance,
+} from '../engine/gameLogic';
+import {
+  computeFreeMovePreview,
+  evaluateShootingTarget,
+  getEffectiveMoveStat,
+} from '../engine/geometry';
+import type { OperativeInstance } from '../types/game';
+
+function buildVolkusState() {
+  const aod = ALL_ROSTERS.find((r) => r.id === 'aod_intercession')!;
+  const lotd = ALL_ROSTERS.find((r) => r.id === 'lotd_spectral')!;
+  const volkus = KILLZONES.find((k) => k.id === 'volkus')!;
+  return createInitialGameState({
+    mode: 'pve',
+    aiDifficulty: 'veteran',
+    coachMode: false,
+    playerRoster: aod,
+    enemyRoster: lotd,
+    killzone: volkus,
+    critOp: CRIT_OPS[0],
+    playerTacOp: TAC_OPS[0],
+    enemyTacOp: TAC_OPS[0],
+    playerPrimaryOp: 'crit',
+    enemyPrimaryOp: 'kill',
+  });
+}
+
+describe('KT3E Tabletop Rules Alignment', () => {
+  it('applies Injured -2" Move penalty (not Dash), respects ploy immunity and LotD exemption', () => {
+    const state = buildVolkusState();
+    const smOp = state.operatives.find((o) => o.side === 'player')!;
+    const injuredSm: OperativeInstance = {
+      ...smOp,
+      hp: Math.floor(smOp.maxHp / 2) - 1,
+    };
+
+    expect(getEffectiveMoveStat(injuredSm, false)).toBe(Math.max(1, smOp.template.move - 2));
+    expect(getEffectiveMoveStat(injuredSm, true)).toBe(smOp.template.move);
+
+    const lotdOp = state.operatives.find((o) => o.side === 'enemy')!;
+    const injuredLotd: OperativeInstance = {
+      ...lotdOp,
+      hp: Math.floor(lotdOp.maxHp / 2) - 1,
+    };
+    expect(getEffectiveMoveStat(injuredLotd, false)).toBe(lotdOp.template.move);
+
+    const openKz = { ...state.killzone, terrains: [] };
+    const overMove = computeFreeMovePreview(
+      { ...injuredSm, x: 11, y: 26 },
+      11,
+      26 - (smOp.template.move - 0.5),
+      'move',
+      openKz,
+      [injuredSm],
+      []
+    );
+    expect(overMove.valid).toBe(false);
+
+    const dashStill3 = computeFreeMovePreview(
+      { ...injuredSm, x: 11, y: 26 },
+      11,
+      23.2,
+      'dash',
+      openKz,
+      [injuredSm],
+      []
+    );
+    expect(dashStill3.valid).toBe(true);
+    expect(dashStill3.maxInches).toBe(3);
+  });
+
+  it('forbids Dash from climbing from 1F onto 2F Vantage decks', () => {
+    const state = buildVolkusState();
+    const smOp = state.operatives.find((o) => o.side === 'player')!;
+    const vantageBld = state.killzone.terrains.find((t) => t.trait === 'vantage')!;
+    const outsideX = vantageBld.x + vantageBld.width / 2;
+    const outsideY = vantageBld.y + vantageBld.height + 0.8;
+
+    const dashUp = computeFreeMovePreview(
+      { ...smOp, x: outsideX, y: outsideY, elevation: 1 },
+      vantageBld.x + vantageBld.width / 2,
+      vantageBld.y + vantageBld.height - 0.8,
+      'dash',
+      state.killzone,
+      [{ ...smOp, x: outsideX, y: outsideY, elevation: 1 }],
+      [],
+      0,
+      [],
+      2
+    );
+    expect(dashUp.valid).toBe(false);
+  });
+
+  it('grants Vantage vs Conceal behind Light cover 1 Crit or 2 Normal auto cover saves and stacks Accurate up to 2 on Engage', () => {
+    const state = buildVolkusState();
+    const vantageBld = state.killzone.terrains.find((t) => t.trait === 'vantage')!;
+    const lightCover = state.killzone.terrains.find((t) => t.trait === 'light')!;
+
+    const shooterBase = state.operatives.find((o) => o.side === 'player')!;
+    const sniperWeapon = {
+      ...shooterBase.template.weapons.find((w) => w.type === 'ranged')!,
+      rules: ['accurate_1' as const],
+      range: undefined,
+    };
+    const targetBase = state.operatives.find((o) => o.side === 'enemy')!;
+    const target: OperativeInstance = {
+      ...targetBase,
+      x: lightCover.x + lightCover.width / 2,
+      y: lightCover.y - 0.5,
+      elevation: 1,
+      order: 'conceal',
+    };
+
+    const sY = lightCover.y + lightCover.height + 3;
+    const sniperPos: OperativeInstance = {
+      ...shooterBase,
+      x: lightCover.x + lightCover.width / 2,
+      y: sY,
+      elevation: 2,
+      order: 'engage',
+    };
+    const kzTest = {
+      ...state.killzone,
+      terrains: [
+        { ...vantageBld, x: sniperPos.x - 1.5, y: sniperPos.y - 1.5, width: 3, height: 3 },
+        lightCover,
+      ],
+    };
+
+    // Concealed target in Light cover: Vantage reveals target with NO Accurate bonus and 1 Crit / 2 Normal cover save
+    const tpConceal = evaluateShootingTarget(
+      sniperPos,
+      target,
+      sniperWeapon,
+      kzTest,
+      [sniperPos, target],
+      []
+    );
+    expect(tpConceal.valid).toBe(true);
+    expect(tpConceal.vantageBonus).toBe(false);
+    expect(tpConceal.vantageRevealedConceal).toBe(true);
+
+    // Engage target from Vantage: Accurate 1 weapon + Vantage bonus stacks up to Accurate 2
+    const engageTarget: OperativeInstance = { ...target, order: 'engage' };
+    const tpEngage = evaluateShootingTarget(
+      sniperPos,
+      engageTarget,
+      sniperWeapon,
+      kzTest,
+      [sniperPos, engageTarget],
+      []
+    );
+    expect(tpEngage.valid).toBe(true);
+    expect(tpEngage.vantageBonus).toBe(true);
+
+    const poolExp = inspectWeaponPoolExpectation(
+      sniperPos,
+      engageTarget,
+      sniperWeapon,
+      state.player,
+      state.enemy,
+      [sniperPos, engageTarget],
+      [],
+      tpEngage
+    );
+    expect(poolExp.accurateCount).toBe(2);
+
+    const defParams = computeDefenseParams(target, sniperWeapon, tpConceal, state.enemy, [], false);
+    expect(defParams.autoCoverCrit || defParams.autoCoverCount >= 2).toBe(true);
+
+    const preview = createShootingPreview(
+      sniperPos,
+      target,
+      sniperWeapon,
+      tpConceal,
+      1,
+      state.player,
+      state.enemy,
+      [sniperPos, target],
+      []
+    );
+    const settled = executeShootingDefenseRoll(
+      { ...preview, stage: 'roll_defense', attackDice: [] },
+      target,
+      state.player,
+      state.enemy,
+      []
+    );
+    const autoCrit = settled.defenseDice.filter((d) => d.status === 'auto_cover_crit').length;
+    const autoNorm = settled.defenseDice.filter((d) => d.status === 'auto_cover').length;
+    expect(autoCrit === 1 || autoNorm === 2).toBe(true);
+  });
+
+  it('triggers Heavy Obscuring when target is >1.0" beyond Heavy terrain and blocks Heavy shoot + Move', () => {
+    const state = buildVolkusState();
+    const shooter = state.operatives.find((o) => o.side === 'player')!;
+    const target = state.operatives.find((o) => o.side === 'enemy')!;
+    const heavyWall = {
+      id: 'test_heavy_wall',
+      name: 'Test Heavy Wall',
+      trait: 'heavy' as const,
+      visualStyle: 'ruin_l_wall' as const,
+      x: 8,
+      y: 14,
+      width: 6,
+      height: 1,
+    };
+    const kz = { ...state.killzone, terrains: [heavyWall] };
+    const sOp: OperativeInstance = { ...shooter, x: 11, y: 20, elevation: 1, order: 'engage' };
+    const tOp: OperativeInstance = { ...target, x: 11, y: 11, elevation: 1, order: 'engage' };
+    const heavyWep = {
+      ...sOp.template.weapons.find((w) => w.type === 'ranged')!,
+      rules: ['heavy_dash' as const],
+      range: undefined,
+    };
+
+    const obscuredShot = evaluateShootingTarget(sOp, tOp, heavyWep, kz, [sOp, tOp], []);
+    expect(obscuredShot.valid).toBe(true);
+    expect(obscuredShot.obscured).toBe(true);
+
+    // After normal move, Heavy cannot shoot unless ignoreHeavyMoveLimit is active
+    const movedShooter = { ...sOp, hasMovedThisActivation: true };
+    expect(
+      evaluateShootingTarget(movedShooter, tOp, heavyWep, kz, [movedShooter, tOp], []).valid
+    ).toBe(false);
+    expect(
+      evaluateShootingTarget(movedShooter, tOp, heavyWep, kz, [movedShooter, tOp], [], {
+        ignoreHeavyMoveLimit: true,
+      }).valid
+    ).toBe(true);
+
+    // AI operative with only Heavy ranged weapon should NOT Move after firing Heavy
+    const heavyAi: OperativeInstance = {
+      ...tOp,
+      uid: 'ai_heavy_1',
+      side: 'enemy',
+      x: 11,
+      y: 8,
+      ap: 2,
+      maxAp: 2,
+      order: 'engage',
+      orderDeclaredThisActivation: true,
+      hasShotHeavyThisActivation: true,
+      activatedThisTurn: false,
+      inReserve: false,
+    };
+    const openState = {
+      ...state,
+      phase: 'firefight' as const,
+      activeTurnSide: 'enemy' as const,
+      selectedOperativeId: heavyAi.uid,
+      killzone: { ...state.killzone, terrains: [] },
+      operatives: [sOp, heavyAi],
+    };
+    const afterAi = executeSingleAiActivation(openState, false);
+    const updatedAi = afterAi.operatives.find((o) => o.uid === heavyAi.uid)!;
+    expect(updatedAi.x).toBe(11);
+    expect(updatedAi.y).toBe(8);
+  });
+
+  it('triggers melee Shock only on first crit (with crit fallback) and carries melee Stun across Turning Point until activation end', () => {
+    const state = buildVolkusState();
+    const atk = state.operatives.find((o) => o.side === 'player')!;
+    const def = state.operatives.find((o) => o.side === 'enemy')!;
+    const shockStunWep = {
+      ...atk.template.weapons.find((w) => w.type === 'melee')!,
+      rules: ['shock' as const, 'stun' as const],
+    };
+    const baseDuel = createMeleePreview(atk, def, shockStunWep, state.player, state.enemy, state.operatives, []);
+    const duel = {
+      ...baseDuel,
+      stage: 'duel' as const,
+      attackerWeapon: shockStunWep,
+      attackerPool: [
+        { id: 'a1', value: 6, status: 'crit' as const },
+        { id: 'a2', value: 6, status: 'crit' as const },
+      ],
+      defenderPool: [
+        { id: 'd1', value: 6, status: 'crit' as const },
+        { id: 'd2', value: 6, status: 'crit' as const },
+      ],
+      activeTurn: 'attacker' as const,
+    };
+
+    const step1 = resolveMeleeStep(duel, 'a1', 'strike', atk, def, state.player, state.enemy);
+    expect(step1.shockUsedByAtk).toBe(true);
+    expect(step1.stunAppliedToDef).toBe(true);
+    // Defender had no normals, so Shock fell back to discarding 1 crit die (2 -> 1)
+    expect(step1.defenderPool.length).toBe(1);
+
+    // Second attacker crit must NOT trigger Shock a second time
+    const step2 = resolveMeleeStep(
+      { ...step1, activeTurn: 'attacker' },
+      'a2',
+      'strike',
+      atk,
+      def,
+      state.player,
+      state.enemy
+    );
+    expect(step2.defenderPool.length).toBe(1);
+
+    // Stun carried across Turning Point when defender already activated this TP
+    const activatedDefState = {
+      ...state,
+      phase: 'firefight' as const,
+      operatives: state.operatives.map((o) =>
+        o.uid === def.uid ? { ...o, inReserve: false, activatedThisTurn: true, ap: 0 } : o
+      ),
+    };
+    const stunnedState = applyDamageToOperative(
+      activatedDefState,
+      def.uid,
+      2,
+      atk.uid,
+      true
+    ).nextState;
+    const tp2State = scoreEndOfTurningPointAndAdvance(stunnedState);
+    const stunnedNextTp = tp2State.operatives.find((o) => o.uid === def.uid)!;
+    expect(stunnedNextTp.stunUntilNextActivation).toBe(true);
+    expect(stunnedNextTp.aplModifier).toBe(-1);
+    expect(stunnedNextTp.ap).toBe(2);
+
+    // Stun clears at the end of that operative's regular activation
+    const afterAct = advanceTurnAfterActivation(
+      { ...tp2State, activeTurnSide: 'enemy' },
+      def.uid,
+      false
+    );
+    const clearedDef = afterAct.operatives.find((o) => o.uid === def.uid)!;
+    expect(clearedDef.stunUntilNextActivation).toBe(false);
+    expect(clearedDef.aplModifier).toBe(0);
+  });
+
+  it('does not burn counteractedThisTurn for unused operatives when passCounteractWindow is called', () => {
+    const state = buildVolkusState();
+    const playerOps = state.operatives.filter((o) => o.side === 'player');
+    const enemyOps = state.operatives.filter((o) => o.side === 'enemy' && !o.inReserve);
+    const cwState = {
+      ...state,
+      phase: 'firefight' as const,
+      isCounteractWindow: true,
+      activeTurnSide: 'player' as const,
+      operatives: state.operatives.map((o) =>
+        o.side === 'player'
+          ? { ...o, activatedThisTurn: true, counteractedThisTurn: false, order: 'engage' as const }
+          : o.uid === enemyOps[0].uid
+          ? { ...o, activatedThisTurn: false }
+          : o
+      ),
+    };
+    const passed = passCounteractWindow(cwState);
+    expect(passed.isCounteractWindow).toBe(false);
+    expect(passed.activeTurnSide).toBe('enemy');
+    const stillEligible = passed.operatives.find((o) => o.uid === playerOps[0].uid)!;
+    expect(stillEligible.counteractedThisTurn).toBe(false);
+  });
+
+  it('saves and restores pre-move positions when ploy_sssshhhh is toggled off in Strategy Phase', () => {
+    const kommandos = ALL_ROSTERS.find((r) => r.id === 'ork_kommandos')!;
+    const aod = ALL_ROSTERS.find((r) => r.id === 'aod_intercession')!;
+    const volkus = KILLZONES.find((k) => k.id === 'volkus')!;
+    const baseState = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: kommandos,
+      enemyRoster: aod,
+      killzone: volkus,
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[0],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'kill',
+    });
+    const stratState = {
+      ...baseState,
+      phase: 'strategy' as const,
+      player: { ...baseState.player, cp: 3 },
+      operatives: baseState.operatives.map((o) =>
+        o.side === 'player' ? { ...o, order: 'conceal' as const } : o
+      ),
+    };
+    const sssshhhhPloy = kommandos.ploys.find((p) => p.id === 'ploy_sssshhhh')!;
+    const origY = stratState.operatives.find((o) => o.side === 'player')!.y;
+
+    const afterOn = activateOrTogglePloy(stratState, sssshhhhPloy, 'player');
+    const movedY = afterOn.operatives.find((o) => o.side === 'player')!.y;
+    expect(movedY).toBeLessThan(origY);
+    expect(afterOn.player.cp).toBe(2);
+
+    const afterOff = activateOrTogglePloy(afterOn, sssshhhhPloy, 'player');
+    const restoredY = afterOff.operatives.find((o) => o.side === 'player')!.y;
+    expect(restoredY).toBe(origY);
+    expect(afterOff.player.cp).toBe(3);
+  });
+
+  it('resolves ua_nobz_skav_squig with D6 > enemy APL => -1 APL and 0 HP damage', () => {
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    const aod = ALL_ROSTERS.find((r) => r.id === 'aod_intercession')!;
+    const ag = KILLZONES.find((k) => k.id === 'armageddon')!;
+    const state = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: nobz,
+      enemyRoster: aod,
+      killzone: ag,
+      critOp: CRIT_OPS[0],
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[0],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'kill',
+      playerSquadCustom: {
+        nob_dakka_boss: { personalGearIds: ['nobz_skav_squig'] },
+      },
+    });
+    const actor = state.operatives.find(
+      (o) => o.side === 'player' && o.template.templateId === 'nob_dakka_boss'
+    )!;
+    const target = state.operatives.find((o) => o.side === 'enemy')!;
+    const hpBefore = target.hp;
+
+    const origRandom = Math.random;
+    Math.random = () => 0.9; // rollD6() => 6 > APL 3
+    try {
+      const next = performUniqueActionImmediate(
+        {
+          ...state,
+          phase: 'firefight',
+          operatives: state.operatives.map((o) =>
+            o.uid === target.uid ? { ...o, x: actor.x + 2, y: actor.y } : o
+          ),
+        },
+        actor.uid,
+        'ua_nobz_skav_squig',
+        actor.x + 2,
+        actor.y,
+        target.uid
+      );
+      const updatedTarget = next.operatives.find((o) => o.uid === target.uid)!;
+      expect(updatedTarget.hp).toBe(hpBefore);
+      expect(updatedTarget.aplModifier).toBe(-1);
+      expect(updatedTarget.stunUntilNextActivation).toBe(true);
+    } finally {
+      Math.random = origRandom;
+    }
+  });
+});

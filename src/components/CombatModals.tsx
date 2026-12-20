@@ -73,14 +73,18 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
   const canHumanRerollAtk =
     atkAnimDone &&
     (seq.stage === 'roll_defense' || seq.stage === 'settled') &&
-    (attacker.side === 'player' || state.mode !== 'pve') &&
+    (state.mode === 'online_pvp'
+      ? state.onlineRole === attacker.side
+      : attacker.side === 'player' || state.mode !== 'pve') &&
     !seq.attackerRerolled &&
     (atkTeam.cp >= 1 || atkTeam.freeRerollAvailable);
 
   const canHumanRerollDef =
     defAnimDone &&
     seq.stage === 'settled' &&
-    (defender.side === 'player' || state.mode !== 'pve') &&
+    (state.mode === 'online_pvp'
+      ? state.onlineRole === defender.side
+      : defender.side === 'player' || state.mode !== 'pve') &&
     !seq.defenderRerolled &&
     (defTeam.cp >= 1 || defTeam.freeRerollAvailable);
 
@@ -462,11 +466,15 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
       const rec = duel.coachRecommendation!;
       const die = pool.find((d) => d.id === rec.dieId) || pool[0];
       if (!die) return;
+      const oppWeapon =
+        duel.activeTurn === 'attacker' ? duel.defenderWeapon : duel.attackerWeapon;
       let act = rec.action;
       if (
         act === 'parry' &&
         (oppPool.length === 0 ||
-          (die.status === 'normal' && !oppPool.some((od) => od.status === 'normal')))
+          (die.status === 'normal' &&
+            (oppWeapon.rules.includes('brutal') ||
+              !oppPool.some((od) => od.status === 'normal'))))
       ) {
         act = 'strike';
       }
@@ -494,8 +502,10 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
 
   const canParryWith = (die: RolledDie, isAtkSide: boolean): boolean => {
     const oppPool = isAtkSide ? duel.defenderPool : duel.attackerPool;
+    const oppWeapon = isAtkSide ? duel.defenderWeapon : duel.attackerWeapon;
     if (oppPool.length === 0) return false;
     if (die.status === 'crit') return true;
+    if (oppWeapon.rules.includes('brutal')) return false;
     return oppPool.some((od) => od.status === 'normal');
   };
 

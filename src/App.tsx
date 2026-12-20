@@ -42,6 +42,7 @@ import {
 } from './engine/gameLogic';
 import {
   autoCompleteMeleeDuel,
+  computeDefenseParams,
   createMeleePreview,
   createShootingPreview,
   executeMeleeAttackerRoll,
@@ -56,6 +57,8 @@ import {
 } from './engine/combat';
 import {
   distPoints,
+  edgeDistance,
+  evaluateShootingTarget,
   getBaseRadiusInches,
   getEnemiesInControlRange,
   getNearbyClosedOrOpenDoor,
@@ -602,11 +605,16 @@ export function App() {
       if (prev.isCounteractWindow) {
         const team =
           prev.activeTurnSide === 'player' ? prev.player : prev.enemy;
+        const isLotdLv2Plus =
+          team.roster.id === 'lotd_spectral' && prev.turningPoint >= 2;
         const eligible =
           op.side === prev.activeTurnSide &&
+          !op.inReserve &&
           op.activatedThisTurn &&
           !op.counteractedThisTurn &&
-          (op.order === 'engage' || team.roster.id === 'sw_wolf_scouts');
+          (op.order === 'engage' ||
+            team.roster.id === 'sw_wolf_scouts' ||
+            isLotdLv2Plus);
         if (eligible) {
           return {
             ...prev,
@@ -620,6 +628,8 @@ export function App() {
                     maxAp: 1,
                     isCounteracting: true,
                     hasMovedThisActivation: false,
+                    hasDashedThisActivation: false,
+                    hasShotHeavyThisActivation: false,
                     shootCountThisActivation: 0,
                     fightCountThisActivation: 0,
                   }
@@ -839,7 +849,12 @@ export function App() {
               ap: o.ap - seq.apCost,
               order: nextOrder,
               orderDeclaredThisActivation: true,
-              shootCountThisActivation: o.shootCountThisActivation + 1,
+              shootCountThisActivation: seq.isBlastSecondary
+                ? o.shootCountThisActivation
+                : o.shootCountThisActivation + 1,
+              hasShotHeavyThisActivation:
+                o.hasShotHeavyThisActivation ||
+                seq.weapon.rules.includes('heavy_dash'),
               facing: (defender.x >= shooter.x ? 'right' : 'left') as 'left' | 'right',
             }
           : o
@@ -957,17 +972,23 @@ export function App() {
       if (!team.freeRerollAvailable && team.cp < 1) return prev;
 
       const newVal = rollD6();
+      const rawStatus =
+        newVal >= seq.expectedCrit
+          ? 'crit'
+          : newVal >= seq.expectedHit
+          ? 'normal'
+          : 'fail';
+      const rerollStatus = (
+        seq.targeting.obscured && rawStatus === 'crit' ? 'normal' : rawStatus
+      ) as 'crit' | 'normal' | 'fail';
+
       const updatedDice = seq.attackDice.map((d) =>
         d.id === dieId
           ? {
               ...d,
               value: newVal,
               rerolled: true,
-              status: (newVal >= seq.expectedCrit
-                ? 'crit'
-                : newVal >= seq.expectedHit
-                ? 'normal'
-                : 'fail') as typeof d.status,
+              status: rerollStatus,
             }
           : d
       );
@@ -978,19 +999,21 @@ export function App() {
         freeRerollAvailable: false,
       };
 
-      // Update piercing_crit_1 expectation if rerolling during 'roll_defense' before defender rolls!
+      // Update piercing_crit_1 expectation via computeDefenseParams if rerolling during 'roll_defense'!
       const hasCritNow = updatedDice.some((d) => d.status === 'crit');
       let nextExpectedDef = seq.expectedDefenseDice;
       let nextPiercing = seq.piercingApplied;
-      if (
-        seq.stage === 'roll_defense' &&
-        hasCritNow &&
-        seq.weapon.rules.includes('piercing_crit_1') &&
-        seq.piercingApplied === 0 &&
-        defender.template.invulnSave === undefined
-      ) {
-        nextPiercing = 1;
-        nextExpectedDef = Math.max(0, 3 - nextPiercing);
+      if (seq.stage === 'roll_defense') {
+        const defParams = computeDefenseParams(
+          defender,
+          seq.weapon,
+          seq.targeting,
+          oppTeam,
+          prev.zoneTokens,
+          hasCritNow
+        );
+        nextExpectedDef = defParams.numDefDice;
+        nextPiercing = defParams.piercingApplied;
       }
 
       let nextModal: typeof seq = {
@@ -1001,7 +1024,9 @@ export function App() {
         piercingApplied: nextPiercing,
         summaryLines: [
           ...seq.summaryLines,
-          `🎲 发动【指令重投】：攻击骰重投出 ${newVal} 点！`,
+          `🎲 发动【指令重投】：攻击骰重投出 ${newVal} 点${
+            seq.targeting.obscured && rawStatus === 'crit' ? '（遮蔽降级为普通命中）' : ''
+          }！`,
         ],
       };
 
@@ -1145,24 +1170,36 @@ export function App() {
         stunHit
       ).nextState;
 
-      if (seq.weapon.rules.includes('blast_2')) {
+      const blastQueue: NonNullable<GameState['pendingShootingQueue']> = [];
+      if (!seq.isBlastSecondary && seq.weapon.rules.includes('blast_2')) {
+        const attackerNow =
+          cur.operatives.find((o) => o.uid === attacker.uid) || attacker;
         const splashTargets = cur.operatives.filter(
           (o) =>
             o.hp > 0 &&
+            !o.inReserve &&
             o.side === defender.side &&
             o.uid !== defender.uid &&
-            distPoints(o.x, o.y, defender.x, defender.y) <= 2.3
+            edgeDistance(defender, o) <= 2.05
         );
         for (const st of splashTargets) {
-          const sDmg = Math.max(2, seq.weapon.dmgNormal);
-          cur = applyDamageToOperative(cur, st.uid, sDmg, attacker.uid).nextState;
-          cur = {
-            ...cur,
-            battleLog: [
-              ...cur.battleLog,
-              `💥「爆破 2"」溅射波及【${st.template.shortName}】(-${sDmg} HP)！`,
-            ],
-          };
+          const blastPrev = evaluateShootingTarget(
+            attackerNow,
+            st,
+            seq.weapon,
+            cur.killzone,
+            cur.operatives,
+            cur.zoneTokens,
+            { ignoreConcealCoverRestriction: true, ignoreHeavyMoveLimit: true }
+          );
+          if (!blastPrev.valid) continue;
+          blastQueue.push({
+            attackerId: attackerNow.uid,
+            defenderId: st.uid,
+            weaponId: seq.weapon.id,
+            isBlastSecondary: true,
+            resumeAiActorId: seq.resumeAiActorId,
+          });
         }
       }
 
@@ -1170,7 +1207,77 @@ export function App() {
         cur = markTutorialStep(cur, 3);
       }
 
-      return resolvePostActionLifecycle(cur, attacker.uid, seq.resumeAiActorId);
+      const fullQueue = [...blastQueue, ...(cur.pendingShootingQueue ?? [])];
+      while (fullQueue.length > 0) {
+        const nextQueued = fullQueue.shift()!;
+        const qAtk = cur.operatives.find((o) => o.uid === nextQueued.attackerId);
+        const qDef = cur.operatives.find((o) => o.uid === nextQueued.defenderId);
+        if (!qAtk || qAtk.hp <= 0 || !qDef || qDef.hp <= 0) continue;
+        const qWeapon =
+          qAtk.template.weapons.find((w) => w.id === nextQueued.weaponId) ||
+          seq.weapon;
+        const qPrev = evaluateShootingTarget(
+          qAtk,
+          qDef,
+          qWeapon,
+          cur.killzone,
+          cur.operatives,
+          cur.zoneTokens,
+          { ignoreConcealCoverRestriction: true, ignoreHeavyMoveLimit: true }
+        );
+        if (!qPrev.valid) continue;
+        const qAtkTeam = qAtk.side === 'player' ? cur.player : cur.enemy;
+        const qDefTeam = qDef.side === 'player' ? cur.player : cur.enemy;
+        const baseSeq = createShootingPreview(
+          qAtk,
+          qDef,
+          qWeapon,
+          qPrev,
+          0,
+          qAtkTeam,
+          qDefTeam,
+          cur.operatives,
+          cur.zoneTokens,
+          nextQueued.resumeAiActorId
+        );
+        let prepared = executeShootingAttackRoll(
+          {
+            ...baseSeq,
+            stage: 'roll_attack',
+            isBlastSecondary: nextQueued.isBlastSecondary,
+            summaryLines: [
+              `💥「爆破 2"」独立溅射结算：波及【${qDef.template.shortName}】！`,
+              ...baseSeq.summaryLines,
+            ],
+          },
+          qAtk,
+          qDef,
+          qAtkTeam,
+          qDefTeam,
+          cur.operatives,
+          cur.zoneTokens
+        );
+        if (cur.fastDiceMode) {
+          prepared = executeShootingDefenseRoll(
+            prepared,
+            qDef,
+            qAtkTeam,
+            qDefTeam,
+            cur.zoneTokens
+          );
+        }
+        return {
+          ...cur,
+          shootingModal: prepared,
+          pendingShootingQueue: fullQueue,
+        };
+      }
+
+      return resolvePostActionLifecycle(
+        { ...cur, pendingShootingQueue: [] },
+        attacker.uid,
+        seq.resumeAiActorId
+      );
     });
   };
 
@@ -1424,11 +1531,23 @@ export function App() {
         ],
       };
 
-      if (defDmg > 0) {
-        cur = applyDamageToOperative(cur, defender.uid, defDmg, attacker.uid).nextState;
+      if (defDmg > 0 || duel.stunAppliedToDef) {
+        cur = applyDamageToOperative(
+          cur,
+          defender.uid,
+          defDmg,
+          attacker.uid,
+          Boolean(duel.stunAppliedToDef)
+        ).nextState;
       }
-      if (atkDmg > 0) {
-        cur = applyDamageToOperative(cur, attacker.uid, atkDmg, defender.uid).nextState;
+      if (atkDmg > 0 || duel.stunAppliedToAtk) {
+        cur = applyDamageToOperative(
+          cur,
+          attacker.uid,
+          atkDmg,
+          defender.uid,
+          Boolean(duel.stunAppliedToAtk)
+        ).nextState;
       }
 
       if (attacker.side === 'player') {
@@ -1548,6 +1667,14 @@ export function App() {
     !activeOp!.isCounteracting &&
     activeOp!.ap === activeOp!.maxAp;
 
+  const activeActingTeam =
+    gameState.activeTurnSide === 'player' ? gameState.player : gameState.enemy;
+  const ignoreHeavyMoveLimitNow =
+    activeActingTeam.activePloys.includes('ploy_montka') ||
+    activeActingTeam.activePloys.includes('lotd_burning_vanguard');
+  const heavyShotLockedMove =
+    Boolean(activeOp?.hasShotHeavyThisActivation) && !ignoreHeavyMoveLimitNow;
+
   const engagedEnemies = activeOp
     ? getEnemiesInControlRange(activeOp, gameState.operatives)
     : [];
@@ -1556,11 +1683,20 @@ export function App() {
     ? activeOp.template.weapons.filter((w) => w.type === 'ranged')
     : [];
 
-  const hasSilentWeapon = rangedWeapons.some((w) => w.rules.includes('silent'));
+  const usableRangedWeapons = activeOp
+    ? rangedWeapons.filter(
+        (w) =>
+          ignoreHeavyMoveLimitNow ||
+          !w.rules.includes('heavy_dash') ||
+          (!activeOp.hasMovedThisActivation && !activeOp.hasChargedThisTurn)
+      )
+    : [];
+
+  const hasSilentWeapon = usableRangedWeapons.some((w) => w.rules.includes('silent'));
   const selectableRangedWeapons =
     activeOp && activeOp.order === 'conceal' && !canChangeOrderNow
-      ? rangedWeapons.filter((w) => w.rules.includes('silent'))
-      : rangedWeapons;
+      ? usableRangedWeapons.filter((w) => w.rules.includes('silent'))
+      : usableRangedWeapons;
 
   const activeOpInStorm = activeOp
     ? isPointInStorm(activeOp.x, activeOp.y, activeOp.side, gameState.zoneTokens)
@@ -1588,23 +1724,24 @@ export function App() {
     activeOp!.ap >= 1 &&
     !activeOp!.hasMovedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
+    !heavyShotLockedMove &&
     engagedEnemies.length === 0;
 
   const canShoot =
     canActWithSelected &&
     activeOp!.ap >= 1 &&
-    rangedWeapons.length > 0 &&
+    usableRangedWeapons.length > 0 &&
     (activeOp!.order === 'engage' || hasSilentWeapon || canChangeOrderNow) &&
     activeOp!.shootCountThisActivation < maxShoots &&
     engagedEnemies.length === 0;
 
   const canCharge =
     canActWithSelected &&
-    !gameState.isCounteractWindow &&
     activeOp!.ap >= 1 &&
     !activeOp!.hasMovedThisActivation &&
     !activeOp!.hasDashedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
+    !heavyShotLockedMove &&
     (activeOp!.order === 'engage' || canConcealChargeNow || canChangeOrderNow) &&
     engagedEnemies.length === 0;
 
@@ -1619,7 +1756,9 @@ export function App() {
     !gameState.isCounteractWindow &&
     activeOp!.ap >= 2 &&
     engagedEnemies.length > 0 &&
-    !activeOp!.hasMovedThisActivation;
+    !activeOp!.hasMovedThisActivation &&
+    !activeOp!.hasChargedThisTurn &&
+    !heavyShotLockedMove;
 
   const nearbyDoor = activeOp
     ? getNearbyClosedOrOpenDoor(activeOp, gameState.killzone)
@@ -3180,31 +3319,30 @@ export function App() {
                 </button>
               )}
 
-              {/* 5. 3" Dash */}
-              {!gameState.isCounteractWindow && (
-                <button
-                  type="button"
-                  className="wargear-tray-card basic"
-                  disabled={
-                    activeOp.ap < 1 ||
-                    activeOp.hasDashedThisActivation ||
-                    activeOp.hasChargedThisTurn ||
-                    engagedEnemies.length > 0
-                  }
-                  onClick={() => {
-                    setShowInteractTray(false);
-                    setGameState((p) => (p ? { ...p, actionMode: 'dash' } : p));
-                  }}
-                >
-                  <div className="wtc-top">
-                    <span className="wtc-title">💨 冲刺 Dash</span>
-                    <span className="wtc-badge">机动微调 · 1AP</span>
-                  </div>
-                  <div className="wtc-desc">
-                    额外微调移动最多 3"（可与常规移动组合推进，或让重武器手移动后仍能开火）。
-                  </div>
-                </button>
-              )}
+              {/* 5. 3" Dash (or 2" Counteract reposition/dash) */}
+              <button
+                type="button"
+                className="wargear-tray-card basic"
+                disabled={
+                  activeOp.ap < 1 ||
+                  activeOp.hasDashedThisActivation ||
+                  activeOp.hasChargedThisTurn ||
+                  heavyShotLockedMove ||
+                  engagedEnemies.length > 0
+                }
+                onClick={() => {
+                  setShowInteractTray(false);
+                  setGameState((p) => (p ? { ...p, actionMode: 'dash' } : p));
+                }}
+              >
+                <div className="wtc-top">
+                  <span className="wtc-title">💨 冲刺 Dash</span>
+                  <span className="wtc-badge">机动微调 · 1AP</span>
+                </div>
+                <div className="wtc-desc">
+                  额外微调移动最多 {gameState.isCounteractWindow ? '2"' : '3"'}（不可翻越二层高台，可让重武器手微调后仍能开火）。
+                </div>
+              </button>
 
               {/* 6. 2AP Fall Back when engaged in melee */}
               {engagedEnemies.length > 0 && (
@@ -3231,12 +3369,16 @@ export function App() {
 
               {/* 7. 1AP Guard Overwatch */}
               {!gameState.isCounteractWindow &&
-                rangedWeapons.length > 0 &&
+                usableRangedWeapons.length > 0 &&
                 engagedEnemies.length === 0 && (
                   <button
                     type="button"
                     className="wargear-tray-card basic"
-                    disabled={activeOp.ap < 1 || activeOp.onGuard}
+                    disabled={
+                      activeOp.ap < 1 ||
+                      activeOp.onGuard ||
+                      (activeOp.order === 'conceal' && !canChangeOrderNow)
+                    }
                     onClick={() => {
                       pushUndoSnapshot(gameState);
                       sfx.playClick();
@@ -3252,6 +3394,7 @@ export function App() {
                                       ...o,
                                       ap: o.ap - 1,
                                       order: 'engage',
+                                      orderDeclaredThisActivation: true,
                                       onGuard: true,
                                     }
                                   : o
@@ -3807,10 +3950,12 @@ export function App() {
           onActivatePloy={handleActivatePloy}
           onSelectSubOption={(subId) =>
             setGameState((p) => {
-              if (!p) return p;
+              if (!p || p.phase !== 'strategy') return p;
               const isEnemySide =
                 (p.mode === 'pvp' && p.activeTurnSide === 'enemy') ||
                 (p.mode === 'online_pvp' && p.onlineRole === 'enemy');
+              const targetSide = isEnemySide ? 'enemy' : 'player';
+              if (p[targetSide].roster.id !== 'admech_clade') return p;
               return isEnemySide
                 ? {
                     ...p,
