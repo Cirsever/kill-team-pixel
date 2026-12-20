@@ -307,16 +307,22 @@ export function isValidStandingSpot(
     destElevation ?? (isPointOnVantage(x, y, killzone) ? mover.elevation ?? 2 : 1);
 
   for (const other of allOperatives) {
-    if (other.uid === mover.uid || other.hp <= 0) continue;
+    if (other.uid === mover.uid || other.hp <= 0 || other.inReserve) continue;
     const otherFloor = getOperativeFloor(other, killzone);
-    // Operatives on 1F interior vs 2F upper roof do NOT block each other's base or engage through the ceiling!
-    if (otherFloor !== targetFloor) continue;
-
     const otherR = getBaseRadiusInches(other.template.baseSize);
     const cDist = distPoints(x, y, other.x, other.y);
     if (cDist < r + otherR - 0.05) {
-      return { ok: false, reason: '同楼层底盘不可与其他特工重叠' };
+      return {
+        ok: false,
+        reason:
+          otherFloor === targetFloor
+            ? '同楼层底盘不可与其他特工重叠'
+            : '上下楼层底盘不可重叠（请错开站位以便清晰区分）',
+      };
     }
+    // Operatives on 1F interior vs 2F upper roof are vertically separated (>2") and do not engage through the ceiling!
+    if (otherFloor !== targetFloor) continue;
+
     if (!allowEngagementRange && other.side !== mover.side && cDist - r - otherR < 1.0) {
       return {
         ok: false,
@@ -531,18 +537,18 @@ export function computeFreeMovePreview(
   if (mode === 'charge') {
     const moverR = getBaseRadiusInches(mover.template.baseSize);
     for (const other of allOperatives) {
-      if (other.hp <= 0 || other.side === mover.side) continue;
+      if (other.hp <= 0 || other.inReserve || other.side === mover.side) continue;
       const otherFloor = getOperativeFloor(other, killzone);
       const bldUnderOther = getVantageBuildingAt(other.x, other.y, killzone);
-      // When charging an enemy inside a 2-story building, automatically match the enemy's floor!
-      const effectiveFloor = bldUnderOther ? otherFloor : 1;
-      if (bldUnderOther && desiredFloor !== effectiveFloor) {
-        desiredFloor = effectiveFloor;
-      }
       const otherR = getBaseRadiusInches(other.template.baseSize);
       const d = distPoints(destX, destY, other.x, other.y);
       const minContact = moverR + otherR + 0.12;
       if (d < minContact) {
+        // When charging an enemy inside a 2-story building, automatically match the enemy's floor!
+        const effectiveFloor = bldUnderOther ? otherFloor : 1;
+        if (bldUnderOther && desiredFloor !== effectiveFloor) {
+          desiredFloor = effectiveFloor;
+        }
         const ang =
           d > 0.05
             ? Math.atan2(destY - other.y, destX - other.x)

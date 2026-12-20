@@ -157,7 +157,7 @@ export function serializeBoardForLlm(state: GameState) {
 export function usesCompletionTokensParam(model: string): boolean {
   const m = model.trim().toLowerCase();
   const base = m.includes('/') ? m.split('/').pop()! : m;
-  return /^(o1|o3|o4|gpt-5)(-|$|\.)/.test(base);
+  return /^(o\d+|gpt-(?:[5-9]|\d{2,}))(-|$|\.)/.test(base);
 }
 
 /**

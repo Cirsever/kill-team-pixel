@@ -248,8 +248,11 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
   it('auto-switches from max_tokens to max_completion_tokens and omits temperature on newer/reasoning models', async () => {
     const { testLlmConnection, usesCompletionTokensParam } = await import('../engine/llmAi');
     expect(usesCompletionTokensParam('gpt-5-mini')).toBe(true);
+    expect(usesCompletionTokensParam('gpt-6')).toBe(true);
+    expect(usesCompletionTokensParam('gpt-6.2-sol')).toBe(true);
     expect(usesCompletionTokensParam('openai/o3-mini')).toBe(true);
     expect(usesCompletionTokensParam('o4-mini')).toBe(true);
+    expect(usesCompletionTokensParam('o5-mini')).toBe(true);
     expect(usesCompletionTokensParam('gpt-4o-mini')).toBe(false);
     expect(usesCompletionTokensParam('deepseek-chat')).toBe(false);
 

@@ -741,11 +741,15 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             ctx.setLineDash([6, 4]);
             ctx.strokeRect(tx + 1, ty + 1, tw - 2, th - 2);
             ctx.setLineDash([]);
+            const cleanF1Name = (t.floor1Name || '一层室内掩体')
+              .replace(/^1F\s*/i, '')
+              .replace(/\s*\(0"攀爬\)\s*/g, '')
+              .trim();
             drawHdPill(
               ctx,
               tx + tw / 2,
-              ty + th - 11,
-              `🏠 1F ${t.floor1Name || '一层室内掩体'} (0"攀爬)`,
+              ty + th + 10,
+              `🏠 1F ${cleanF1Name}`,
               {
                 bg: 'rgba(12, 24, 34, 0.94)',
                 border: '#64d2ff',

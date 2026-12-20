@@ -1346,7 +1346,7 @@ describe('Per-Turn CP Economy, Multi-Ploy Stacking & 2.5D Two-Story Multi-Floor 
     expect(climb2F.climbPenaltyInches).toBe(1.5);
     expect(climb2F.totalInches).toBeGreaterThan(enter1F.totalInches);
 
-    // 3. Separate 1F and 2F base collision: a 2F operative can stand directly above a 1F operative!
+    // 3. Disallow overlapping base footprints across 1F and 2F so miniatures stay cleanly readable and never stack!
     const unitOn1F = { ...scout, x: 7.0, y: 21.8, elevation: 1 as const };
     const secondUnit = { ...st.operatives[1], x: 7.0, y: 24.4, elevation: 1 as const };
     expect(
@@ -1354,6 +1354,9 @@ describe('Per-Turn CP Economy, Multi-Ploy Stacking & 2.5D Two-Story Multi-Floor 
     ).toBe(false);
     expect(
       isValidStandingSpot(7.0, 21.8, secondUnit, st.killzone, [unitOn1F], false, 2).ok
+    ).toBe(false);
+    expect(
+      isValidStandingSpot(8.6, 21.8, secondUnit, st.killzone, [unitOn1F], false, 2).ok
     ).toBe(true);
 
     // 4. In-place 1AP ladder floor switch (1F -> 2F -> 1F) & underfoot description

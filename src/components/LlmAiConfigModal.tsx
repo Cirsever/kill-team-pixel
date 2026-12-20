@@ -15,6 +15,11 @@ interface LlmAiConfigModalProps {
 
 const PRESETS: Array<{ label: string; baseUrl: string; model: string }> = [
   {
+    label: 'OpenAI (gpt-6)',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-6',
+  },
+  {
     label: 'OpenAI (gpt-4o-mini)',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
