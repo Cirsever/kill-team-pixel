@@ -123,8 +123,23 @@ export function inspectWeaponPoolExpectation(
     modifiers.push(`🎯 2层标记光束制导：命中强化至 ${hitTarget}+`);
   }
 
+  // Official Bosspoles: Nobz weapon Hit stat cannot be worse than 5+
+  if (
+    attacker.template.passives.some((p) => p.id === 'gear_nobz_bosspole') &&
+    !attacker.template.templateId.includes('grot') &&
+    hitTarget > 5
+  ) {
+    hitTarget = 5;
+    modifiers.push('🚩 老大战旗 (Bosspoles)：命中下限锁定为 5+');
+  }
+
   let critTarget = 6;
-  if (weapon.rules.includes('lethal_5')) {
+  const defenderArmouredUp = defender.template.passives.some(
+    (p) => p.id === 'nob_armoured_up'
+  );
+  if (defenderArmouredUp) {
+    modifiers.push('🛡️ 浑身铁板甲 (Armoured Up)：低于 6 点无法升格为暴击');
+  } else if (weapon.rules.includes('lethal_5')) {
     critTarget = 5;
     modifiers.push('💥 致命 5+：投出 5 或 6 均为暴击');
   } else if (
@@ -254,7 +269,11 @@ export function rollWeaponAttackPool(
         attackerTeam.activePloys.includes('ploy_lotd_supernatural') ||
         attackerTeam.activePloys.includes('ploy_nobz_riled_up')));
 
-  if (hasSevere && !dice.some((d) => d.status === 'crit')) {
+  if (
+    hasSevere &&
+    !defender.template.passives.some((p) => p.id === 'nob_armoured_up') &&
+    !dice.some((d) => d.status === 'crit')
+  ) {
     const normalDie = dice.find((d) => d.status === 'normal');
     if (normalDie) {
       normalDie.status = 'crit';
@@ -1112,6 +1131,13 @@ export function resolveMeleeStep(
       dmg += 1;
     }
 
+    // Official Klobber Boss 'Ard Git: reduce melee dmg >= 3 by 1
+    const ardGitCut =
+      dmg >= 3 && oppOp.template.passives.some((p) => p.id === 'nob_ard_git')
+        ? 1
+        : 0;
+    dmg -= ardGitCut;
+
     const mit = applyPostDefenseMitigation(dmg, oppOp, oppTeam);
     dmg = mit.finalDmg;
 
@@ -1121,6 +1147,8 @@ export function resolveMeleeStep(
     let strikeMsg = `⚔️【${myOp.template.shortName}】使用${
       chosenDie.status === 'crit' ? '暴击' : '普通'
     }骰【劈砍】，造成 ${dmg} 点伤害${
+      ardGitCut > 0 ? ' (硬汉减伤 -1)' : ''
+    }${
       mit.mitigated > 0 ? ` (对手顽强免伤 ${mit.mitigated} 点)` : ''
     }！`;
 
@@ -1134,8 +1162,14 @@ export function resolveMeleeStep(
 
     newLog.push(strikeMsg);
   } else {
+    const oppWeapon = isAtk ? duel.defenderWeapon : duel.attackerWeapon;
+    const oppHasBrutal = oppWeapon.rules.includes('brutal');
     const hasStormShield = myOp.template.passives.some((p) => p.id === 'storm_shield');
-    if (chosenDie.status === 'crit') {
+    if (oppHasBrutal && chosenDie.status !== 'crit') {
+      newLog.push(
+        `💥【${oppOp.template.shortName}】武器含「残暴 Brutal」：普通骰无法格挡，【${myOp.template.shortName}】该骰被强行震碎！`
+      );
+    } else if (chosenDie.status === 'crit') {
       const oppCritIdx = oppPool.findIndex((d) => d.status === 'crit');
       if (oppCritIdx !== -1) {
         oppPool.splice(oppCritIdx, 1);

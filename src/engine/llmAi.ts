@@ -250,3 +250,90 @@ export async function requestLlmTacticalDecision(
     clearTimeout(timer);
   }
 }
+
+export interface LlmConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+}
+
+/**
+ * Sends a lightweight probe to the configured OpenAI-compatible endpoint so players
+ * can confirm their API URL, key, model name, and browser CORS reachability before playing.
+ */
+export async function testLlmConnection(
+  config: LlmAiConfig,
+  timeoutMs = 10000
+): Promise<LlmConnectionTestResult> {
+  const baseUrl = config.baseUrl.trim().replace(/\/+$/, '');
+  const model = config.model.trim();
+  if (!baseUrl || !model) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      message: '请先填写 API Base URL 与模型名称 (Model)。',
+    };
+  }
+
+  const endpoint = `${baseUrl}/chat/completions`;
+  const startedAt = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (config.apiKey.trim()) {
+      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+    }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 16,
+        messages: [{ role: 'user', content: '请只回复 OK' }],
+      }),
+    });
+    const latencyMs = Math.round(performance.now() - startedAt);
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errJson = (await res.json()) as { error?: { message?: string } };
+        detail = errJson.error?.message ? ` · ${errJson.error.message}` : '';
+      } catch {
+        // ignore parse error
+      }
+      return {
+        ok: false,
+        latencyMs,
+        message: `HTTP ${res.status} 请求失败${detail}`,
+      };
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const reply = data.choices?.[0]?.message?.content?.trim() || '(空响应)';
+    return {
+      ok: true,
+      latencyMs,
+      message: `连接成功 (${latencyMs}ms) · 模型回复：${reply.slice(0, 40)}`,
+    };
+  } catch (err) {
+    const latencyMs = Math.round(performance.now() - startedAt);
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      latencyMs,
+      message: isAbort
+        ? `连接超时 (>${timeoutMs / 1000}s)，请检查网络或接口地址。`
+        : '网络/CORS 错误：若使用本地 Ollama，请设置 OLLAMA_ORIGINS=*；若为云端 API，请检查域名是否允许浏览器直连。',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

@@ -501,20 +501,20 @@ const ALT_WEAPON_LOADOUTS_BY_TEMPLATE: Record<string, WeaponLoadoutOption[]> = {
       ],
     },
   ],
-  // 兽人老大队 · 杀手大老大全部官方配装组合（动力钳/大砍刀 + 复合火箭/改装射枪/大射枪钉棍）
+  // 兽人老大队 · 杀手大老大官方配装（动力钳/改装砍刀 + 复合火箭/改装射枪，或 大口径射枪+霸王铁棍）
   nob_killa_boss: [
     {
       id: 'nob_kb_klaw_shoota',
-      label: '动力大钳 + 改装大射枪 (弹幕+拆甲)',
-      summary: '配弹药屁精 3" 内可双射射枪，近战 5/7 撕裂钳！',
+      label: '动力钳 + 改装射枪 (5A 5+ 射具双射)',
+      summary: '配弹药屁精 3" 内可双射射枪，近战 4A 3+ 5/7 Brutal/Shock',
       weapons: [
         {
           id: 'nob_kb_ks',
-          name: '改装大射枪',
-          nameEn: 'Kustom Shoota',
+          name: '改装射枪',
+          nameEn: 'Kustom shoota',
           type: 'ranged',
-          attacks: 4,
-          hit: 4,
+          attacks: 5,
+          hit: 5,
           dmgNormal: 3,
           dmgCrit: 4,
           rules: ['ceaseless'],
@@ -522,60 +522,90 @@ const ALT_WEAPON_LOADOUTS_BY_TEMPLATE: Record<string, WeaponLoadoutOption[]> = {
         {
           id: 'nob_kb_klaw2',
           name: '液压巨型动力钳',
-          nameEn: 'Power Klaw',
+          nameEn: 'Power klaw',
           type: 'melee',
           attacks: 4,
           hit: 3,
           dmgNormal: 5,
           dmgCrit: 7,
-          rules: ['rending'],
+          rules: ['brutal', 'shock'],
         },
       ],
     },
     {
       id: 'nob_kb_choppa_rokkit',
-      label: '改装大砍刀 + 复合火箭 (稳定+穿甲)',
-      summary: '5骰高命中稳定砍刀 + 范围爆破火箭弹',
+      label: '改装砍刀 + 复合火箭 (5A Lethal 5+)',
+      summary: '官方砍刀 5A 3+ 4/5 Lethal 5+，配 8" 复合火箭',
       weapons: [
         {
           id: 'nob_kb_rk2',
-          name: '复合火箭大枪',
-          nameEn: 'Kombi-Rokkit',
+          name: '复合火箭 (火箭)',
+          nameEn: 'Kombi-rokkit (rokkit)',
           type: 'ranged',
-          attacks: 4,
-          hit: 4,
+          range: 8,
+          attacks: 6,
+          hit: 5,
           dmgNormal: 4,
           dmgCrit: 5,
-          rules: ['piercing_1', 'blast_2'],
+          rules: ['blast_2'],
         },
         {
           id: 'nob_kb_ch',
           name: '改装大砍刀',
-          nameEn: 'Kustom Choppa',
+          nameEn: 'Kustom choppa',
           type: 'melee',
           attacks: 5,
           hit: 3,
           dmgNormal: 4,
-          dmgCrit: 6,
-          rules: ['balanced'],
+          dmgCrit: 5,
+          rules: ['lethal_5'],
+        },
+      ],
+    },
+    {
+      id: 'nob_kb_choppa_shoota',
+      label: '改装砍刀 + 改装射枪 (射具双射流)',
+      summary: '射枪配屁精双射 + 砍刀 5A 3+ Lethal 5+',
+      weapons: [
+        {
+          id: 'nob_kb_ks2',
+          name: '改装射枪',
+          nameEn: 'Kustom shoota',
+          type: 'ranged',
+          attacks: 5,
+          hit: 5,
+          dmgNormal: 3,
+          dmgCrit: 4,
+          rules: ['ceaseless'],
+        },
+        {
+          id: 'nob_kb_ch2',
+          name: '改装大砍刀',
+          nameEn: 'Kustom choppa',
+          type: 'melee',
+          attacks: 5,
+          hit: 3,
+          dmgNormal: 4,
+          dmgCrit: 5,
+          rules: ['lethal_5'],
         },
       ],
     },
     {
       id: 'nob_kb_bigshoota_stick',
-      label: '改装大射枪 + 钉头铁棍 (火力压制)',
-      summary: '6骰弹幕倾泻(配屁精双射!) + 震荡控场铁棍',
+      label: '大口径射枪 + 霸王铁棍 (官方套装)',
+      summary: 'Focused 5A 4+ 4/5 Ceaseless (配屁精双射!) + Gitstikka 4/5',
       weapons: [
         {
           id: 'nob_kb_bs',
-          name: '改装大口径射枪',
-          nameEn: 'Kustom Big Shoota',
+          name: '大口径射枪 (集中)',
+          nameEn: 'Kustom big shoota (focused)',
           type: 'ranged',
-          attacks: 6,
+          attacks: 5,
           hit: 4,
-          dmgNormal: 3,
-          dmgCrit: 4,
-          rules: ['ceaseless', 'torrent_2'],
+          dmgNormal: 4,
+          dmgCrit: 5,
+          rules: ['ceaseless'],
         },
         {
           id: 'nob_kb_stick',
@@ -585,72 +615,186 @@ const ALT_WEAPON_LOADOUTS_BY_TEMPLATE: Record<string, WeaponLoadoutOption[]> = {
           attacks: 4,
           hit: 3,
           dmgNormal: 4,
-          dmgCrit: 6,
-          rules: ['stun', 'shock'],
+          dmgCrit: 5,
+          rules: [],
         },
       ],
     },
   ],
-  // 兽人老大队 · 敲头铁锤老大备选（复合火箭 + 碎颅重锤）
+  // 兽人老大队 · 敲头铁锤老大备选（官方 Kombi-rokkit，或改为普通老大 Boss Nob）
   nob_klobber_boss: [
     {
       id: 'nob_kl_rokkit_maul',
-      label: '复合火箭大枪 + 碎颅重锤',
-      summary: '中远距破甲爆破火箭 + 贴脸震慑重锤',
+      label: '复合火箭 + 碎颅重锤 (官方可选)',
+      summary: '官方 Klobber Boss 备选：6A 5+ 4/5 (8" / Blast 1" / Limited 1)',
       weapons: [
         {
           id: 'nob_kl_rk',
-          name: '复合火箭大枪',
-          nameEn: 'Kombi-Rokkit',
+          name: '复合火箭 (火箭)',
+          nameEn: 'Kombi-rokkit (rokkit)',
           type: 'ranged',
-          attacks: 4,
-          hit: 4,
+          range: 8,
+          attacks: 6,
+          hit: 5,
           dmgNormal: 4,
           dmgCrit: 5,
-          rules: ['piercing_1', 'blast_2'],
+          rules: ['blast_2'],
         },
         {
           id: 'nob_kl_maul2',
           name: '碎颅重锤 Gobsmakka',
           nameEn: 'Gobsmakka',
           type: 'melee',
+          attacks: 5,
+          hit: 3,
+          dmgNormal: 4,
+          dmgCrit: 5,
+          rules: ['shock'],
+        },
+      ],
+    },
+    {
+      id: 'nob_kl_boss_nob_klaw',
+      label: '🔄 编为【普通老大 Boss Nob】(射枪+动力钳)',
+      summary: '补齐官方第 6 张卡 Boss Nob：5A 5+ 射枪 + 动力钳 Brutal/Shock',
+      weapons: [
+        {
+          id: 'nob_bn_ks',
+          name: '改装射枪',
+          nameEn: 'Kustom shoota',
+          type: 'ranged',
+          attacks: 5,
+          hit: 5,
+          dmgNormal: 3,
+          dmgCrit: 4,
+          rules: ['ceaseless'],
+        },
+        {
+          id: 'nob_bn_klaw',
+          name: '液压动力钳',
+          nameEn: 'Power klaw',
+          type: 'melee',
           attacks: 4,
           hit: 3,
           dmgNormal: 5,
           dmgCrit: 7,
-          rules: ['stun', 'shock'],
+          rules: ['brutal', 'shock'],
         },
       ],
     },
   ],
-  // 兽人老大队 · 哒咔老大备选（精准独头射枪 + 动力钳）
+  // 兽人老大队 · 哒咔老大备选（官方 Spray 扫射模式，或改为双动力钳 Klaw Boss）
   nob_dakka_boss: [
     {
-      id: 'nob_dk_klaw_build',
-      label: '改装双联大射枪 + 动力大钳',
-      summary: '强化近战收割能力（配弹药屁精双射弹幕）',
+      id: 'nob_dk_spray_build',
+      label: '双联改装射枪 (扫射 Spray) + 拳头',
+      summary: '官方三模式之一：多目标扫射 Heavy (Reposition only)',
       weapons: [
         {
-          id: 'nob_dk_sh2',
-          name: '改装双联大射枪',
-          nameEn: 'Kustom Shoota Deck',
+          id: 'nob_dk_spray',
+          name: '双联改装射枪 (扫射)',
+          nameEn: 'Kustom shootas (spray)',
           type: 'ranged',
           attacks: 5,
-          hit: 4,
+          hit: 5,
           dmgNormal: 3,
           dmgCrit: 4,
           rules: ['torrent_2', 'ceaseless'],
         },
         {
-          id: 'nob_dk_kl',
-          name: '液压动力钳',
-          nameEn: 'Power Klaw',
+          id: 'nob_dk_fists2',
+          name: '大铁拳头',
+          nameEn: 'Fists',
           type: 'melee',
           attacks: 4,
-          hit: 4,
+          hit: 3,
+          dmgNormal: 3,
+          dmgCrit: 4,
+          rules: [],
+        },
+      ],
+    },
+    {
+      id: 'nob_dk_klaw_boss',
+      label: '🔄 编为【双动力钳老大 Klaw Boss】',
+      summary: '补齐官方第 7 张卡 Klaw Boss：纯近战 Power klaws 4A 3+ 5/7 Brutal/Ceaseless/Shock',
+      weapons: [
+        {
+          id: 'nob_klaw_boss_dual',
+          name: '双持液压动力钳',
+          nameEn: 'Power klaws',
+          type: 'melee',
+          attacks: 4,
+          hit: 3,
           dmgNormal: 5,
           dmgCrit: 7,
-          rules: ['rending'],
+          rules: ['brutal', 'ceaseless', 'shock'],
+        },
+      ],
+    },
+  ],
+  // 兽人老大队 · 烧烤老大官方喷火模式切换
+  nob_skorcha_boss: [
+    {
+      id: 'nob_sk_torrent_build',
+      label: '大喷火 (洪流 12" Torrent 2") + 霸王铁棍',
+      summary: '官方 12" 远程洪流模式：5A 2+ 3/3 Saturate Torrent 2"',
+      weapons: [
+        {
+          id: 'nob_sk_flamer_t',
+          name: '大喷火 (洪流)',
+          nameEn: 'Big skorcha (torrent)',
+          type: 'ranged',
+          range: 12,
+          attacks: 5,
+          hit: 2,
+          dmgNormal: 3,
+          dmgCrit: 3,
+          rules: ['heavy_dash', 'saturate', 'torrent_2'],
+        },
+        {
+          id: 'nob_sk_stick2',
+          name: '霸王铁棍',
+          nameEn: 'Gitstikka',
+          type: 'melee',
+          attacks: 4,
+          hit: 3,
+          dmgNormal: 4,
+          dmgCrit: 5,
+          rules: [],
+        },
+      ],
+    },
+  ],
+  // 兽人老大队 · 枪手屁精备用火箭模式
+  nob_gun_grot: [
+    {
+      id: 'nob_gg_rokkit_build',
+      label: '备用复合枪 (火箭模式 8")',
+      summary: '官方 Kombi-rokkit (rokkit)：6A 4+ 4/5 Blast 1" (老大6"内偷射自伤2D3)',
+      weapons: [
+        {
+          id: 'nob_gg_rk',
+          name: '备用复合枪 (火箭)',
+          nameEn: 'Kombi-rokkit (rokkit)',
+          type: 'ranged',
+          range: 8,
+          attacks: 6,
+          hit: 4,
+          dmgNormal: 4,
+          dmgCrit: 5,
+          rules: ['blast_2'],
+        },
+        {
+          id: 'nob_gg_fist2',
+          name: '小拳头',
+          nameEn: 'Fists',
+          type: 'melee',
+          attacks: 3,
+          hit: 5,
+          dmgNormal: 1,
+          dmgCrit: 2,
+          rules: [],
         },
       ],
     },
@@ -685,6 +829,8 @@ export interface PersonalWargearItem {
   detailDesc: string;
   bonusWounds?: number;
   bonusMove?: number;
+  bonusSave?: number; // e.g. -1 improves Save from 5+ to 4+
+  teamWideNonGrot?: boolean; // Applies to all non-Grot operatives in the roster
   grantOptimisedGait?: boolean;
   meleeCritDmgBonus?: number;
   meleeAddRules?: WeaponRuleKey[];
@@ -1201,28 +1347,43 @@ export const PERSONAL_WARGEAR_POOL: PersonalWargearItem[] = [
     },
   },
 
-  // ---- 兽人老大队 (Nobz Mob) 4 种铁血专属装备 ----
+  // ---- 兽人老大队 (Nobz Mob) 官方 4 件阵营专属装备 (2026.12 PDF) ----
   {
     id: 'nobz_bosspole',
-    name: '老大霸气战旗',
-    nameEn: 'Bosspole',
+    name: '老大战旗',
+    nameEn: 'Bosspoles',
     icon: '🚩',
     epCost: 1,
     factions: ['nobz_mob'],
-    shortEffect: '最大生命值 +2 HP（铁血扛打）',
-    detailDesc: '背上插着炫耀战功的狰狞铁旗，激励斗志令该老大最大生命值 +2 HP！',
-    bonusWounds: 2,
+    teamWideNonGrot: true,
+    shortEffect: '全队老大(不含屁精)：免疫 APL 修正 & 命中不差于 5+',
+    detailDesc:
+      '官方规则：装备后全队老大（不含屁精）免疫一切 APL 变更，且所有武器命中 Hit 需求最差不会低于 5+（受伤也不掉到 6+）！',
+  },
+  {
+    id: 'nobz_eavy_armour',
+    name: '焊铁重甲',
+    nameEn: "'Eavy Armour",
+    icon: '🛡️',
+    epCost: 1,
+    factions: ['nobz_mob'],
+    teamWideNonGrot: true,
+    shortEffect: '全队老大(不含屁精)：移动 -1" (6"→5") & 护甲 +1 (5+→4+)',
+    detailDesc:
+      '官方规则：往老大身上焊满厚铁板，全队老大（不含屁精）移动力 -1"（6"→5"），防御存档 Save 提升 1 点（5+→4+）！',
+    bonusMove: -1,
+    bonusSave: -1,
   },
   {
     id: 'nobz_skav_squig',
-    name: '咬人小史古格',
+    name: '咬人史古格',
     nameEn: 'Skav Squig',
     icon: '🦷',
     epCost: 1,
     factions: ['nobz_mob'],
-    shortEffect: '主动1AP · 6"飞扑 · 震慑减 -1APL',
+    shortEffect: '每局1次 · 6"内敌方激活 D6>APL 则该次激活 -1 APL (无伤)',
     detailDesc:
-      '放出一只饥饿的小史古格飞扑撕咬（1AP, 射程6"）：造成 2~4 点伤害并令目标行动点 APL -1！',
+      '官方规则：敌方特工在任一老大 6" 可见范围内激活时可触发，投 1 颗 D6，若点数高于其 APL 则令该敌方本次激活 -1 APL（无伤害，整局 1 次）。',
     extraUniqueAction: {
       id: 'ua_ork_stun_grenade',
       name: '放出咬人史古格',
@@ -1230,34 +1391,23 @@ export const PERSONAL_WARGEAR_POOL: PersonalWargearItem[] = [
       apCost: 1,
       range: 6,
       oncePerBattle: true,
-      description: '向 6" 内敌军放出史古格，造成 2~4 点撕咬伤害并震慑削减 1 点行动点 (APL -1)！',
-      tabletopNote: '复刻桌面老大队专属装备 Skav Squig 的干扰效果！',
+      description: '干扰 6" 内敌军：投 D6 > 目标 APL 则震慑削减 1 点行动点 (-1 APL，官方无直接伤害)。',
+      tabletopNote: '官方 Skav Squig 2026.12 PDF：仅干扰 APL，不造成伤害，整局限 1 次。',
       effectType: 'aoe_attack',
     },
   },
   {
-    id: 'nobz_mega_slugs',
-    name: '改装超级大弹匣',
-    nameEn: 'Kustom Drum Mag',
-    icon: '🔩',
+    id: 'nobz_mek_speshul',
+    name: '技霸特改枪械',
+    nameEn: 'Mek Speshul',
+    icon: '🔧',
     epCost: 1,
     factions: ['nobz_mob'],
     requiresRanged: true,
-    shortEffect: '远程获「均衡 Balanced」与「精准 1」',
-    detailDesc: '塞满重型爆裂弹丸的超大容量弹鼓，使该特工远程射击获「均衡」与「精准 1」！',
-    rangedAddRules: ['balanced', 'accurate_1'],
-  },
-  {
-    id: 'nobz_spiked_knuckles',
-    name: '钉刺大铁指虎',
-    nameEn: 'Spiked Knuckles',
-    icon: '🥊',
-    epCost: 1,
-    factions: ['nobz_mob'],
-    shortEffect: '近战暴伤 +1 & 获「震撼 Shock」',
-    detailDesc: '打架专用的焊刺厚铁护手，令近战暴击伤害 +1 且首次暴击额外挑飞敌方 1 颗未解决骰！',
-    meleeCritDmgBonus: 1,
-    meleeAddRules: ['shock'],
+    shortEffect: '射具(不含大口径)/手枪：伤害 +1/+1（失败骰每颗自伤 1HP）',
+    detailDesc:
+      '官方规则：每转折点 1 次，使用 shoota（不含 kustom big shoota）或 slugga 射击时普通/暴击伤害均 +1，但每丢弃 1 颗失败骰对射手自伤 1 HP！',
+    rangedDmgBonus: 1,
   },
 ];
 
@@ -1316,13 +1466,25 @@ export function applySquadCustomizationsToRoster(
 ): RosterDefinition {
   if (!config) return roster;
 
+  // Collect team-wide non-Grot faction equipment (e.g. Bosspoles, 'Eavy Armour) so they affect all Nobz once
+  const teamWideGearIds = new Set<string>();
+  for (const op of roster.operatives) {
+    for (const gid of config[op.templateId]?.personalGearIds ?? []) {
+      const meta = getPersonalWargearById(gid);
+      if (meta?.teamWideNonGrot) teamWideGearIds.add(gid);
+    }
+  }
+
   const customizedOperatives: OperativeTemplate[] = roster.operatives.map((orig) => {
     const custom = config[orig.templateId];
-    if (!custom) return orig;
+    const isGrot = orig.templateId.includes('grot');
+    const inheritedGearIds = isGrot ? [] : Array.from(teamWideGearIds);
+    if (!custom && inheritedGearIds.length === 0) return orig;
 
     const options = getOperativeWeaponOptions(orig);
-    const chosenOpt =
-      options.find((o) => o.id === custom.weaponOptionId) ?? options[0];
+    const chosenOpt = custom?.weaponOptionId
+      ? options.find((o) => o.id === custom.weaponOptionId) ?? options[0]
+      : options[0];
 
     let weapons: WeaponProfile[] = chosenOpt.weapons.map((w) => ({
       ...w,
@@ -1330,17 +1492,21 @@ export function applySquadCustomizationsToRoster(
     }));
     let wounds = orig.wounds;
     let move = orig.move;
+    let save = orig.save;
     let invulnSave = chosenOpt.bonusInvulnSave ?? orig.invulnSave;
     const passives = [...orig.passives];
     const uniqueActions = [...orig.uniqueActions];
 
-    const gearIds = custom.personalGearIds ?? [];
-    for (const gid of gearIds) {
+    const mergedGearIds = Array.from(
+      new Set([...(custom?.personalGearIds ?? []), ...inheritedGearIds])
+    );
+    for (const gid of mergedGearIds) {
       const g = getPersonalWargearById(gid);
       if (!g) continue;
 
       if (g.bonusWounds) wounds += g.bonusWounds;
-      if (g.bonusMove) move += g.bonusMove;
+      if (g.bonusMove) move = Math.max(3, move + g.bonusMove);
+      if (g.bonusSave) save = Math.max(2, Math.min(6, save + g.bonusSave));
 
       if (g.grantOptimisedGait && !passives.some((p) => p.id === 'optimised_gait')) {
         passives.push({
@@ -1350,12 +1516,12 @@ export function applySquadCustomizationsToRoster(
           triggerLabel: '装备加成',
           description: g.shortEffect,
         });
-      } else {
+      } else if (!passives.some((p) => p.id === `gear_${g.id}`)) {
         passives.push({
           id: `gear_${g.id}`,
           name: `${g.icon}${g.name}`,
           nameEn: g.nameEn,
-          triggerLabel: '单兵挂载',
+          triggerLabel: g.teamWideNonGrot ? '全队光环' : '单兵挂载',
           description: g.shortEffect,
         });
       }
@@ -1399,6 +1565,7 @@ export function applySquadCustomizationsToRoster(
       ...orig,
       wounds,
       move,
+      save,
       invulnSave,
       weapons,
       passives,

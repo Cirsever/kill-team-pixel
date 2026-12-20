@@ -31,12 +31,42 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
     expect(TAC_OPS.some((t) => t.id === 'flare_signal')).toBe(true);
   });
 
-  it('gives Nobz Mob multiple authentic Armageddon weapon loadouts (Power Klaw / Choppa / Kombi-Rokkit / Kustom Shoota / Big Shoota)', () => {
+  it('gives Nobz Mob official Armageddon 2026.12 stats, weapons, loadouts (incl. Boss Nob / Klaw Boss), and team-wide equipment', async () => {
+    const { applySquadCustomizationsToRoster } = await import('../data/loadouts');
     const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
     const killa = nobz.operatives.find((o) => o.templateId === 'nob_killa_boss')!;
-    expect(getOperativeWeaponOptions(killa).length).toBeGreaterThanOrEqual(4);
+    expect(killa.apl).toBe(3);
+    expect(killa.wounds).toBe(16);
+    expect(killa.baseSize).toBe('40mm');
+    expect(getOperativeWeaponOptions(killa).length).toBeGreaterThanOrEqual(5);
+
     const klobber = nobz.operatives.find((o) => o.templateId === 'nob_klobber_boss')!;
-    expect(getOperativeWeaponOptions(klobber).length).toBeGreaterThanOrEqual(2);
+    expect(klobber.apl).toBe(3);
+    expect(klobber.wounds).toBe(15);
+    expect(getOperativeWeaponOptions(klobber).length).toBeGreaterThanOrEqual(3);
+
+    const dakka = nobz.operatives.find((o) => o.templateId === 'nob_dakka_boss')!;
+    expect(getOperativeWeaponOptions(dakka).some((o) => o.id === 'nob_dk_klaw_boss')).toBe(true);
+
+    const grot = nobz.operatives.find((o) => o.templateId === 'nob_bomb_grot')!;
+    expect(grot.save).toBe(5);
+    expect(grot.wounds).toBe(5);
+
+    const knifeGrot = nobz.operatives.find((o) => o.templateId === 'nob_knife_grot')!;
+    expect(knifeGrot.weapons.some((w) => w.type === 'ranged')).toBe(false);
+    expect(knifeGrot.concealChargeAlways).toBe(true);
+
+    // Team-wide 'Eavy Armour & Bosspoles affect all Nobz but exclude Grots!
+    const customized = applySquadCustomizationsToRoster(nobz, {
+      nob_killa_boss: { personalGearIds: ['nobz_eavy_armour', 'nobz_bosspole'] },
+    });
+    const modDakka = customized.operatives.find((o) => o.templateId === 'nob_dakka_boss')!;
+    const modGrot = customized.operatives.find((o) => o.templateId === 'nob_bomb_grot')!;
+    expect(modDakka.move).toBe(5);
+    expect(modDakka.save).toBe(4);
+    expect(modDakka.passives.some((p) => p.id === 'gear_nobz_bosspole')).toBe(true);
+    expect(modGrot.move).toBe(6);
+    expect(modGrot.save).toBe(5);
   });
 
   it('deploys Legion of the Damned with 2 on-board + 6 in Reserve and materialises max 2 per Turning Point', () => {

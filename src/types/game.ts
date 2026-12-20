@@ -47,7 +47,8 @@ export type WeaponRuleKey =
   | 'devastating_2'
   | 'accurate_1'
   | 'heavy_dash'
-  | 'shock';
+  | 'shock'
+  | 'brutal';
 
 export interface WeaponProfile {
   id: string;
