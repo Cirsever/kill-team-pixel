@@ -1134,7 +1134,7 @@ describe('Space Wolves Exclusive Relics & Chess/Go Competitive Match Architectur
       (o) => o.templateId === 'ws_trapmaster'
     )!;
     expect(leader.weapons.every((w) => w.rules.includes('balanced'))).toBe(true);
-    expect(trapmaster.wounds).toBe(13); // 12 + 1 from Russ Purity Seal
+    expect(trapmaster.wounds).toBe(14); // 13 (official KT3E) + 1 from sw_purity_seal
   });
 
   it('builds all 3 Chess-style Tactical Endgame Puzzles cleanly and resolves instant puzzle victory', () => {

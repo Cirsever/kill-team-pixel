@@ -213,4 +213,35 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
     expect(enemySgt.pyromortisBoost).toBe(2);
     expect(enemySgt.ap).toBe(3);
   });
+
+  it('verifies calibrated official KT3E stats across LotD, Wolf Scouts, AoD, Kommandos, and pure Pathfinders', () => {
+    const lotd = ALL_ROSTERS.find((r) => r.id === 'lotd_spectral')!;
+    const lotdSgt = lotd.operatives.find((o) => o.templateId === 'lotd_sergeant')!;
+    expect(lotdSgt.apl).toBe(2);
+    expect(lotdSgt.wounds).toBe(13);
+    const lotdTrooper = lotd.operatives.find((o) => o.templateId === 'lotd_spectral_1')!;
+    expect(lotdTrooper.apl).toBe(2);
+    expect(lotdTrooper.wounds).toBe(12);
+    expect(lotdTrooper.weapons.find((w) => w.type === 'melee')!.rules).toContain('brutal');
+
+    const ws = ALL_ROSTERS.find((r) => r.id === 'sw_wolf_scouts')!;
+    for (const op of ws.operatives.filter((o) => !o.isBeastOrDrone)) {
+      expect(op.wounds).toBe(13);
+    }
+
+    const aod = ALL_ROSTERS.find((r) => r.id === 'aod_intercession')!;
+    expect(aod.operatives.find((o) => o.templateId === 'sm_sniper')!.move).toBe(7);
+
+    const ork = ALL_ROSTERS.find((r) => r.id === 'ork_kommandos')!;
+    const orkNob = ork.operatives.find((o) => o.templateId === 'ork_nob')!;
+    expect(orkNob.wounds).toBe(13);
+    expect(orkNob.weapons.find((w) => w.type === 'melee')!.rules).toContain('brutal');
+
+    const tau = ALL_ROSTERS.find((r) => r.id === 'tau_pathfinders')!;
+    expect(tau.operatives.some((o) => o.nameEn.includes('XV26'))).toBe(false);
+    const marksman = tau.operatives.find((o) => o.templateId === 'tau_stealth')!;
+    expect(marksman.wounds).toBe(8);
+    expect(marksman.apl).toBe(2);
+    expect(marksman.save).toBe(5);
+  });
 });
