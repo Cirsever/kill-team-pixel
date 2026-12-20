@@ -51,6 +51,24 @@ export function inspectWeaponPoolExpectation(
 
   if (
     weapon.type === 'melee' &&
+    attacker.template.sprite.startsWith('lotd_') &&
+    (attacker.pyromortisBoost ?? 0) >= 4
+  ) {
+    numAttacks = Math.min(5, numAttacks + 1);
+    modifiers.push('🔥 亡火 4 级沸腾：近战攻击骰 +1 颗（上限5）');
+  }
+
+  if (
+    weapon.type === 'melee' &&
+    (attacker.riledTokens ?? 0) > 0 &&
+    attacker.order === 'engage'
+  ) {
+    numAttacks = Math.min(5, numAttacks + 1);
+    modifiers.push('😡 激怒标记 (Riled)：攻击骰 +1 颗，狂暴反击！');
+  }
+
+  if (
+    weapon.type === 'melee' &&
     inEnemyStorm &&
     defenderTeam.activePloys.includes('ploy_storms_bite')
   ) {
@@ -109,6 +127,13 @@ export function inspectWeaponPoolExpectation(
   if (weapon.rules.includes('lethal_5')) {
     critTarget = 5;
     modifiers.push('💥 致命 5+：投出 5 或 6 均为暴击');
+  } else if (
+    weapon.type === 'ranged' &&
+    attacker.template.sprite.startsWith('lotd_') &&
+    (attacker.pyromortisBoost ?? 1) >= defender.template.apl
+  ) {
+    critTarget = 5;
+    modifiers.push(`🔥 咒缚亡火 ${attacker.pyromortisBoost ?? 1} 级：对 ${defender.template.apl} APL 敌军获【致命 5+】`);
   } else if (
     inFriendlyStorm &&
     weapon.type === 'melee' &&
@@ -170,7 +195,13 @@ export function rollWeaponAttackPool(
       val === 1 &&
       (weapon.rules.includes('ceaseless') ||
         attackerTeam.activePloys.includes('ploy_combat_doctrine') ||
-        attackerTeam.activePloys.includes('ploy_montka'))
+        attackerTeam.activePloys.includes('ploy_montka') ||
+        (weapon.type === 'ranged' &&
+          (attackerTeam.selectedSubOptionId === 'nobz_dakka_storm' ||
+            attackerTeam.activePloys.includes('ploy_nobz_dakka'))) ||
+        (weapon.type === 'ranged' &&
+          attackerTeam.selectedSubOptionId === 'montka_strike' &&
+          (targeting?.distanceInches ?? 99) <= 8))
     ) {
       val = rollD6();
       rerolled = true;
@@ -185,11 +216,17 @@ export function rollWeaponAttackPool(
     (weapon.type === 'ranged' &&
       (attackerTeam.selectedSubOptionId === 'sharpshooter' ||
         attackerTeam.selectedSubOptionId === 'protector' ||
+        attackerTeam.selectedSubOptionId === 'kauyon_ambush' ||
+        attackerTeam.activePloys.includes('ploy_univ_suppress') ||
         defender.markerlights >= 1)) ||
     (weapon.type === 'melee' &&
       (attackerTeam.selectedSubOptionId === 'saga_warrior' ||
         attackerTeam.selectedSubOptionId === 'conqueror' ||
         attackerTeam.selectedSubOptionId === 'dueller' ||
+        attackerTeam.selectedSubOptionId === 'goffs_brawl' ||
+        attackerTeam.selectedSubOptionId === 'nobz_waaagh_bash' ||
+        attackerTeam.activePloys.includes('ploy_nobz_riled_up') ||
+        attackerTeam.activePloys.includes('ploy_lotd_supernatural') ||
         (attackerTeam.selectedSubOptionId === 'blackmanes' && inFriendlyStorm) ||
         attackerTeam.activePloys.includes('ploy_waaagh')));
 
@@ -213,13 +250,29 @@ export function rollWeaponAttackPool(
     (weapon.type === 'ranged' && attackerTeam.activePloys.includes('ploy_martial_protocol')) ||
     (weapon.type === 'melee' &&
       (attackerTeam.activePloys.includes('ploy_pack_ambush') ||
-        attackerTeam.activePloys.includes('ploy_death_howl')));
+        attackerTeam.activePloys.includes('ploy_death_howl') ||
+        attackerTeam.activePloys.includes('ploy_lotd_supernatural') ||
+        attackerTeam.activePloys.includes('ploy_nobz_riled_up')));
 
   if (hasSevere && !dice.some((d) => d.status === 'crit')) {
     const normalDie = dice.find((d) => d.status === 'normal');
     if (normalDie) {
       normalDie.status = 'crit';
       notes.push('💥「重创 Severe」触发：1 颗普通命中升格为暴击！');
+    }
+  }
+
+  if (
+    (attackerTeam.selectedSubOptionId === 'plague_decay' ||
+      attackerTeam.selectedSubOptionId === 'lotd_vengeance' ||
+      (weapon.type === 'ranged' && attackerTeam.activePloys.includes('ploy_nobz_dakka'))) &&
+    !dice.some((d) => d.status === 'crit') &&
+    dice.filter((d) => d.status === 'normal').length >= 2
+  ) {
+    const normalDie = dice.find((d) => d.status === 'normal');
+    if (normalDie) {
+      normalDie.status = 'crit';
+      notes.push('🔥 阵营爆发触发：1 颗普通命中升格为暴击！');
     }
   }
 
@@ -286,10 +339,16 @@ function computeDefenseParams(
   if (
     piercing > 0 &&
     ((defInStorm && defenderTeam.activePloys.includes('ploy_cloaked_storm')) ||
-      defenderTeam.activePloys.includes('ploy_runic_wards'))
+      defenderTeam.activePloys.includes('ploy_runic_wards') ||
+      defenderTeam.activePloys.includes('ploy_lotd_witchfire_veil') ||
+      Boolean(targeting?.bunkerProtected))
   ) {
     piercing = Math.max(0, piercing - 1);
-    defNotes.push('❄️ 风暴/符文护身符：抵消敌方 1 点穿甲');
+    defNotes.push(
+      targeting?.bunkerProtected
+        ? '🏰 加固碉堡 1F 射孔：抵消敌方 1 点穿甲！'
+        : '🛡️ 护盾/幽火帷幕：抵消敌方 1 点穿甲'
+    );
   }
 
   const useInvuln =
@@ -480,7 +539,12 @@ export function executeShootingDefenseRoll(
         defenderTeam.selectedSubOptionId === 'morkai')) ||
     defenderTeam.activePloys.includes('ploy_cloud_of_flies') ||
     defenderTeam.activePloys.includes('ploy_and_they_shall_know') ||
-    defenderTeam.selectedSubOptionId === 'bulwark';
+    defenderTeam.selectedSubOptionId === 'bulwark' ||
+    defenderTeam.selectedSubOptionId === 'rotten_resilience' ||
+    defenderTeam.selectedSubOptionId === 'lotd_insubstantial' ||
+    defenderTeam.activePloys.includes('ploy_lotd_witchfire_veil') ||
+    (defenderTeam.selectedSubOptionId === 'blood_axes' &&
+      (seq.targeting.inCover || defender.order === 'conceal'));
 
   const extraLines = [...seq.summaryLines];
   if (freeDefReroll) {
@@ -654,6 +718,10 @@ export function recomputeShootingOutcome(
       defenderTeam.activePloys.includes('ploy_just_a_scratch') &&
       atkNormals > 0
     ) {
+      const cut = Math.min(rawDmg, 2);
+      rawDmg -= cut;
+      haloSaved += cut;
+    } else if (defenderTeam.activePloys.includes('ploy_nobz_duff_up')) {
       const cut = Math.min(rawDmg, 2);
       rawDmg -= cut;
       haloSaved += cut;

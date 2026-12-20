@@ -77,6 +77,8 @@ export function createInitialGameState(params: {
   enemyEquipment?: EquipmentId[];
   playerSquadCustom?: SquadCustomConfig;
   enemySquadCustom?: SquadCustomConfig;
+  playerSubOptionId?: string;
+  enemySubOptionId?: string;
   clockConfig?: MatchClockConfig;
 }): GameState {
   const {
@@ -98,6 +100,8 @@ export function createInitialGameState(params: {
     enemyEquipment = ['eq_frag_pack', 'eq_climbing_rope'],
     playerSquadCustom,
     enemySquadCustom,
+    playerSubOptionId,
+    enemySubOptionId,
     clockConfig,
   } = params;
 
@@ -147,6 +151,9 @@ export function createInitialGameState(params: {
       // KT3E Core Rule: Operatives deploy in Conceal (▼隐蔽) behind Drop Zone cover by default unless overridden!
       const custom = squadCustom?.[tmpl.templateId];
       const initialOrder: OrderState = custom?.initialOrder ?? 'conceal';
+      const isLotd = roster.id === 'lotd_spectral';
+      // Authentic Arrive in Time of Need: Sergeant + Ancient (first 2) deploy on board; rest start in Reserve!
+      const startInReserve = isLotd && idx >= 2;
 
       return {
         uid: `${side}_${idx}_${tmpl.templateId}`,
@@ -177,6 +184,9 @@ export function createInitialGameState(params: {
         markerlights: 0,
         implanted: false,
         isChampionTarget: idx === 0,
+        inReserve: startInReserve,
+        pyromortisBoost: isLotd ? 1 : undefined,
+        riledTokens: tmpl.sprite.startsWith('nob_') && !tmpl.templateId.includes('grot') ? 0 : undefined,
         usedOnceBattleActions: [],
         usedOnceTurnActions: [],
         personalGearIds: custom?.personalGearIds
@@ -223,6 +233,50 @@ export function createInitialGameState(params: {
       label: '敌方元素风暴 (6")',
     });
   }
+  if (playerRoster.id === 'lotd_spectral') {
+    zoneTokens.push(
+      {
+        id: 'manifest_player_1',
+        type: 'manifestation',
+        owner: 'player',
+        x: 6.5,
+        y: 23.0,
+        radius: 1.8,
+        label: '蓝方显现信标 I',
+      },
+      {
+        id: 'manifest_player_2',
+        type: 'manifestation',
+        owner: 'player',
+        x: 15.5,
+        y: 23.0,
+        radius: 1.8,
+        label: '蓝方显现信标 II',
+      }
+    );
+  }
+  if (enemyRoster.id === 'lotd_spectral') {
+    zoneTokens.push(
+      {
+        id: 'manifest_enemy_1',
+        type: 'manifestation',
+        owner: 'enemy',
+        x: 6.5,
+        y: 7.0,
+        radius: 1.8,
+        label: '红方显现信标 I',
+      },
+      {
+        id: 'manifest_enemy_2',
+        type: 'manifestation',
+        owner: 'enemy',
+        x: 15.5,
+        y: 7.0,
+        radius: 1.8,
+        label: '红方显现信标 II',
+      }
+    );
+  }
 
   const pBonusCp =
     playerRoster.operatives.some((o) =>
@@ -256,7 +310,11 @@ export function createInitialGameState(params: {
     lastCpGainReason:
       pBonusCp > 0 ? '开局基础 2CP + 领袖专长 +1CP' : '开局基础补给 +2CP',
     activePloys: [],
-    selectedSubOptionId: playerRoster.subOptions?.[0]?.id ?? '',
+    selectedSubOptionId:
+      playerSubOptionId &&
+      playerRoster.subOptions?.some((o) => o.id === playerSubOptionId)
+        ? playerSubOptionId
+        : (playerRoster.subOptions?.[0]?.id ?? ''),
     equipment: playerEquipment,
     usedEquipmentIds: [],
     tacOp: playerTacOp,
@@ -279,7 +337,11 @@ export function createInitialGameState(params: {
     lastCpGainReason:
       eBonusCp > 0 ? '开局基础 2CP + 领袖专长 +1CP' : '开局基础补给 +2CP',
     activePloys: [],
-    selectedSubOptionId: enemyRoster.subOptions?.[0]?.id ?? '',
+    selectedSubOptionId:
+      enemySubOptionId &&
+      enemyRoster.subOptions?.some((o) => o.id === enemySubOptionId)
+        ? enemySubOptionId
+        : (enemyRoster.subOptions?.[0]?.id ?? ''),
     equipment: enemyEquipment,
     usedEquipmentIds: [],
     tacOp: enemyTacOp,
@@ -865,16 +927,29 @@ export function activateOrTogglePloy(
     'ploy_krump_em',
     'ploy_command_override',
     'ploy_recon_sweep',
+    'ploy_lotd_unrelenting_wrath',
+    'ploy_nobz_get_stuck_in',
   ].includes(ploy.id);
 
   if (isPlusOneAp && state.selectedOperativeId) {
     nextOps = nextOps.map((o) =>
       o.uid === state.selectedOperativeId ? { ...o, ap: o.ap + 1 } : o
     );
-  } else if (ploy.id === 'ploy_grandfather_gift' && state.selectedOperativeId) {
+  } else if (
+    (ploy.id === 'ploy_grandfather_gift' ||
+      ploy.id === 'ploy_machine_heal' ||
+      ploy.id === 'ploy_lotd_spectral_mend') &&
+    state.selectedOperativeId
+  ) {
     nextOps = nextOps.map((o) =>
       o.uid === state.selectedOperativeId
         ? { ...o, hp: Math.min(o.maxHp, o.hp + 4) }
+        : o
+    );
+  } else if (ploy.id === 'ploy_univ_go_to_ground' && state.selectedOperativeId) {
+    nextOps = nextOps.map((o) =>
+      o.uid === state.selectedOperativeId
+        ? { ...o, order: 'conceal', obscuredBuff: true }
         : o
     );
   } else if (ploy.id === 'ploy_sssshhhh') {
@@ -992,6 +1067,43 @@ export function commitStrategyPhaseToFirefight(state: GameState): GameState {
   let zoneTokens = [...workingState.zoneTokens];
   const logs = [...workingState.battleLog];
 
+  // Auto-advance Legion of the Damned Manifestation beacons (2" * TP from Drop Zone, max 6") in TP1-3
+  if (workingState.turningPoint <= 3) {
+    const advance = Math.min(6, workingState.turningPoint * 2);
+    for (const side of ['player', 'enemy'] as const) {
+      const team = side === 'player' ? workingState.player : workingState.enemy;
+      if (team.roster.id !== 'lotd_spectral') continue;
+      const targetY = side === 'player' ? Math.max(15.5, 26.0 - advance) : Math.min(14.5, 4.0 + advance);
+      const hasBeacons = zoneTokens.some((z) => z.type === 'manifestation' && z.owner === side);
+      if (hasBeacons) {
+        zoneTokens = zoneTokens.map((z) =>
+          z.type === 'manifestation' && z.owner === side ? { ...z, y: targetY } : z
+        );
+      } else {
+        zoneTokens.push(
+          {
+            id: `manifest_${side}_1`,
+            type: 'manifestation',
+            owner: side,
+            x: 6.5,
+            y: targetY,
+            radius: 1.8,
+            label: `${side === 'player' ? '蓝' : '红'}方显现信标 I`,
+          },
+          {
+            id: `manifest_${side}_2`,
+            type: 'manifestation',
+            owner: side,
+            x: 15.5,
+            y: targetY,
+            radius: 1.8,
+            label: `${side === 'player' ? '蓝' : '红'}方显现信标 II`,
+          }
+        );
+      }
+    }
+  }
+
   // In PVE, AI executes Strategic Gambits (Storm placement + up to 2 Strategy Ploys on Veteran if CP >= 3!)
   if (workingState.mode === 'pve') {
     if (enemy.roster.id === 'sw_wolf_scouts') {
@@ -1068,19 +1180,155 @@ export function getTotalVp(team: TeamRuntimeState): number {
   );
 }
 
+export function isGrotOperative(op: OperativeInstance): boolean {
+  return (
+    op.template.templateId === 'nob_bomb_grot' ||
+    op.template.templateId === 'nob_gun_grot' ||
+    op.template.templateId === 'nob_knife_grot'
+  );
+}
+
+export function hasNearbyFriendlyGrot(
+  op: OperativeInstance,
+  operatives: OperativeInstance[],
+  radius = 3.05
+): boolean {
+  if (isGrotOperative(op) || !op.template.sprite.startsWith('nob_')) return false;
+  return operatives.some(
+    (ally) =>
+      ally.side === op.side &&
+      ally.hp > 0 &&
+      !ally.inReserve &&
+      isGrotOperative(ally) &&
+      edgeDistance(op, ally) <= radius
+  );
+}
+
+export function getEffectiveMaxShoots(
+  op: OperativeInstance,
+  operatives: OperativeInstance[]
+): number {
+  if (op.template.doubleShootOrFight) return 2;
+  if (op.template.sprite.startsWith('lotd_') && (op.pyromortisBoost ?? 1) >= 3) {
+    return 2;
+  }
+  if (
+    hasNearbyFriendlyGrot(op, operatives) &&
+    op.template.weapons.some(
+      (w) => w.type === 'ranged' && w.nameEn.toLowerCase().includes('shoota')
+    )
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+export function getEffectiveMaxFights(op: OperativeInstance): number {
+  if (op.template.doubleShootOrFight) return 2;
+  if (op.template.sprite.startsWith('lotd_') && (op.pyromortisBoost ?? 1) >= 3) {
+    return 2;
+  }
+  if (op.template.sprite.startsWith('nob_') && !isGrotOperative(op)) {
+    return 2;
+  }
+  return 1;
+}
+
+/**
+ * Materialises a reserve Legion of the Damned operative onto a Manifestation beacon (Engage)
+ * or inside the team's Drop Zone (keeps chosen order). Max 2 per Turning Point!
+ */
+export function materialiseReserveOperative(
+  state: GameState,
+  opUid: string,
+  targetX?: number,
+  targetY?: number
+): GameState {
+  const op = state.operatives.find((o) => o.uid === opUid);
+  if (!op || !op.inReserve || op.hp <= 0) return state;
+
+  const team = op.side === 'player' ? state.player : state.enemy;
+  const usedCount = team.materialisedThisTurn ?? 0;
+  if (usedCount >= 2) return state;
+
+  const beacons = state.zoneTokens.filter(
+    (z) => z.type === 'manifestation' && z.owner === op.side
+  );
+  const chosenBeacon = beacons[usedCount % Math.max(1, beacons.length)];
+  const defaultX = chosenBeacon ? chosenBeacon.x : op.side === 'player' ? 11.0 : 11.0;
+  const defaultY = chosenBeacon ? chosenBeacon.y : op.side === 'player' ? 24.0 : 6.0;
+  const finalX = Math.max(1.2, Math.min(state.killzone.boardWidth - 1.2, targetX ?? defaultX));
+  const finalY = Math.max(1.2, Math.min(state.killzone.boardHeight - 1.2, targetY ?? defaultY));
+
+  const inDropZone = op.side === 'player' ? finalY >= 24.5 : finalY <= 5.5;
+  const nextOrder: OrderState = inDropZone ? op.order : 'engage';
+  const pyroLevel = Math.min(4, Math.max(1, state.turningPoint));
+  const effectiveApl = pyroLevel >= 2 ? 3 : op.template.apl;
+
+  const nextOps = state.operatives.map((o) =>
+    o.uid === opUid
+      ? {
+          ...o,
+          inReserve: false,
+          x: Math.round(finalX * 10) / 10,
+          y: Math.round(finalY * 10) / 10,
+          order: nextOrder,
+          ap: effectiveApl,
+          maxAp: effectiveApl,
+          pyromortisBoost: pyroLevel,
+          activatedThisTurn: false,
+        }
+      : o
+  );
+
+  const nextTeam: TeamRuntimeState = {
+    ...team,
+    materialisedThisTurn: usedCount + 1,
+  };
+
+  return {
+    ...state,
+    operatives: nextOps,
+    player: op.side === 'player' ? nextTeam : state.player,
+    enemy: op.side === 'enemy' ? nextTeam : state.enemy,
+    selectedOperativeId: opUid,
+    effects: [
+      ...state.effects,
+      makeEffect({
+        type: 'callout',
+        x: finalX,
+        y: finalY,
+        text: `🔥 显现降临!`,
+        color: '#ff7b2e',
+      }),
+    ],
+    battleLog: [
+      ...state.battleLog,
+      `🔥【应需降临】${
+        op.side === 'player' ? '蓝方' : '红方'
+      }咒缚预备队【${op.template.shortName}】凭空显现落场（亡火 ${pyroLevel} 级，本轮第 ${
+        usedCount + 1
+      }/2 名增援）！`,
+    ].slice(-40),
+    stateVersion: state.stateVersion + 1,
+  };
+}
+
 export function getEligibleCounteractOperatives(
   state: GameState,
   side: TeamSide
 ): OperativeInstance[] {
   const team = side === 'player' ? state.player : state.enemy;
   const isWolfScouts = team.roster.id === 'sw_wolf_scouts';
+  const isLotdLv2Plus = team.roster.id === 'lotd_spectral' && state.turningPoint >= 2;
   return state.operatives.filter(
     (o) =>
       o.side === side &&
       o.hp > 0 &&
+      !o.inReserve &&
       o.activatedThisTurn &&
       !o.counteractedThisTurn &&
-      (o.order === 'engage' || isWolfScouts)
+      (o.order === 'engage' || isWolfScouts || isLotdLv2Plus)
   );
 }
 
@@ -1156,10 +1404,17 @@ export function applyDamageToOperative(
       implantScoredSide = attacker.side;
     }
 
+    const gainRiled =
+      !killed &&
+      actualDmg > 0 &&
+      op.template.sprite.startsWith('nob_') &&
+      !isGrotOperative(op);
+
     return {
       ...op,
       hp: newHp,
       implanted: nextImplanted,
+      riledTokens: gainRiled ? 1 : op.riledTokens,
       aplModifier: stunApplied ? Math.max(-1, op.aplModifier - 1) : op.aplModifier,
       ap: stunApplied ? Math.max(0, op.ap - 1) : op.ap,
       hitFlashUntil: Date.now() + 450,
@@ -1170,6 +1425,15 @@ export function applyDamageToOperative(
   let nextEnemy = { ...state.enemy, score: { ...state.enemy.score } };
   const logs = [...state.battleLog];
   const fx = [...state.effects];
+
+  if (
+    !killed &&
+    actualDmg > 0 &&
+    targetBefore.template.sprite.startsWith('nob_') &&
+    !isGrotOperative(targetBefore)
+  ) {
+    logs.push(`😡【${targetBefore.template.shortName}】挨揍激发【激怒 Riled】标记！下次近战攻击骰 +1！`);
+  }
 
   if (damage > 0) {
     fx.push(
@@ -1229,6 +1493,10 @@ export function applyDamageToOperative(
           nextPlayer.score.tacVp = Math.min(6, nextPlayer.score.tacVp + 2);
           logs.push(`🏆 战术卡【摧枯拉朽清剿】达成：+2 VP！`);
         }
+      } else if (nextPlayer.tacOp.id === 'blood_ritual' && nextPlayer.score.tacVp < 6) {
+        nextPlayer.tacOpRevealed = true;
+        nextPlayer.score.tacVp = Math.min(6, nextPlayer.score.tacVp + 2);
+        logs.push(`🩸 战术卡【血祭仪式 (2026)】触发：击杀敌军 +2 VP！`);
       }
     } else if (targetBefore.side === 'player' && attacker?.side === 'enemy') {
       if (nextEnemy.tacOp.id === 'champion' && nextEnemy.score.tacVp < 6) {
@@ -1240,6 +1508,9 @@ export function applyDamageToOperative(
         nextEnemy.score.tacVp < 6 &&
         targetBefore.y >= 13.5
       ) {
+        nextEnemy.tacOpRevealed = true;
+        nextEnemy.score.tacVp = Math.min(6, nextEnemy.score.tacVp + 2);
+      } else if (nextEnemy.tacOp.id === 'blood_ritual' && nextEnemy.score.tacVp < 6) {
         nextEnemy.tacOpRevealed = true;
         nextEnemy.score.tacVp = Math.min(6, nextEnemy.score.tacVp + 2);
       }
@@ -1410,26 +1681,45 @@ export function advanceTurnAfterActivation(
     return finalizeBattle({ ...state, operatives: ops });
   }
 
-  const alivePlayerLeft = ops.filter(
-    (o) => o.side === 'player' && o.hp > 0 && !o.activatedThisTurn
-  );
-  const aliveEnemyLeft = ops.filter(
-    (o) => o.side === 'enemy' && o.hp > 0 && !o.activatedThisTurn
-  );
+  let curState: GameState = { ...state, operatives: ops };
 
-  if (alivePlayerLeft.length === 0 && aliveEnemyLeft.length === 0) {
-    return scoreEndOfTurningPointAndAdvance({ ...state, operatives: ops });
-  }
+  // Helper: if a side has no unactivated ON-BOARD operatives left, auto-materialise 1 reserve Legionnaire (if <= 2 used this TP)
+  const maybeAutoMaterialise = (s: GameState, side: TeamSide): GameState => {
+    const team = side === 'player' ? s.player : s.enemy;
+    const onBoardLeft = s.operatives.filter(
+      (o) => o.side === side && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
+    );
+    if (onBoardLeft.length > 0) return s;
+    if ((team.materialisedThisTurn ?? 0) >= 2) return s;
+    const nextReserve = s.operatives.find(
+      (o) => o.side === side && o.hp > 0 && o.inReserve
+    );
+    if (!nextReserve) return s;
+    return materialiseReserveOperative(s, nextReserve.uid);
+  };
 
   const justActedSide = state.activeTurnSide;
   const nextSide: TeamSide = justActedSide === 'player' ? 'enemy' : 'player';
+  curState = maybeAutoMaterialise(curState, nextSide);
+  curState = maybeAutoMaterialise(curState, justActedSide);
+
+  const alivePlayerLeft = curState.operatives.filter(
+    (o) => o.side === 'player' && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
+  );
+  const aliveEnemyLeft = curState.operatives.filter(
+    (o) => o.side === 'enemy' && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
+  );
+
+  if (alivePlayerLeft.length === 0 && aliveEnemyLeft.length === 0) {
+    return scoreEndOfTurningPointAndAdvance(curState);
+  }
+
   const nextUnactivated = nextSide === 'player' ? alivePlayerLeft : aliveEnemyLeft;
 
   const tempState: GameState = {
-    ...state,
-    operatives: ops,
+    ...curState,
     isCounteractWindow: false,
-    stateVersion: state.stateVersion + 1,
+    stateVersion: curState.stateVersion + 1,
   };
 
   if (nextUnactivated.length > 0) {
@@ -1599,6 +1889,19 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
         const breached = oppOps.some((e) => (side === 'player' ? e.y > 20.5 : e.y < 9.5));
         return !breached ? 2 : 0;
       }
+      case 'flare_signal': {
+        const flared = myOps.some(
+          (o) =>
+            !o.inReserve &&
+            o.y >= 11.5 &&
+            o.y <= 18.5 &&
+            getEnemiesInControlRange(o, state.operatives).length === 0
+        );
+        const deep = myOps.some(
+          (o) => !o.inReserve && (side === 'player' ? o.y < 11.5 : o.y > 18.5)
+        );
+        return flared || deep ? 2 : 0;
+      }
       default:
         return 0;
     }
@@ -1634,12 +1937,15 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
   const prevInit = state.initiativeSide;
 
   const resetOps = state.operatives.map((o) => {
-    const cleanApl = Math.max(1, o.template.apl);
+    const isLotd = o.template.sprite.startsWith('lotd_');
+    const nextPyro = isLotd ? Math.min(4, nextTp) : o.pyromortisBoost;
+    const cleanApl = isLotd && (nextPyro ?? 1) >= 2 ? 3 : Math.max(1, o.template.apl);
     return {
       ...o,
       ap: cleanApl,
       maxAp: cleanApl,
       aplModifier: 0,
+      pyromortisBoost: nextPyro,
       orderDeclaredThisActivation: false,
       activatedThisTurn: false,
       counteractedThisTurn: false,
@@ -1672,6 +1978,8 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
     activePloys: [],
     lastCpGain: 0,
     lastCpGainReason: undefined,
+    materialisedThisTurn: 0,
+    signalPulsedThisTurn: false,
     freeRerollAvailable:
       player.roster.id === 'sw_wolf_scouts' ||
       player.equipment.includes('eq_purity_talisman'),
@@ -1683,6 +1991,8 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
     activePloys: [],
     lastCpGain: 0,
     lastCpGainReason: undefined,
+    materialisedThisTurn: 0,
+    signalPulsedThisTurn: false,
     freeRerollAvailable:
       enemy.roster.id === 'sw_wolf_scouts' ||
       enemy.equipment.includes('eq_purity_talisman'),
@@ -2168,23 +2478,39 @@ export function executeSingleAiActivation(
       o.ap < o.maxAp
   );
 
-  const candidates = state.operatives.filter(
-    (o) => o.side === 'enemy' && o.hp > 0 && !o.activatedThisTurn
+  let aiState = state;
+  let candidates = aiState.operatives.filter(
+    (o) => o.side === 'enemy' && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
   );
   if (candidates.length === 0) {
-    return passCounteractWindow(state);
+    const reserve = aiState.operatives.find(
+      (o) => o.side === 'enemy' && o.hp > 0 && o.inReserve
+    );
+    if (reserve && (aiState.enemy.materialisedThisTurn ?? 0) < 2) {
+      aiState = materialiseReserveOperative(aiState, reserve.uid);
+      candidates = aiState.operatives.filter(
+        (o) => o.side === 'enemy' && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
+      );
+    }
+  }
+  if (candidates.length === 0) {
+    return passCounteractWindow(aiState);
   }
 
   const sorted = [...candidates].sort((a, b) => {
-    const aEng = getEnemiesInControlRange(a, state.operatives).length > 0 ? 10 : 0;
-    const bEng = getEnemiesInControlRange(b, state.operatives).length > 0 ? 10 : 0;
+    const aEng = getEnemiesInControlRange(a, aiState.operatives).length > 0 ? 10 : 0;
+    const bEng = getEnemiesInControlRange(b, aiState.operatives).length > 0 ? 10 : 0;
     if (aEng !== bEng) return bEng - aEng;
+    // Let Grots/support units act early to stay safely concealed while positioning Ammo Runt aura!
+    const aGrot = isGrotOperative(a) ? 3 : 0;
+    const bGrot = isGrotOperative(b) ? 3 : 0;
+    if (aGrot !== bGrot) return bGrot - aGrot;
     return b.ap - a.ap;
   });
 
-  const actor = midActiveAi || sorted[0];
+  const actor = (midActiveAi && !midActiveAi.inReserve ? midActiveAi : null) || sorted[0];
   let curState: GameState = {
-    ...state,
+    ...aiState,
     selectedOperativeId: actor.uid,
   };
 
@@ -2193,7 +2519,7 @@ export function executeSingleAiActivation(
   // KT3E Symmetrical Rule: AI MUST declare its Order (▼隐蔽 or ▲进攻) AT THE START of activation before spending AP!
   if (!actor.orderDeclaredThisActivation && actor.ap === actor.maxAp) {
     const livePlayerOps = curState.operatives.filter(
-      (o) => o.side === 'player' && o.hp > 0
+      (o) => o.side === 'player' && o.hp > 0 && !o.inReserve
     );
     const hasSilentRanged = actor.template.weapons.some(
       (w) => w.type === 'ranged' && w.rules.includes('silent')
@@ -2217,22 +2543,27 @@ export function executeSingleAiActivation(
     );
     const canReachChargeNow =
       !actor.template.concealChargeAlways &&
+      !isGrotOperative(actor) &&
       livePlayerOps.some((p) => {
         const d = edgeDistance(actor, p);
         return d <= actor.template.move + 2.1;
       });
-    const hasExposedMidfieldShotAfterMove =
+    // Strict Concealment awareness: only flip to Engage on TP2+ if an enemy is actually Engaged (shootable)!
+    const hasExposedEngageEnemy =
       curState.turningPoint >= 2 &&
       Boolean(firstNonSilent) &&
       actor.ap >= 2 &&
-      livePlayerOps.some((p) => p.order === 'engage' || p.y <= 22.5);
+      !isGrotOperative(actor) &&
+      livePlayerOps.some((p) => p.order === 'engage');
 
     const declaredOrder: OrderState =
       getEnemiesInControlRange(actor, curState.operatives).length > 0
         ? 'engage'
+        : isGrotOperative(actor)
+        ? 'conceal'
         : hasSilentRanged && !canReachChargeNow
         ? 'conceal'
-        : immediateShotExists || canReachChargeNow || hasExposedMidfieldShotAfterMove
+        : immediateShotExists || canReachChargeNow || hasExposedEngageEnemy
         ? 'engage'
         : 'conceal';
 
@@ -2272,7 +2603,7 @@ export function executeSingleAiActivation(
         break;
       }
 
-      const maxFights = liveActor.template.doubleShootOrFight ? 2 : 1;
+      const maxFights = getEffectiveMaxFights(liveActor);
       if (liveActor.fightCountThisActivation < maxFights) {
         const target = engagedTargets.sort((a, b) => a.hp - b.hp)[0];
         const weapon = getBestMeleeWeapon(liveActor);
@@ -2474,7 +2805,7 @@ export function executeSingleAiActivation(
       continue;
     }
 
-    const maxShoots = liveActor.template.doubleShootOrFight ? 2 : 1;
+    const maxShoots = getEffectiveMaxShoots(liveActor, curState.operatives);
     const rangedWeapons = liveActor.template.weapons.filter((w) => w.type === 'ranged');
     if (rangedWeapons.length > 0 && liveActor.shootCountThisActivation < maxShoots) {
       const bestWeapon =
@@ -2904,6 +3235,38 @@ export function performObjectiveMissionAction(
         return { ...obj, transmittedThisTurnEnemy: true };
       }
     }
+    if (state.critOp.id === 'signal_pulse') {
+      const teamRef = isPlayer ? nextPlayer : nextEnemy;
+      if (!teamRef.signalPulsedThisTurn && teamRef.score.critVp < 6) {
+        const controlledCount = state.killzone.objectives.filter(
+          (o) => getObjectiveControlInfo(o, state.operatives, state.critOp.id).controlledBy === actor.side
+        ).length;
+        const pulseVp = controlledCount >= 2 ? 2 : 1;
+        teamRef.score.critVp = Math.min(6, teamRef.score.critVp + pulseVp);
+        teamRef.signalPulsedThisTurn = true;
+        logs.push(
+          `📶【${actor.template.shortName}】发射【信号脉冲】！当前控制 ${controlledCount} 点，立即获得 +${pulseVp} VP！`
+        );
+      }
+      return obj;
+    }
+    if (state.critOp.id === 'sequence_code') {
+      const teamRef = isPlayer ? nextPlayer : nextEnemy;
+      const coded = new Set(teamRef.sequenceCodedObjectives ?? []);
+      if (!coded.has(objId) && teamRef.score.critVp < 6) {
+        coded.add(objId);
+        teamRef.sequenceCodedObjectives = Array.from(coded);
+        let gain = 1;
+        if (coded.size === 3) {
+          gain += 2;
+          logs.push(`🔑【${actor.template.shortName}】完成目标点 ${objId} 破译，集齐 A+B+C 三点顺子连锁！额外奖励 +2 VP（共 +3 VP）！`);
+        } else {
+          logs.push(`🔑【${actor.template.shortName}】破译了目标点 ${objId} 序列密钥（进度 ${coded.size}/3），获得 +1 VP！`);
+        }
+        teamRef.score.critVp = Math.min(6, teamRef.score.critVp + gain);
+      }
+      return obj;
+    }
     return obj;
   });
 
@@ -3247,6 +3610,8 @@ export function performUniqueActionImmediate(
   }
 
   if (def.effectType === 'heal_ally' || def.effectType === 'buff_ally') {
+    const isVexilla = def.id === 'ua_lotd_vexilla';
+    const nextPyroCap = Math.min(4, curState.turningPoint + 1);
     const ally =
       curState.operatives.find((o) => o.uid === targetOpUid) ||
       curState.operatives.find(
@@ -3254,7 +3619,7 @@ export function performUniqueActionImmediate(
           o.side === actor.side && o.hp > 0 && distPoints(o.x, o.y, targetX, targetY) <= 1.5
       ) ||
       actor;
-    const healAmt = def.effectType === 'heal_ally' ? 4 : 2;
+    const healAmt = isVexilla ? 3 : def.effectType === 'heal_ally' ? 4 : 2;
     return {
       ...curState,
       operatives: curState.operatives.map((o) =>
@@ -3264,6 +3629,11 @@ export function performUniqueActionImmediate(
               hp: Math.min(o.maxHp, o.hp + healAmt),
               aplModifier: 0,
               obscuredBuff: def.effectType === 'buff_ally' ? true : o.obscuredBuff,
+              pyromortisBoost:
+                isVexilla && o.template.sprite.startsWith('lotd_')
+                  ? Math.min(nextPyroCap, (o.pyromortisBoost ?? curState.turningPoint) + 1)
+                  : o.pyromortisBoost,
+              ap: isVexilla && nextPyroCap >= 2 && o.ap < 3 ? Math.max(o.ap, 2) : o.ap,
             }
           : o
       ),
@@ -3273,8 +3643,10 @@ export function performUniqueActionImmediate(
           type: 'heal',
           x: ally.x,
           y: ally.y,
-          text: `+${healAmt} HP${def.effectType === 'buff_ally' ? ' & 凛冬遮蔽' : ''}`,
-          color: '#69f0ae',
+          text: isVexilla
+            ? `+${healAmt} HP & 亡火 Lv.${nextPyroCap}`
+            : `+${healAmt} HP${def.effectType === 'buff_ally' ? ' & 凛冬遮蔽' : ''}`,
+          color: isVexilla ? '#ff922e' : '#69f0ae',
         }),
       ],
       battleLog: [

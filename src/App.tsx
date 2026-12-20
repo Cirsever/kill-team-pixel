@@ -23,8 +23,11 @@ import {
   declareOperativeOrder,
   executeSingleAiActivation,
   finalizeBattle,
+  getEffectiveMaxFights,
+  getEffectiveMaxShoots,
   getTotalVp,
   makeEffect,
+  materialiseReserveOperative,
   passCounteractWindow,
   performEquipmentAction,
   performObjectiveMissionAction,
@@ -69,10 +72,16 @@ import { InitiativeModal } from './components/InitiativeModal';
 import { GuidedTutorialOverlay } from './components/GuidedTutorialOverlay';
 import { WargearGuideModal } from './components/WargearGuideModal';
 import {
-  CodexModal,
   MissionIntelModal,
   PloysModal,
 } from './components/CardsAndCodexModal';
+import { TacticalLibraryModal } from './components/TacticalLibraryModal';
+import { LlmAiConfigModal } from './components/LlmAiConfigModal';
+import {
+  loadLlmAiConfig,
+  requestLlmTacticalDecision,
+  type LlmAiConfig,
+} from './engine/llmAi';
 import {
   getEquipmentRichMeta,
   getOperativeWargearTags,
@@ -102,6 +111,8 @@ export function App() {
   const [showMissionIntel, setShowMissionIntel] = useState(false);
   const [showWargearGuide, setShowWargearGuide] = useState(false);
   const [showCodex, setShowCodex] = useState(false);
+  const [showLlmConfig, setShowLlmConfig] = useState(false);
+  const [llmConfig, setLlmConfig] = useState<LlmAiConfig>(() => loadLlmAiConfig());
   const [showInteractTray, setShowInteractTray] = useState(false);
   const [showSquadDrawer, setShowSquadDrawer] = useState(false);
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
@@ -445,7 +456,21 @@ export function App() {
       return;
     }
 
-    const timer = setTimeout(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      let llmNote: string | null = null;
+      let llmMaterialiseUid: string | null = null;
+      if (llmConfig.enabled) {
+        const decision = await requestLlmTacticalDecision(gameState, llmConfig);
+        if (cancelled) return;
+        if (decision) {
+          llmNote = `🤖 [${llmConfig.model}] ${decision.reason}`;
+          if (decision.action === 'materialise' && decision.actorUid) {
+            llmMaterialiseUid = decision.actorUid;
+          }
+        }
+      }
       sfx.playMove();
       setGameState((prev) => {
         if (
@@ -458,12 +483,33 @@ export function App() {
         ) {
           return prev;
         }
-        return executeSingleAiActivation(prev, true);
+        let working = prev;
+        if (llmMaterialiseUid) {
+          working = materialiseReserveOperative(working, llmMaterialiseUid);
+        }
+        const next = executeSingleAiActivation(working, true);
+        if (llmNote) {
+          return {
+            ...next,
+            aiBanner: llmNote,
+            chatBubble: {
+              side: 'enemy',
+              speakerName: `AI 指挥官 (${llmConfig.model})`,
+              text: llmNote.replace(/^🤖\s*\[[^\]]+\]\s*/, ''),
+              createdAt: Date.now(),
+            },
+            battleLog: [...next.battleLog, llmNote].slice(-40),
+          };
+        }
+        return next;
       });
     }, 760);
 
-    return () => clearTimeout(timer);
-  }, [gameState]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [gameState, llmConfig]);
 
   // Defensive Lifecycle Watchdog: guarantee zero soft-lock if all units on a side die or selected unit has 0 HP
   useEffect(() => {
@@ -1532,8 +1578,10 @@ export function App() {
     ((activeOp?.template.sprite.startsWith('sw_') ?? false) &&
       (activeOpInStorm || anyEnemyInFriendlyStorm));
 
-  const maxShoots = activeOp?.template.doubleShootOrFight ? 2 : 1;
-  const maxFights = activeOp?.template.doubleShootOrFight ? 2 : 1;
+  const maxShoots = activeOp
+    ? getEffectiveMaxShoots(activeOp, gameState.operatives)
+    : 1;
+  const maxFights = activeOp ? getEffectiveMaxFights(activeOp) : 1;
 
   const canMove =
     canActWithSelected &&
@@ -1642,6 +1690,47 @@ export function App() {
                 ? ` · 已叠${currentTeamForHud.activePloys.length}`
                 : ''}
             </button>
+            {(() => {
+              const pReserves = gameState.operatives.filter(
+                (o) => o.side === 'player' && o.hp > 0 && o.inReserve
+              );
+              const usedMat = gameState.player.materialisedThisTurn ?? 0;
+              if (
+                gameState.phase !== 'firefight' ||
+                pReserves.length === 0 ||
+                usedMat >= 2 ||
+                gameState.activeTurnSide !== 'player'
+              ) {
+                return null;
+              }
+              return (
+                <button
+                  id="materialise-reserve-btn"
+                  type="button"
+                  className="cream-rivet-btn library-accent-btn"
+                  onClick={() => {
+                    sfx.playStormOrBuff();
+                    setGameState((prev) =>
+                      prev ? materialiseReserveOperative(prev, pReserves[0].uid) : prev
+                    );
+                  }}
+                  title="应需降临：立即将 1 名预备队咒缚军团显现至信标！"
+                >
+                  🔥 显现降临 ({pReserves.length}待命·{usedMat}/2)
+                </button>
+              );
+            })()}
+            {gameState.mode === 'pve' && (
+              <button
+                id="open-llm-config-btn"
+                type="button"
+                className={`cream-rivet-btn subtle ${llmConfig.enabled ? 'tutorial-on' : ''}`}
+                onClick={() => setShowLlmConfig(true)}
+                title="接入 OpenAI 兼容低价模型 / 本地 Ollama 进行战术对弈"
+              >
+                {llmConfig.enabled ? '🤖 LLM AI:开' : '🤖 AI 模型'}
+              </button>
+            )}
             <button
               id="open-codex-battle-btn"
               type="button"
@@ -3781,7 +3870,21 @@ export function App() {
         />
       )}
 
-      {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
+      {showCodex && (
+        <TacticalLibraryModal
+          initialTab="codex"
+          initialKillzoneId={gameState.killzone.id}
+          initialRosterId={gameState.player.roster.id}
+          onClose={() => setShowCodex(false)}
+        />
+      )}
+
+      {showLlmConfig && (
+        <LlmAiConfigModal
+          onSave={(cfg) => setLlmConfig(cfg)}
+          onClose={() => setShowLlmConfig(false)}
+        />
+      )}
 
       {/* GAME OVER VICTORY SUMMARY MODAL WITH EXPLICIT END-REASON, MVP HIGHLIGHT & ELO SETTLEMENT */}
       {gameState.screen === 'gameover' && !minimizeGameOverModal && (

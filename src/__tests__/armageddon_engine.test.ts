@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import { ALL_ROSTERS } from '../data/factions';
+import {
+  getOperativeWeaponOptions,
+  resolveCritOpFromD6,
+  resolveKillzoneFromD6,
+} from '../data/loadouts';
+import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
+import {
+  applyDamageToOperative,
+  createInitialGameState,
+  getEffectiveMaxFights,
+  getEffectiveMaxShoots,
+  materialiseReserveOperative,
+  performObjectiveMissionAction,
+  scoreEndOfTurningPointAndAdvance,
+} from '../engine/gameLogic';
+import { evaluateShootingTarget } from '../engine/geometry';
+import { serializeBoardForLlm } from '../engine/llmAi';
+
+describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', () => {
+  it('exposes Killzone: Armageddon, Signal Pulse, Sequence Code, Blood Ritual, Flare Signal and D6 mappings', () => {
+    expect(KILLZONES.some((k) => k.id === 'armageddon')).toBe(true);
+    expect(resolveKillzoneFromD6(5)).toBe('armageddon');
+    expect(resolveKillzoneFromD6(6)).toBe('armageddon');
+    expect(resolveCritOpFromD6(5)).toBe('signal_pulse');
+    expect(resolveCritOpFromD6(6)).toBe('sequence_code');
+    expect(CRIT_OPS.some((c) => c.id === 'signal_pulse')).toBe(true);
+    expect(CRIT_OPS.some((c) => c.id === 'sequence_code')).toBe(true);
+    expect(TAC_OPS.some((t) => t.id === 'blood_ritual')).toBe(true);
+    expect(TAC_OPS.some((t) => t.id === 'flare_signal')).toBe(true);
+  });
+
+  it('gives Nobz Mob multiple authentic Armageddon weapon loadouts (Power Klaw / Choppa / Kombi-Rokkit / Kustom Shoota / Big Shoota)', () => {
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    const killa = nobz.operatives.find((o) => o.templateId === 'nob_killa_boss')!;
+    expect(getOperativeWeaponOptions(killa).length).toBeGreaterThanOrEqual(4);
+    const klobber = nobz.operatives.find((o) => o.templateId === 'nob_klobber_boss')!;
+    expect(getOperativeWeaponOptions(klobber).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('deploys Legion of the Damned with 2 on-board + 6 in Reserve and materialises max 2 per Turning Point', () => {
+    const lotd = ALL_ROSTERS.find((r) => r.id === 'lotd_spectral')!;
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    let state = createInitialGameState({
+      mode: 'pvp',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: lotd,
+      enemyRoster: nobz,
+      killzone: KILLZONES.find((k) => k.id === 'armageddon')!,
+      critOp: CRIT_OPS.find((c) => c.id === 'signal_pulse')!,
+      playerTacOp: TAC_OPS.find((t) => t.id === 'blood_ritual')!,
+      enemyTacOp: TAC_OPS.find((t) => t.id === 'flare_signal')!,
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'tac',
+    });
+
+    const onBoard = state.operatives.filter((o) => o.side === 'player' && !o.inReserve);
+    const reserves = state.operatives.filter((o) => o.side === 'player' && o.inReserve);
+    expect(onBoard.length).toBe(2);
+    expect(reserves.length).toBe(6);
+
+    // Materialise 2 reserves successfully, 3rd must be blocked by per-TP cap of 2!
+    state = materialiseReserveOperative(state, reserves[0].uid);
+    state = materialiseReserveOperative(state, reserves[1].uid);
+    const afterTwo = state.operatives.filter((o) => o.side === 'player' && !o.inReserve).length;
+    expect(afterTwo).toBe(4);
+    state = materialiseReserveOperative(state, reserves[2].uid);
+    expect(state.operatives.filter((o) => o.side === 'player' && !o.inReserve).length).toBe(4);
+  });
+
+  it('strictly blocks shooting Concealed Ammo Runt Grot in cover even with Vantage & Omnispex, and hides Concealed targets from LLM JSON', () => {
+    const lotd = ALL_ROSTERS.find((r) => r.id === 'lotd_spectral')!;
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    const armageddon = KILLZONES.find((k) => k.id === 'armageddon')!;
+
+    const state = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: nobz,
+      enemyRoster: lotd,
+      killzone: armageddon,
+      critOp: CRIT_OPS.find((c) => c.id === 'signal_pulse')!,
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[1],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'kill',
+    });
+
+    // Place Bomb Grot on Conceal inside South Bunker (Heavy cover) with Omnispex scanned flag set
+    const grot = state.operatives.find((o) => o.template.templateId === 'nob_bomb_grot')!;
+    const sniper = state.operatives.find((o) => o.side === 'enemy' && !o.inReserve)!;
+    const grotHidden = {
+      ...grot,
+      x: 6.5,
+      y: 21.0,
+      order: 'conceal' as const,
+      omnispexScanned: true,
+    };
+    const vantageShooter = {
+      ...sniper,
+      x: 15.0,
+      y: 8.5,
+      elevation: 2 as const,
+      order: 'engage' as const,
+    };
+    const weapon = vantageShooter.template.weapons.find((w) => w.type === 'ranged')!;
+    const check = evaluateShootingTarget(
+      vantageShooter,
+      grotHidden,
+      weapon,
+      armageddon,
+      [grotHidden, vantageShooter],
+      []
+    );
+    expect(check.valid).toBe(false);
+
+    // LLM serializer must never leak Concealed Grot in legalShootTargets
+    const snap = serializeBoardForLlm({
+      ...state,
+      operatives: state.operatives.map((o) =>
+        o.uid === grot.uid ? grotHidden : o.uid === sniper.uid ? vantageShooter : o
+      ),
+    });
+    for (const op of snap.aiOperatives) {
+      expect(op.legalShootTargets.some((t) => t.uid === grot.uid)).toBe(false);
+    }
+  });
+
+  it('grants Riled token on Nob damage, enables Ammo Runt 3" double-shoot, and scores Sequence Code straight bonus', () => {
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    const lotd = ALL_ROSTERS.find((r) => r.id === 'lotd_spectral')!;
+    let state = createInitialGameState({
+      mode: 'pvp',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: nobz,
+      enemyRoster: lotd,
+      killzone: KILLZONES.find((k) => k.id === 'armageddon')!,
+      critOp: CRIT_OPS.find((c) => c.id === 'sequence_code')!,
+      playerTacOp: TAC_OPS.find((t) => t.id === 'blood_ritual')!,
+      enemyTacOp: TAC_OPS.find((t) => t.id === 'flare_signal')!,
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'kill',
+    });
+
+    const dakka = state.operatives.find((o) => o.template.templateId === 'nob_dakka_boss')!;
+    const grot = state.operatives.find((o) => o.template.templateId === 'nob_gun_grot')!;
+
+    // Place Grot within 3" of Dakka Boss -> double shoot unlocked!
+    state = {
+      ...state,
+      operatives: state.operatives.map((o) =>
+        o.uid === grot.uid ? { ...o, x: dakka.x + 1.5, y: dakka.y } : o
+      ),
+    };
+    const liveDakka = state.operatives.find((o) => o.uid === dakka.uid)!;
+    expect(getEffectiveMaxShoots(liveDakka, state.operatives)).toBe(2);
+    expect(getEffectiveMaxFights(liveDakka)).toBe(2);
+
+    // Damaging Dakka Boss grants Riled Token
+    const dmgRes = applyDamageToOperative(state, dakka.uid, 3);
+    expect(dmgRes.nextState.operatives.find((o) => o.uid === dakka.uid)!.riledTokens).toBe(1);
+
+    // Sequence Code: coding A, B, C yields 1 + 1 + (1 + 2 bonus) = 5 VP
+    let seqState = {
+      ...dmgRes.nextState,
+      operatives: dmgRes.nextState.operatives.map((o) =>
+        o.uid === dakka.uid ? { ...o, ap: 3 } : o
+      ),
+    };
+    seqState = performObjectiveMissionAction(seqState, dakka.uid, 'A');
+    seqState = performObjectiveMissionAction(seqState, dakka.uid, 'B');
+    seqState = performObjectiveMissionAction(seqState, dakka.uid, 'C');
+    expect(seqState.player.score.critVp).toBe(5);
+
+    // Verify end-of-TP advances LotD Pyromortis to level 2 & APL 3 cleanly
+    const nextTpState = scoreEndOfTurningPointAndAdvance(seqState);
+    expect(nextTpState.turningPoint).toBe(2);
+    const enemySgt = nextTpState.operatives.find((o) => o.side === 'enemy' && !o.inReserve)!;
+    expect(enemySgt.pyromortisBoost).toBe(2);
+    expect(enemySgt.ap).toBe(3);
+  });
+});

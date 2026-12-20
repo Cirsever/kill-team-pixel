@@ -847,8 +847,12 @@ export function checkCoverBetween(
       if (t.trait === 'vantage') {
         const targetOnThisVantage = isPointInsideRect(target.x, target.y, t.x, t.y, t.width, t.height);
         const shooterOnThisVantage = isPointInsideRect(shooterX, shooterY, t.x, t.y, t.width, t.height);
-        if (targetOnThisVantage && !shooterOnThisVantage && bestCover === 'none') {
-          bestCover = 'light';
+        if (targetOnThisVantage && !shooterOnThisVantage) {
+          if (t.visualStyle === 'bunker') {
+            bestCover = 'heavy';
+          } else if (bestCover === 'none') {
+            bestCover = 'light';
+          }
         }
         continue;
       }
@@ -874,6 +878,14 @@ export function checkCoverBetween(
   }
 
   return { inCover: bestCover !== 'none', coverType: bestCover };
+}
+
+export function isPointInBunker(x: number, y: number, killzone: KillzoneMap): boolean {
+  return killzone.terrains.some(
+    (t) =>
+      t.visualStyle === 'bunker' &&
+      isPointInsideRect(x, y, t.x, t.y, t.width, t.height)
+  );
 }
 
 export function evaluateShootingTarget(
@@ -1000,11 +1012,47 @@ export function evaluateShootingTarget(
     }
   }
 
+  if (shooter.inReserve || target.inReserve) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: false,
+      coverType: 'none',
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason: '单位尚在【预备队 / 灵体裂隙】中，未显现落场前无法射击或被锁定',
+      coachTip: '💡 咒缚军团预备队需先通过【显现降临】落场后方可参与交火。',
+    };
+  }
+
   const shooterOnVantage = isOperativeOnVantage(shooter, killzone);
   const targetOnVantage = isOperativeOnVantage(target, killzone);
   const vantageAdvantage = shooterOnVantage && !targetOnVantage;
 
   let { inCover, coverType } = checkCoverBetween(shooter.x, shooter.y, target, killzone);
+
+  // Authentic Kill Team: Armageddon Ammo Runt rule:
+  // A friendly Nobz Mob Grot on Conceal in cover CANNOT be selected as a valid target (>2"),
+  // taking precedence over Seek, Omnispex, and Vantage terrain!
+  const isGrot =
+    target.template.templateId === 'nob_bomb_grot' ||
+    target.template.templateId === 'nob_gun_grot' ||
+    target.template.templateId === 'nob_knife_grot';
+  if (isGrot && target.order === 'conceal' && inCover && distanceInches > 2.05) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: true,
+      coverType,
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason:
+        '【弹药屁精 Ammo Runt】处于隐蔽+掩体中：无视高台俯射、探寻与扫描（仅 2" 内或近战可攻击）！',
+      coachTip: '💡 哈米吉多顿新规：矮小的屁精贴掩体隐蔽时极度安全，须逼近至 2" 内或冲锋抓捕！',
+    };
+  }
 
   if (target.omnispexScanned && coverType === 'light') {
     inCover = false;
@@ -1028,12 +1076,12 @@ export function evaluateShootingTarget(
         vantageBreaksConceal: false,
         blockedReason:
           coverType === 'heavy'
-            ? '目标处于【隐蔽】且贴近【重掩体】——即使制高点也无法锁定！'
+            ? '目标处于【隐蔽】且贴近【重掩体/碉堡】——即使制高点也无法锁定！'
             : '目标处于【隐蔽】且贴近【轻掩体】——受掩体保护不可成为射击目标！',
         coachTip:
           coverType === 'light'
             ? '💡 破隐三招：① 登上二层【制高点】俯射 ② 突进至目标 2" 内无视掩体 ③ 直接【冲锋】近战！'
-            : '💡 重掩体+隐蔽是桌面最强铁壁！唯有绕侧翼避开掩体线、突入 2" 内或直接近战冲锋。',
+            : '💡 重掩体/加固碉堡+隐蔽是桌面最强铁壁！唯有绕侧翼避开掩体线、突入 2" 内或直接近战冲锋。',
       };
     }
   }
@@ -1132,6 +1180,14 @@ export function evaluateShootingTarget(
   if (target.markerlights > 0) tips.push(`🎯 标记光束 (${target.markerlights}层) 加成生效`);
   if (tips.length === 0) tips.push('✅ 无遮挡清晰射界，全火力倾泻！');
 
+  const bunkerProtected =
+    isPointInBunker(target.x, target.y, killzone) &&
+    (target.elevation ?? 1) === 1 &&
+    !isPointInBunker(shooter.x, shooter.y, killzone);
+  if (bunkerProtected) {
+    tips.push('🏰 加固碉堡 1F 射孔：抵消敌方 1 点穿甲');
+  }
+
   return {
     valid: true,
     distanceInches,
@@ -1140,13 +1196,18 @@ export function evaluateShootingTarget(
     obscured,
     vantageBonus,
     vantageBreaksConceal,
+    bunkerProtected,
     coachTip: tips.join(' · '),
   };
 }
 
 export function getEffectiveAplForControl(op: OperativeInstance): number {
-  if (op.hp <= 0) return 0;
-  const iconBonus = op.template.passives.some((p) => p.id === 'icon_of_contagion') ? 1 : 0;
+  if (op.hp <= 0 || op.inReserve) return 0;
+  const iconBonus = op.template.passives.some(
+    (p) => p.id === 'icon_of_contagion' || p.id === 'lotd_icon_bearer'
+  )
+    ? 1
+    : 0;
   return Math.max(0, op.template.apl + op.aplModifier + iconBonus);
 }
 

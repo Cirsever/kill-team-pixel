@@ -203,10 +203,26 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
     const team = op.side === 'player' ? state.player : state.enemy;
     let extra = 0;
     if (state.actionMode === 'dash' && team.activePloys.includes('ploy_montka')) extra += 1;
+    if (
+      state.actionMode === 'dash' &&
+      team.selectedSubOptionId === 'montka_strike'
+    ) {
+      extra += 0.5;
+    }
+    if (
+      (state.actionMode === 'move' || state.actionMode === 'dash') &&
+      team.activePloys.includes('ploy_univ_flank_march')
+    ) {
+      extra += 1;
+    }
     if (state.actionMode === 'charge' && team.selectedSubOptionId === 'conqueror') {
       extra += 0.5;
     }
-    if (state.actionMode === 'charge' && team.activePloys.includes('ploy_savage_fury')) {
+    if (
+      state.actionMode === 'charge' &&
+      (team.activePloys.includes('ploy_savage_fury') ||
+        team.activePloys.includes('ploy_nobz_riled_up'))
+    ) {
       extra += 1;
     }
     if (
@@ -1782,7 +1798,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
       // 8. Render All Alive Operatives (Non-Occluding 2.5D Translucent Pedestals + Lifted Chibi Standees + 1F/2F Floor Tags)
       const wallNow = Date.now();
       const aliveOps = state.operatives
-        .filter((o) => o.hp > 0)
+        .filter((o) => o.hp > 0 && !o.inReserve)
         .sort((a, b) => {
           const fa = getOperativeFloor(a, kz);
           const fb = getOperativeFloor(b, kz);
@@ -2033,6 +2049,27 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               border: '#80d8ff',
               color: '#dff6ff',
               dotColor: '#80d8ff',
+              fontSize: 10,
+            })
+          );
+        } else if ((op.riledTokens ?? 0) > 0) {
+          deferredTopLabels.push(() =>
+            drawHdPill(ctx, ox, tagY, '激怒+1战', {
+              bg: 'rgba(34, 15, 10, 0.94)',
+              border: '#ff7043',
+              color: '#ffd8cc',
+              dotColor: '#ff7043',
+              fontSize: 10,
+            })
+          );
+        } else if (op.template.sprite.startsWith('lotd_') && (op.pyromortisBoost ?? 1) >= 2) {
+          const pyroLv = op.pyromortisBoost ?? 2;
+          deferredTopLabels.push(() =>
+            drawHdPill(ctx, ox, tagY, `亡火Lv${pyroLv}`, {
+              bg: 'rgba(30, 14, 6, 0.94)',
+              border: '#ffa726',
+              color: '#ffe8b5',
+              dotColor: '#ff7043',
               fontSize: 10,
             })
           );

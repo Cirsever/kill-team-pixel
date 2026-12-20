@@ -12,7 +12,9 @@ export type FactionId =
   | 'plague_marines'
   | 'kommandos'
   | 'hunter_clade'
-  | 'pathfinders';
+  | 'pathfinders'
+  | 'legion_of_the_damned'
+  | 'nobz_mob';
 
 export type RosterVariantId =
   | 'sw_wolf_scouts'
@@ -21,7 +23,9 @@ export type RosterVariantId =
   | 'pm_bubonic'
   | 'ork_kommandos'
   | 'admech_clade'
-  | 'tau_pathfinders';
+  | 'tau_pathfinders'
+  | 'lotd_spectral'
+  | 'ork_nobz_mob';
 
 export type WeaponType = 'ranged' | 'melee';
 
@@ -137,7 +141,21 @@ export type SpriteArchetype =
   | 'tau_stealth'
   | 'tau_medic'
   | 'tau_recon_drone'
-  | 'tau_shield_drone';
+  | 'tau_shield_drone'
+  | 'lotd_sergeant'
+  | 'lotd_ancient'
+  | 'lotd_plasma'
+  | 'lotd_melta'
+  | 'lotd_incinerator'
+  | 'lotd_legionnaire'
+  | 'nob_killa_boss'
+  | 'nob_dakka_boss'
+  | 'nob_hacka_boss'
+  | 'nob_klobber_boss'
+  | 'nob_skorcha_boss'
+  | 'nob_bomb_grot'
+  | 'nob_gun_grot'
+  | 'nob_knife_grot';
 
 export interface OperativeTemplate {
   templateId: string;
@@ -205,7 +223,7 @@ export interface FactionGroup {
   name: string;
   nameEn: string;
   tagline: string;
-  emblemType: 'wolf' | 'aquila' | 'nurgle' | 'mechanicus' | 'ork' | 'tau';
+  emblemType: 'wolf' | 'aquila' | 'nurgle' | 'mechanicus' | 'ork' | 'tau' | 'damned' | 'nobz';
   bannerColor: string;
   rosters: RosterDefinition[];
 }
@@ -229,7 +247,7 @@ export interface EquipmentCard {
 }
 
 // Battlefield & Killzone
-export type KillzoneId = 'volkus' | 'gallowdark' | 'fenris_rig';
+export type KillzoneId = 'volkus' | 'gallowdark' | 'fenris_rig' | 'armageddon';
 
 export type FloorLevel = 1 | 2;
 export type FloorViewMode = 'all_25d' | 'floor_1' | 'floor_2' | 'layer_debug';
@@ -262,7 +280,9 @@ export interface TerrainFeature {
     | 'rig_gantry'
     | 'steam_vent'
     | 'ice_fissure'
-    | 'fuel_drums';
+    | 'fuel_drums'
+    | 'bunker'
+    | 'tank_wreck';
 }
 
 export interface ObjectiveMarker {
@@ -297,7 +317,13 @@ export interface KillzoneMap {
 }
 
 // Approved Ops Cards
-export type CritOpId = 'secure' | 'transmission' | 'loot' | 'extraction';
+export type CritOpId =
+  | 'secure'
+  | 'transmission'
+  | 'loot'
+  | 'extraction'
+  | 'signal_pulse'
+  | 'sequence_code';
 
 export interface CritOpCard {
   id: CritOpId;
@@ -318,7 +344,9 @@ export type TacOpId =
   | 'flank'
   | 'surge_forward'
   | 'central_control'
-  | 'contain';
+  | 'contain'
+  | 'blood_ritual'
+  | 'flare_signal';
 
 export interface TacOpCard {
   id: TacOpId;
@@ -373,6 +401,9 @@ export interface OperativeInstance {
   markerlights: number;
   implanted: boolean;
   isChampionTarget?: boolean;
+  inReserve?: boolean; // Legion of the Damned Arrive in Time of Need
+  pyromortisBoost?: number; // Temporary +1 Pyromortis from Vexilla Mortis
+  riledTokens?: number; // Nobz Mob Riled token (0..1)
   usedOnceBattleActions: string[];
   usedOnceTurnActions: string[];
   personalGearIds?: string[];
@@ -384,7 +415,7 @@ export interface OperativeInstance {
 
 export interface BattlefieldZoneToken {
   id: string;
-  type: 'storm' | 'contagion' | 'haywire_mine' | 'smoke';
+  type: 'storm' | 'contagion' | 'haywire_mine' | 'smoke' | 'manifestation';
   owner: TeamSide;
   x: number;
   y: number;
@@ -400,6 +431,7 @@ export interface TargetingPreview {
   obscured: boolean;
   vantageBonus: boolean;
   vantageBreaksConceal: boolean;
+  bunkerProtected?: boolean;
   blockedReason?: string;
   coachTip: string;
 }
@@ -556,6 +588,9 @@ export interface TeamRuntimeState {
   score: ScoreBreakdown;
   freeRerollAvailable: boolean;
   usedWolfteethThisTurn: boolean;
+  materialisedThisTurn?: number;
+  signalPulsedThisTurn?: boolean;
+  sequenceCodedObjectives?: Array<'A' | 'B' | 'C'>;
 }
 
 export interface StrategyPhaseInfo {

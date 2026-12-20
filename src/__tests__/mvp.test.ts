@@ -82,9 +82,9 @@ import {
 } from '../data/matchmaking';
 
 describe('MVP Content & Roster Completeness', () => {
-  it('provides 6 distinct factions and 7 complete rosters including dual Space Wolves variants', () => {
-    expect(FACTION_GROUPS.length).toBeGreaterThanOrEqual(6);
-    expect(ALL_ROSTERS.length).toBe(7);
+  it('provides 8 distinct factions and 9 complete rosters including dual Space Wolves variants and Armageddon box teams', () => {
+    expect(FACTION_GROUPS.length).toBeGreaterThanOrEqual(8);
+    expect(ALL_ROSTERS.length).toBe(9);
 
     const swGroup = FACTION_GROUPS.find((g) => g.id === 'space_wolves');
     expect(swGroup).toBeDefined();
@@ -103,10 +103,10 @@ describe('MVP Content & Roster Completeness', () => {
     }
   });
 
-  it('provides 3 themed Killzones, 4 Crit Ops, 8 Tac Ops, and 6 Universal Equipment cards', () => {
-    expect(KILLZONES.length).toBe(3);
-    expect(CRIT_OPS.length).toBe(4);
-    expect(TAC_OPS.length).toBe(8);
+  it('provides 4 themed Killzones, 6 Crit Ops, 10 Tac Ops, and 6 Universal Equipment cards', () => {
+    expect(KILLZONES.length).toBe(4);
+    expect(CRIT_OPS.length).toBe(6);
+    expect(TAC_OPS.length).toBe(10);
     expect(EQUIPMENT_CARDS.length).toBe(6);
   });
 });
@@ -852,16 +852,16 @@ describe('Pre-Game D6 Roll, Per-Operative Wargear Configurator & Conceal/Engage 
     expect(resolveKillzoneFromD6(1)).toBe('volkus');
     expect(resolveKillzoneFromD6(2)).toBe('volkus');
     expect(resolveKillzoneFromD6(3)).toBe('gallowdark');
-    expect(resolveKillzoneFromD6(4)).toBe('gallowdark');
-    expect(resolveKillzoneFromD6(5)).toBe('fenris_rig');
-    expect(resolveKillzoneFromD6(6)).toBe('fenris_rig');
+    expect(resolveKillzoneFromD6(4)).toBe('fenris_rig');
+    expect(resolveKillzoneFromD6(5)).toBe('armageddon');
+    expect(resolveKillzoneFromD6(6)).toBe('armageddon');
 
     expect(resolveCritOpFromD6(1)).toBe('transmission');
-    expect(resolveCritOpFromD6(2)).toBe('transmission');
-    expect(resolveCritOpFromD6(3)).toBe('secure');
-    expect(resolveCritOpFromD6(4)).toBe('loot');
-    expect(resolveCritOpFromD6(5)).toBe('loot');
-    expect(resolveCritOpFromD6(6)).toBe('extraction');
+    expect(resolveCritOpFromD6(2)).toBe('secure');
+    expect(resolveCritOpFromD6(3)).toBe('loot');
+    expect(resolveCritOpFromD6(4)).toBe('extraction');
+    expect(resolveCritOpFromD6(5)).toBe('signal_pulse');
+    expect(resolveCritOpFromD6(6)).toBe('sequence_code');
   });
 
   it('preserves Wolf Scouts & Strike Pack defaults when uncustomized, and applies per-operative Ork Kommandos & Space Wolves wargear', () => {

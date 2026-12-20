@@ -58,6 +58,12 @@ import {
 import { PixelD6Cube } from './PixelDiceRoller';
 import { OperativeDetailModal } from './OperativeDetailModal';
 import { CodexModal } from './CardsAndCodexModal';
+import { KillzonePreviewSvg } from './KillzonePreviewSvg';
+import {
+  TacticalLibraryModal,
+  type TacticalLibraryTab,
+} from './TacticalLibraryModal';
+import { LlmAiConfigModal } from './LlmAiConfigModal';
 
 interface SetupScreenProps {
   onStartBattleState: (initialState: GameState) => void;
@@ -191,6 +197,21 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
     null
   );
   const [showCodex, setShowCodex] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [showLlmModal, setShowLlmModal] = useState(false);
+  const [libraryTab, setLibraryTab] = useState<TacticalLibraryTab>('maps');
+  const [playerSubOptionByRoster, setPlayerSubOptionByRoster] = useState<
+    Record<string, string>
+  >({});
+  const [enemySubOptionByRoster, setEnemySubOptionByRoster] = useState<
+    Record<string, string>
+  >({});
+
+  const openLibrary = (tab: TacticalLibraryTab = 'maps') => {
+    sfx.playClick();
+    setLibraryTab(tab);
+    setShowLibrary(true);
+  };
 
   const isEditingEnemy = mode === 'pvp' && setupStep === 'pvp_p2';
 
@@ -911,6 +932,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
         playerSquadCustom: activeSquadCustom,
         enemySquadCustom:
           mode === 'pvp' ? activeEnemySquadCustom : undefined,
+        playerSubOptionId: playerSubOptionByRoster[basePlayerRoster.id],
+        enemySubOptionId:
+          mode === 'pvp' ? enemySubOptionByRoster[enemyRoster.id] : undefined,
         clockConfig: activeClockConfig,
       }),
       isRankedMatch: mode === 'pve' && isRankedMatch,
@@ -1062,6 +1086,26 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               }}
             >
               {soundMuted ? '🔇' : '🔊'}
+            </button>
+            <button
+              id="open-llm-setup-btn"
+              type="button"
+              className="cream-rivet-btn subtle"
+              onClick={() => {
+                sfx.playClick();
+                setShowLlmModal(true);
+              }}
+              title="接入 OpenAI 兼容低价模型 / 本地 Ollama 进行战术对弈"
+            >
+              🤖 AI 模型
+            </button>
+            <button
+              id="open-library-setup-btn"
+              type="button"
+              className="cream-rivet-btn library-accent-btn"
+              onClick={() => openLibrary('maps')}
+            >
+              📚 地图与战术馆
             </button>
             <button
               id="open-codex-setup-btn"
@@ -1435,6 +1479,43 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
               })}
             </div>
           </section>
+
+          {/* 4. Out-of-Game Study Center Strip: Maps, Pre-Game D6 Ritual & Faction Tactics */}
+          <section className="lobby-library-strip">
+            <div className="lls-copy">
+              <div className="lls-kicker">📚 局外研习室 · KT 战区地图与战术档案馆</div>
+              <h3>提前熟悉 3 张杀戮区立体地图、开局双 D6 投掷流程、12 张任务卡与全部 {ALL_ROSTERS.length} 队团策连招</h3>
+              <p>
+                不用等进对局才临时翻卡！点击右侧入口即可随时预览俯视地形、学习 1F/2F 攀爬与舱门博弈、对比各阵营教条与通用战术指令。
+              </p>
+            </div>
+            <div className="lls-actions">
+              <button
+                id="lobby-open-maps-btn"
+                type="button"
+                className="cream-rivet-btn"
+                onClick={() => openLibrary('maps')}
+              >
+                🗺️ 浏览 3 张战区地图
+              </button>
+              <button
+                id="lobby-open-missions-btn"
+                type="button"
+                className="cream-rivet-btn"
+                onClick={() => openLibrary('missions')}
+              >
+                🎯 开局投掷 &amp; 任务卡
+              </button>
+              <button
+                id="lobby-open-factions-btn"
+                type="button"
+                className="ploy-cast-btn"
+                onClick={() => openLibrary('factions')}
+              >
+                🏴 {ALL_ROSTERS.length} 队战术与团策库 ▸
+              </button>
+            </div>
+          </section>
         </main>
       )}
 
@@ -1578,6 +1659,52 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                 </div>
                 <p>{curCustomRoster.factionRuleDesc}</p>
                 <div className="kt-coach-note">📖 {curCustomRoster.tabletopIntro}</div>
+                {curCustomRoster.subOptions &&
+                  curCustomRoster.subOptions.length > 0 && (
+                    <div className="sub-options-block" style={{ marginTop: 8 }}>
+                      <div className="sub-options-title">
+                        ⚙️ 开局{curCustomRoster.subOptionsTitle || '阵营教条'}
+                      </div>
+                      <div className="sub-options-grid">
+                        {curCustomRoster.subOptions.map((opt) => {
+                          const mapRef = isEditingEnemy
+                            ? enemySubOptionByRoster
+                            : playerSubOptionByRoster;
+                          const chosenId =
+                            mapRef[curCustomRoster.id] ??
+                            curCustomRoster.subOptions?.[0]?.id;
+                          const active = chosenId === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`sub-opt-btn ${active ? 'active' : ''}`}
+                              onClick={() => {
+                                sfx.playClick();
+                                if (isEditingEnemy) {
+                                  setEnemySubOptionByRoster((prev) => ({
+                                    ...prev,
+                                    [curCustomRoster.id]: opt.id,
+                                  }));
+                                } else {
+                                  setPlayerSubOptionByRoster((prev) => ({
+                                    ...prev,
+                                    [curCustomRoster.id]: opt.id,
+                                  }));
+                                }
+                              }}
+                            >
+                              <div className="sub-opt-name">
+                                {active ? '✅ ' : ''}
+                                {opt.name}
+                              </div>
+                              <div className="sub-opt-desc">{opt.description}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
               </div>
             </section>
 
@@ -2607,6 +2734,21 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                       <div className="rolled-card-desc">
                         {activeKillzone.subtitle}
                       </div>
+                      <div className="setup-map-preview-mini">
+                        <KillzonePreviewSvg
+                          killzone={activeKillzone}
+                          compact
+                          showLegend={false}
+                        />
+                        <button
+                          id="step2-inspect-map-btn"
+                          type="button"
+                          className="cream-rivet-btn subtle mini-inspect-btn"
+                          onClick={() => openLibrary('maps')}
+                        >
+                          🔍 全图地形与三线战术解析
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -2627,8 +2769,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                           🚩 主要任务表 (D6 · 6VP)
                         </div>
                         <div className="die-table-lines">
-                          <span>1–2：轨道信号传输 · 3：旗帜宣称</span>
-                          <span>4–5：闪电物资夺宝 · 6：核心情报截获</span>
+                          <span>1：轨道传输 · 2：稳固阵地 · 3：军火搜刮</span>
+                          <span>4：情报截获 · 5：信号脉冲 · 6：序列破译</span>
                         </div>
                         <button
                           id="roll-critop-btn"
@@ -2721,6 +2863,53 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                   </div>
                 )}
               </div>
+
+              {basePlayerRoster.subOptions &&
+                basePlayerRoster.subOptions.length > 0 && (
+                  <div className="setup-config-card setup-doctrine-card">
+                    <div className="config-label-row">
+                      <span>
+                        ⚙️ 初始{basePlayerRoster.subOptionsTitle || '阵营教条'}（局内战略阶段也可随时切换）
+                      </span>
+                      <button
+                        type="button"
+                        className="cream-rivet-btn subtle"
+                        onClick={() => openLibrary('factions')}
+                      >
+                        📖 查看该队全部团策
+                      </button>
+                    </div>
+                    <div className="sub-options-grid">
+                      {basePlayerRoster.subOptions.map((opt) => {
+                        const chosenId =
+                          playerSubOptionByRoster[basePlayerRoster.id] ??
+                          basePlayerRoster.subOptions?.[0]?.id;
+                        const active = chosenId === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            id={`select-doctrine-${opt.id}`}
+                            type="button"
+                            className={`sub-opt-btn ${active ? 'active' : ''}`}
+                            onClick={() => {
+                              sfx.playClick();
+                              setPlayerSubOptionByRoster((prev) => ({
+                                ...prev,
+                                [basePlayerRoster.id]: opt.id,
+                              }));
+                            }}
+                          >
+                            <div className="sub-opt-name">
+                              {active ? '✅ ' : ''}
+                              {opt.name}
+                            </div>
+                            <div className="sub-opt-desc">{opt.description}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
               {mode === 'pve' && (
                 <div className="setup-config-card">
@@ -2984,6 +3173,28 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
       })()}
 
       {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
+
+      {showLibrary && (
+        <TacticalLibraryModal
+          initialTab={libraryTab}
+          initialKillzoneId={killzoneId}
+          initialRosterId={basePlayerRoster.id}
+          onSelectKillzoneForBattle={(pickedKzId) => {
+            setMapRollVal(undefined);
+            setKillzoneId(pickedKzId);
+            setManualMissionPick(true);
+            setSetupStep('mission');
+          }}
+          onClose={() => setShowLibrary(false)}
+        />
+      )}
+
+      {showLlmModal && (
+        <LlmAiConfigModal
+          onSave={() => {}}
+          onClose={() => setShowLlmModal(false)}
+        />
+      )}
     </div>
   );
 };

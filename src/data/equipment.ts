@@ -323,5 +323,11 @@ export function getZoneTokenRuleInfo(z: BattlefieldZoneToken): {
         badge: `触发半径 ${z.radius}" · 踩中即爆`,
         desc: '来自陷阱大师专属【布设电磁雷】：敌方特工一旦移动/冲锋踏入 1.8" 感应圈立即自动引爆，造成 4~6 点电击直伤并削减 1 点行动点 (APL)！',
       };
+    case 'manifestation':
+      return {
+        title: `🔥 ${sideLabel}亡火显现信标`,
+        badge: `降临半径 ${z.radius}" · 应需降临`,
+        desc: '来自咒缚军团【应需降临】：预备队军团战士可凭空显现至该信标周围（每轮最多 2 人），落场后自动进入【▲交战】并立即投入战斗！',
+      };
   }
 }

@@ -182,6 +182,12 @@ export function getOperativePixelCanvas(
     px(ctx, bx + baseW - 6, 26, 3, 1, '#dceff7');
   } else if (tmpl.sprite.startsWith('pm_')) {
     px(ctx, bx + 4, 26, 5, 1, '#9be846'); // Nurgle slime pool
+  } else if (tmpl.sprite.startsWith('lotd_')) {
+    px(ctx, bx + 3, 26, 4, 1, '#ff6b24'); // Armageddon glowing embers
+    px(ctx, bx + baseW - 6, 26, 3, 1, '#ffbe3d');
+  } else if (tmpl.sprite.startsWith('nob_')) {
+    px(ctx, bx + 3, 26, 5, 1, '#b34b2a'); // Armageddon rust-ash dirt
+    px(ctx, bx + baseW - 5, 26, 3, 1, '#5e5852');
   } else {
     px(ctx, bx + 4, 26, 3, 1, '#859663'); // grass/rubble
   }
@@ -269,10 +275,47 @@ export function getOperativePixelCanvas(
     return finished;
   }
 
+  // Special Case D: Tiny Armageddon Grots (Bomb / Gun / Knife Grot)
+  if (
+    tmpl.sprite === 'nob_bomb_grot' ||
+    tmpl.sprite === 'nob_gun_grot' ||
+    tmpl.sprite === 'nob_knife_grot'
+  ) {
+    const y0 = 15 + bob;
+    // Little hunched body
+    px(ctx, 12, y0 + 4, 8, 6, cSec);
+    px(ctx, 13, y0 + 9, 2, 3, '#47782a');
+    px(ctx, 17, y0 + 9, 2, 3, '#47782a');
+    // Oversized pointy-eared green Grot head!
+    px(ctx, 11, y0, 10, 5, '#6bb347');
+    px(ctx, 8, y0 + 1, 3, 2, '#5a9c39'); // left ear
+    px(ctx, 21, y0 + 1, 3, 2, '#5a9c39'); // right ear
+    px(ctx, 16, y0 + 2, 2, 1, '#ffe04d'); // mischievous yellow eye
+    px(ctx, 19, y0 + 2, 2, 1, '#ffe04d');
+    if (tmpl.sprite === 'nob_bomb_grot') {
+      // Huge bulging dynamite sack!
+      px(ctx, 9, y0 + 3, 6, 6, '#a63826');
+      px(ctx, 11, y0 + 1, 2, 2, '#ffbe3d'); // lit fuse spark!
+    } else if (tmpl.sprite === 'nob_gun_grot') {
+      px(ctx, 17, y0 + 5, 9, 2, '#3a414a'); // long sneaky shoota
+      px(ctx, 24, y0 + 5, 2, 2, '#919da8');
+    } else {
+      px(ctx, 20, y0 + 4, 5, 2, '#cfd6de'); // rusty shiv
+      px(ctx, 23, y0 + 3, 2, 1, '#d9534f');
+    }
+    const finished = applyPixelOutline(raw, '#14161c', withStickerBorder ? '#f5eedc' : undefined);
+    spriteCache.set(key, finished);
+    return finished;
+  }
+
   // ==================== HUMANOID / ASTARTES MINIATURE BUILDER ====================
+  const isDamned = tmpl.sprite.startsWith('lotd_');
+  const isNob = tmpl.sprite.startsWith('nob_');
   const isBulky =
     tmpl.sprite.startsWith('sm_') ||
     tmpl.sprite.startsWith('pm_') ||
+    isDamned ||
+    isNob ||
     tmpl.sprite === 'sw_wg_leader' ||
     tmpl.sprite === 'sw_rune_priest' ||
     tmpl.sprite === 'sw_headtaker' ||
@@ -281,7 +324,7 @@ export function getOperativePixelCanvas(
     tmpl.sprite === 'ork_nob' ||
     tmpl.sprite === 'tau_stealth';
 
-  const isOrk = tmpl.sprite.startsWith('ork_');
+  const isOrk = tmpl.sprite.startsWith('ork_') || isNob;
   const isAdmech = tmpl.sprite.startsWith('adm_');
   const isTau = tmpl.sprite.startsWith('tau_');
   const isSpaceWolf = tmpl.sprite.startsWith('sw_');
@@ -309,13 +352,40 @@ export function getOperativePixelCanvas(
     px(ctx, 9, 3, 2, 2, '#a2f054');
     px(ctx, 12, 3, 2, 2, '#a2f054');
     px(ctx, 10, 1, 2, 2, '#a2f054');
+  } else if (tmpl.sprite === 'lotd_ancient') {
+    // Flaming Vexilla Mortis Skeletal Standard!
+    px(ctx, 9, 1, 2, 14, '#7a6852');
+    px(ctx, 7, 1, 6, 6, '#e6dcc5'); // bone banner
+    px(ctx, 8, 2, 4, 3, '#ff6b24'); // burning emblem
+    px(ctx, 9, 3, 2, 2, '#ffe066');
+    px(ctx, 8, 0, 4, 1, '#ff9933'); // flame crown
+  } else if (tmpl.sprite === 'lotd_sergeant') {
+    // Bone Iron Halo + Wreathed Hellfire Mantle!
+    px(ctx, 12, hy - 4, 7, 3, '#ff6b24');
+    px(ctx, 14, hy - 5, 3, 2, '#ffe066');
+    px(ctx, 7, ty + 1, 16, 10, '#2c2329');
+  } else if (tmpl.sprite === 'nob_killa_boss') {
+    // Giant Spiked Iron Bosspole!
+    px(ctx, 10, 1, 2, 13, '#525962');
+    px(ctx, 8, 2, 6, 4, '#b33329');
+    px(ctx, 9, 3, 4, 2, '#f6c343');
+    px(ctx, 10, 0, 2, 2, '#dce3ea');
   }
 
-  // Power Pack (Astartes / Plague / AdMech)
+  // Power Pack (Astartes / Plague / AdMech / Damned)
   if (isBulky || isSpaceWolf || isAdmech) {
-    px(ctx, 9, ty - 2, 12, 6, cDark);
-    px(ctx, 8, ty - 2, 3, 3, cMain);
-    px(ctx, 19, ty - 2, 3, 3, cMain);
+    if (!isOrk) {
+      px(ctx, 9, ty - 2, 12, 6, cDark);
+      px(ctx, 8, ty - 2, 3, 3, cMain);
+      px(ctx, 19, ty - 2, 3, 3, cMain);
+    }
+    if (isDamned) {
+      // Hellfire jets rising from Legion of the Damned power pack vents!
+      px(ctx, 8, ty - 5, 3, 3, '#ff6b24');
+      px(ctx, 9, ty - 6, 1, 2, '#ffe066');
+      px(ctx, 19, ty - 5, 3, 3, '#ff6b24');
+      px(ctx, 20, ty - 6, 1, 2, '#ffe066');
+    }
   }
 
   // Wolf Pelt Shoulder Mantle for Space Wolves!
@@ -384,6 +454,14 @@ export function getOperativePixelCanvas(
     px(ctx, 12, hy, 8, 6, cMain);
     px(ctx, 16, hy + 2, 3, 2, '#4be8ff');
     px(ctx, 11, hy - 2, 1, 3, cSec); // helmet antenna
+  } else if (isDamned) {
+    // Iconic Legion of the Damned black helmet with painted bone skull mask & fiery eyes!
+    px(ctx, 12, hy, 7, 6, '#1c1a21');
+    px(ctx, 13, hy + 1, 5, 4, '#e6dcc5'); // bone skull face
+    px(ctx, 13, hy + 2, 2, 1, '#ff6b24'); // burning eye socket
+    px(ctx, 16, hy + 2, 2, 1, '#ff6b24');
+    px(ctx, 14, hy + 4, 3, 1, '#1c1a21'); // teeth slits
+    px(ctx, 13, hy - 1, 5, 1, '#ff7b2e'); // faint fire glow on brow
   } else {
     // Space Marine / Wolf Helmet / Plague Helmet
     px(ctx, 12, hy, 7, 6, cMain);
@@ -459,7 +537,8 @@ export function getOperativePixelCanvas(
     case 'sw_grey_hunter':
     case 'adm_plasma':
     case 'tau_ion':
-    case 'sw_trapmaster': {
+    case 'sw_trapmaster':
+    case 'lotd_plasma': {
       // Glowing Cyan Plasma Gun / Haywire Mine!
       px(ctx, 14, wy + 2, 12, 4, '#363d47');
       px(ctx, 17, wy + 1, 6, 2, '#5ce1ff'); // bright plasma coils!
@@ -471,6 +550,29 @@ export function getOperativePixelCanvas(
       }
       break;
     }
+    case 'lotd_melta': {
+      // Infernal Meltagun with glowing orange barrel!
+      px(ctx, 14, wy + 2, 13, 4, '#3a414a');
+      px(ctx, 24, wy + 2, 4, 3, '#ff6b24');
+      px(ctx, 26, wy + 3, 2, 2, '#ffe066');
+      break;
+    }
+    case 'lotd_incinerator':
+    case 'nob_skorcha_boss': {
+      // Heavy Flamer / Skorcha with burning pilot light!
+      px(ctx, 13, wy + 2, 14, 4, '#444c56');
+      px(ctx, 16, wy + 5, 4, 3, '#b8421f'); // fuel tank
+      px(ctx, 26, wy + 1, 3, 3, '#ff6b24');
+      px(ctx, 27, wy, 2, 2, '#ffe066');
+      break;
+    }
+    case 'lotd_sergeant': {
+      // Blazing Hellfire Blade + Damnation Bolt Pistol!
+      px(ctx, 22, 6 + bob, 3, 12, '#ff6b24');
+      px(ctx, 23, 7 + bob, 1, 9, '#ffe066');
+      px(ctx, 5, wy + 2, 5, 3, '#2b2833');
+      break;
+    }
     case 'ork_breacha': {
       // Huge Industrial Breaching Ram!
       px(ctx, 11, wy + 2, 17, 5, '#5b636b');
@@ -478,11 +580,33 @@ export function getOperativePixelCanvas(
       px(ctx, 26, wy + 2, 2, 5, '#2b2b2b');
       break;
     }
-    case 'ork_nob': {
+    case 'ork_nob':
+    case 'nob_killa_boss': {
       // Massive Hydraulic Power Klaw!
       px(ctx, 20, wy - 1, 8, 7, '#c93c2e');
       px(ctx, 25, wy - 1, 4, 2, '#dce3ea');
       px(ctx, 25, wy + 4, 4, 2, '#dce3ea');
+      break;
+    }
+    case 'nob_hacka_boss': {
+      // Huge Big Choppa Axe!
+      px(ctx, 21, wy - 2, 2, 13, '#6e5236');
+      px(ctx, 23, wy - 2, 5, 6, '#cfd6de');
+      px(ctx, 27, wy - 1, 2, 4, '#f6c343');
+      break;
+    }
+    case 'nob_klobber_boss': {
+      // Giant Gobsmakka Maul!
+      px(ctx, 21, wy - 1, 2, 12, '#5c6670');
+      px(ctx, 19, wy - 3, 7, 5, '#9ea8b2');
+      px(ctx, 24, wy - 2, 2, 3, '#ffd166');
+      break;
+    }
+    case 'nob_dakka_boss': {
+      // Oversized Twin Kustom Shoota Deck!
+      px(ctx, 13, wy + 1, 15, 5, '#3a414a');
+      px(ctx, 16, wy + 5, 5, 3, '#f6c343'); // golden ammo drum
+      px(ctx, 26, wy + 2, 3, 3, '#ff922e'); // muzzle flash
       break;
     }
     case 'pm_fighter': {
@@ -588,6 +712,25 @@ export function getFactionEmblemDataUrl(
       <polygon points="22,28 29,31 23,34" fill="#faf4e4"/>
       <polygon points="42,28 35,31 41,34" fill="#faf4e4"/>
       <path d="M22 44 L26 37 L30 44 M34 44 L38 37 L42 44" fill="#faf4e4" stroke="#181b22" stroke-width="1.8" stroke-linejoin="round"/>
+    `;
+  } else if (emblem === 'damned') {
+    // Legion of the Damned Burning Skull Crest
+    innerSvg = `
+      <path d="M32 6 C22 14 14 22 16 36 C18 46 24 52 32 56 C40 52 46 46 48 36 C50 22 42 14 32 6 Z" fill="#ff6b24" stroke="#181b22" stroke-width="4" stroke-linejoin="round"/>
+      <path d="M32 14 C25 20 22 28 24 37 C26 42 29 45 32 47 C35 45 38 42 40 37 C42 28 39 20 32 14 Z" fill="#ffe066"/>
+      <ellipse cx="32" cy="34" rx="11" ry="12" fill="#e6dcc5" stroke="#181b22" stroke-width="3.2"/>
+      <circle cx="28" cy="33" r="3" fill="#ff5226"/>
+      <circle cx="36" cy="33" r="3" fill="#ff5226"/>
+      <path d="M27 42 V47 M32 42 V48 M37 42 V47" stroke="#181b22" stroke-width="2.4" stroke-linecap="round"/>
+    `;
+  } else if (emblem === 'nobz') {
+    // Armageddon Nobz Mob Spiked Iron-Jaw Boss Skull
+    innerSvg = `
+      <path d="M10 12 L20 18 L32 8 L44 18 L54 12 L50 38 L40 54 H24 L14 38 Z" fill="${color}" stroke="#181b22" stroke-width="4" stroke-linejoin="round"/>
+      <rect x="20" y="34" width="24" height="12" rx="2" fill="#4f5863" stroke="#181b22" stroke-width="2.5"/>
+      <path d="M23 34 L25 28 L27 34 M37 34 L39 28 L41 34" fill="#faf4e4" stroke="#181b22" stroke-width="1.6"/>
+      <polygon points="21,24 29,27 22,30" fill="#ffe066"/>
+      <polygon points="43,24 35,27 42,30" fill="#ffe066"/>
     `;
   } else {
     // T'au Empire Sept Crest

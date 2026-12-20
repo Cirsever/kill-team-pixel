@@ -8,6 +8,7 @@ import type {
 } from '../types/game';
 import { sfx } from '../engine/sfx';
 import { getOperativeDataUrl } from '../renderer/pixelSprites';
+import { getCombinedPloysForRoster } from '../data/tactics';
 import { AnimatedDiceRow } from './PixelDiceRoller';
 
 interface ShootingModalProps {
@@ -61,10 +62,11 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
       ? state.onlineRole
       : 'player';
   const humanTeam = humanSide === 'enemy' ? state.enemy : state.player;
-  const humanFirefightPloys = humanTeam.roster.ploys.filter(
+  const humanAllPloys = getCombinedPloysForRoster(humanTeam.roster.ploys);
+  const humanFirefightPloys = humanAllPloys.filter(
     (p) => p.type === 'firefight'
   );
-  const humanActiveAllPloys = humanTeam.roster.ploys.filter((p) =>
+  const humanActiveAllPloys = humanAllPloys.filter((p) =>
     humanTeam.activePloys.includes(p.id)
   );
 
@@ -482,10 +484,11 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
       ? state.onlineRole
       : 'player';
   const humanTeam = humanSide === 'enemy' ? state.enemy : state.player;
-  const humanFirefightPloys = humanTeam.roster.ploys.filter(
+  const humanAllPloys = getCombinedPloysForRoster(humanTeam.roster.ploys);
+  const humanFirefightPloys = humanAllPloys.filter(
     (p) => p.type === 'firefight'
   );
-  const humanActiveAllPloys = humanTeam.roster.ploys.filter((p) =>
+  const humanActiveAllPloys = humanAllPloys.filter((p) =>
     humanTeam.activePloys.includes(p.id)
   );
 

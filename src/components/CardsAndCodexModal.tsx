@@ -6,6 +6,7 @@ import type {
   TeamSide,
 } from '../types/game';
 import { TABLETOP_CODEX } from '../data/missions';
+import { getCombinedPloysForRoster, UNIVERSAL_PLOYS } from '../data/tactics';
 import { getTotalVp } from '../engine/gameLogic';
 
 interface PloysModalProps {
@@ -26,9 +27,10 @@ export const PloysModal: React.FC<PloysModalProps> = ({
       ? state.enemy
       : state.player;
 
+  const allPloys = getCombinedPloysForRoster(currentTeam.roster.ploys);
   const strategyPloys = currentTeam.roster.ploys.filter((p) => p.type === 'strategy');
   const firefightPloys = currentTeam.roster.ploys.filter((p) => p.type === 'firefight');
-  const activePloyCards = currentTeam.roster.ploys.filter((p) =>
+  const activePloyCards = allPloys.filter((p) =>
     currentTeam.activePloys.includes(p.id)
   );
 
@@ -185,6 +187,19 @@ export const PloysModal: React.FC<PloysModalProps> = ({
           </span>
         </div>
         <div className="ploy-cards-list">{firefightPloys.map(renderPloyCard)}</div>
+
+        {/* Universal Core KT Tactical Ploys Section */}
+        <div className="ploy-section-head" style={{ marginTop: 12 }}>
+          <span>🛡️ KT 通用核心战术指令（全阵营共享 · 可与阵营团策叠加）</span>
+          <span className="ploy-phase-pill">
+            {state.phase === 'strategy'
+              ? '🟢 可选通用战略指令'
+              : state.phase === 'firefight'
+              ? '🟢 可选通用交火指令'
+              : '⏳ 待进入阶段'}
+          </span>
+        </div>
+        <div className="ploy-cards-list">{UNIVERSAL_PLOYS.map(renderPloyCard)}</div>
 
         <button className="kt-yellow-cta" onClick={onClose}>
           <span>完成配置 · 返回战场</span>
