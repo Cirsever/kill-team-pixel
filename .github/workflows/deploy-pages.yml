@@ -1,52 +1,50 @@
-name: Deploy Kill Team Pixel to GitHub Pages
-
+name: Kill Team Pixel build for GPT Site
 on:
   push:
-    branches: ["main"]
+    branches: [main]
   workflow_dispatch:
-
+    inputs:
+      publish_pages:
+        description: Also publish to GitHub Pages (requires Pages setup)
+        type: boolean
+        default: false
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: "pages"
-  cancel-in-progress: true
-
 jobs:
-  build-and-deploy:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: echo "$GITHUB_SHA" > dist/revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pixel-${{ github.sha }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+      - if: github.event_name == 'workflow_dispatch' && inputs.publish_pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/
+  pages:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_pages
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: "npm"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run unit tests
-        run: npm test
-
-      - name: Build production web app
-        run: npm run build
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: "./dist"
-
-      - name: Deploy to GitHub Pages
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@v4
