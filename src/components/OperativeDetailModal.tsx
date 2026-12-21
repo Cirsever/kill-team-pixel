@@ -312,7 +312,7 @@ export const OperativeDetailModal: React.FC<OperativeDetailModalProps> = ({
         )}
 
         <button className="kt-yellow-cta" onClick={onClose}>
-          <span>✓ 返回战术地图</span>
+          <span>{liveInstance ? '✓ 返回战术地图' : '✓ 返回编队配置'}</span>
         </button>
       </div>
     </div>

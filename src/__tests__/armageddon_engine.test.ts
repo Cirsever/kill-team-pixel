@@ -564,5 +564,119 @@ describe('Kill Team: Armageddon Engine, Map, Missions & Strict Conceal Rules', (
     const sgtAfterScrap = scrapState.operatives.find((o) => o.uid === enemySgt.uid)!;
     expect(sgtAfterScrap.hp).toBeLessThanOrEqual(enemySgt.maxHp - 2);
   });
+
+  it('excludes Grots from Nobz Boss wargear, grants +1 crit dmg on nobz_waaagh_bash charge, maps manifestation beacons properly, and clears stale aiBanner on player handover', async () => {
+    const { getAvailablePersonalWargearForOperative } = await import('../data/loadouts');
+    const { getZoneTokenRuleInfo } = await import('../data/equipment');
+    const { advanceTurnAfterActivation } = await import('../engine/gameLogic');
+
+    const nobz = ALL_ROSTERS.find((r) => r.id === 'ork_nobz_mob')!;
+    const lotd = ALL_ROSTERS.find((r) => r.id === 'lotd_spectral')!;
+    const grotTpl = nobz.operatives.find((o) => o.templateId === 'nob_bomb_grot')!;
+    const killaTpl = nobz.operatives.find((o) => o.templateId === 'nob_killa_boss')!;
+    const hackaTpl = nobz.operatives.find((o) => o.templateId === 'nob_hacka_boss')!;
+
+    expect(getAvailablePersonalWargearForOperative('nobz_mob', grotTpl).length).toBe(0);
+    expect(
+      getAvailablePersonalWargearForOperative('nobz_mob', killaTpl).some(
+        (g) => g.id === 'nobz_bosspole'
+      )
+    ).toBe(true);
+    expect(
+      getAvailablePersonalWargearForOperative('nobz_mob', hackaTpl).some(
+        (g) => g.id === 'nobz_bosspole'
+      )
+    ).toBe(false);
+
+    const tokenInfo = getZoneTokenRuleInfo({
+      id: 'm1',
+      type: 'manifestation',
+      owner: 'player',
+      x: 10,
+      y: 10,
+      radius: 1.5,
+      label: '显现信标',
+    });
+    expect(tokenInfo.title).toContain('显现信标');
+    expect(tokenInfo.title).not.toContain('电磁');
+
+    const baseState = createInitialGameState({
+      mode: 'pve',
+      aiDifficulty: 'veteran',
+      coachMode: false,
+      playerRoster: nobz,
+      enemyRoster: lotd,
+      killzone: KILLZONES.find((k) => k.id === 'armageddon')!,
+      critOp: CRIT_OPS.find((c) => c.id === 'signal_pulse')!,
+      playerTacOp: TAC_OPS[0],
+      enemyTacOp: TAC_OPS[1],
+      playerPrimaryOp: 'crit',
+      enemyPrimaryOp: 'kill',
+    });
+
+    // nobz_waaagh_bash adds +1 crit dmg when striking after Charge
+    const bashBoss = {
+      ...baseState.operatives.find((o) => o.template.templateId === 'nob_hacka_boss')!,
+      hasChargedThisTurn: true,
+      template: {
+        ...hackaTpl,
+        passives: [
+          ...hackaTpl.passives,
+          {
+            id: 'gear_nobz_waaagh_bash',
+            name: '突击战吼配装',
+            nameEn: 'Charge Bash Gear',
+            triggerLabel: '装备加成',
+            description: '',
+          },
+        ],
+      },
+    };
+    const enemyTarget = baseState.operatives.find((o) => o.side === 'enemy' && !o.inReserve)!;
+    const duel = createMeleePreview(
+      bashBoss,
+      enemyTarget,
+      bashBoss.template.weapons.find((w) => w.type === 'melee')!,
+      baseState.player,
+      baseState.enemy,
+      [bashBoss, enemyTarget],
+      []
+    );
+    const critStep = resolveMeleeStep(
+      {
+        ...duel,
+        stage: 'duel' as const,
+        attackerPool: [{ id: 'c1', value: 6, status: 'crit' as const }],
+        defenderPool: [],
+      },
+      'c1',
+      'strike',
+      bashBoss,
+      enemyTarget,
+      baseState.player,
+      baseState.enemy
+    );
+    expect(duel.defenderHp - critStep.defenderHp).toBe(duel.attackerWeapon.dmgCrit + 1);
+
+    // Handing turn from AI back to player clears stale aiBanner
+    const enemyOp = baseState.operatives.find((o) => o.side === 'enemy' && !o.inReserve)!;
+    const playerOp = baseState.operatives.find((o) => o.side === 'player' && !o.inReserve)!;
+    const handed = advanceTurnAfterActivation(
+      {
+        ...baseState,
+        phase: 'firefight',
+        activeTurnSide: 'enemy',
+        aiBanner: '🤖 旧战报提示',
+        operatives: baseState.operatives.map((o) =>
+          o.uid === playerOp.uid ? { ...o, activatedThisTurn: false } : o
+        ),
+      },
+      enemyOp.uid,
+      false
+    );
+    expect(handed.activeTurnSide).toBe('player');
+    expect(handed.aiBanner).toBeNull();
+  });
 });
+
 

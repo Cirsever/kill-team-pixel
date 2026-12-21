@@ -883,7 +883,7 @@ export const ROSTER_SW_STRIKE_PACK: RosterDefinition = {
       type: 'strategy',
       cpCost: 1,
       description: '本轮内，我方全体太空野狼冲锋距离额外 +1"，冲锋后首次近战【劈砍】+1 伤害，且周围 3" 敌军射击命中恶化！',
-      tabletopNote: '全军压上回合必开的冲锋号角，配合【▲进攻】声明直扑敌方枪线。',
+      tabletopNote: '全军压上回合必开的冲锋号角，配合【▲交战】声明直扑敌方枪线。',
     },
     {
       id: 'ploy_runic_wards',
@@ -3425,8 +3425,8 @@ export const ROSTER_NOBZ_MOB: RosterDefinition = {
   subOptions: [
     {
       id: 'nobz_waaagh_bash',
-      name: 'WAAAGH! 狂暴猛砸',
-      description: '全队近战获得「均衡 Balanced」，自动重投 1 颗未命中近战骰！',
+      name: 'WAAAGH! 蛮力冲撞',
+      description: '全队冲锋距离 +0.5"，且冲锋当轮近战暴击伤害 +1（可与【WAAAGH!】战略团策叠加爆发）！',
     },
     {
       id: 'nobz_dakka_storm',
@@ -3478,17 +3478,17 @@ export const ROSTER_NOBZ_MOB: RosterDefinition = {
       passives: [
         {
           id: 'nob_might',
-          name: '别磨蹭了！',
-          nameEn: "Stop Mukkin' About!",
-          triggerLabel: '官方领袖技',
-          description: '16HP 领袖，官方复合火箭 6A 5+ 4/5 (8" / Blast 1" / Limited 1) 配动力钳 Brutal/Shock！每回合可令 6" 内老大获激怒标记。',
+          name: '强者领袖体制',
+          nameEn: 'Boss Body & Klaw',
+          triggerLabel: '领袖特性',
+          description: '16HP 铁血领袖，复合火箭 6A 5+ 4/5 (8" · 爆破 2") 配动力钳 Brutal/Shock！解锁专属 0AP 技「别磨蹭了！」指挥 6" 内老大进入激怒。',
         },
         {
           id: 'nob_green_menace',
           name: '绿皮煞星',
           nameEn: 'Green Menace',
           triggerLabel: '每局1次',
-          description: '每局一次近战连劈两骰或射具命中额外补投攻击骰！',
+          description: '每局一次近战连劈两骰或射击额外补投攻击骰！',
         },
       ],
       uniqueActions: [

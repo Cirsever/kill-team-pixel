@@ -290,7 +290,6 @@ export function rollWeaponAttackPool(
         attackerTeam.selectedSubOptionId === 'conqueror' ||
         attackerTeam.selectedSubOptionId === 'dueller' ||
         attackerTeam.selectedSubOptionId === 'goffs_brawl' ||
-        attackerTeam.selectedSubOptionId === 'nobz_waaagh_bash' ||
         attackerTeam.activePloys.includes('ploy_nobz_waaagh') ||
         attackerTeam.activePloys.includes('ploy_lotd_supernatural') ||
         (attackerTeam.selectedSubOptionId === 'blackmanes' && inFriendlyStorm) ||
@@ -1463,7 +1462,8 @@ export function resolveMeleeStep(
       }
       if (
         chosenDie.status === 'crit' &&
-        myOp.template.passives.some((p) => p.id === 'berserk_charge')
+        (myOp.template.passives.some((p) => p.id === 'berserk_charge') ||
+          myTeam.selectedSubOptionId === 'nobz_waaagh_bash')
       ) {
         dmg += 1;
       }

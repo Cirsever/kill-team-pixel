@@ -110,7 +110,11 @@ function getExtraMoveInches(op: OperativeInstance, st: GameState): number {
   ) {
     extra += 1;
   }
-  if (st.actionMode === 'charge' && team.selectedSubOptionId === 'conqueror') {
+  if (
+    st.actionMode === 'charge' &&
+    (team.selectedSubOptionId === 'conqueror' ||
+      team.selectedSubOptionId === 'nobz_waaagh_bash')
+  ) {
     extra += 0.5;
   }
   if (
@@ -2468,7 +2472,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         }
         if ((op.riledTokens ?? 0) > 0) {
           pills.push({
-            text: op.order === 'engage' ? '激怒·1D6免伤' : '激怒(待交战)',
+            text: op.order === 'engage' ? '激怒1D6' : '激怒',
             bg: 'rgba(54, 14, 10, 0.96)',
             border: '#f59e0b',
             color: '#fde68a',
@@ -2671,10 +2675,9 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     ? state.operatives.find((o) => o.uid === hoveredOpId && o.hp > 0) ?? null
     : null;
   const focusUnderfootOp = hoveredOp ?? selectedOp;
-  const isMovingAction =
+  const canClimbFloorAction =
     state.phase === 'firefight' &&
     (state.actionMode === 'move' ||
-      state.actionMode === 'dash' ||
       state.actionMode === 'fall_back' ||
       state.actionMode === 'charge');
   const selectedOpInTwoStory =
@@ -2752,8 +2755,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           </button>
         </div>
 
-        {/* Active Floor Target Selector when Moving / Charging into Two-Story Buildings */}
-        {isMovingAction && onChangeTargetMoveFloor && (
+        {/* Active Floor Target Selector when Moving / Charging into Two-Story Buildings (Dash cannot climb 2F) */}
+        {canClimbFloorAction && onChangeTargetMoveFloor && (
           <div className="move-floor-selector" title="移动进入双层建筑时，主动选择进入1F一层室内或攀登2F二层高台">
             <span className="move-floor-label">落脚层:</span>
             <button
@@ -2829,6 +2832,10 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
                   ? '● DG毒云 ⓘ'
                   : z.type === 'smoke'
                   ? '● 战术浓烟 ⓘ'
+                  : z.type === 'manifestation'
+                  ? z.owner === 'player'
+                    ? '● 蓝方显现信标 ⓘ'
+                    : '● 红方显现信标 ⓘ'
                   : '● 电磁诡雷 ⓘ'}
               </button>
             ))}

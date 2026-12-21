@@ -1451,6 +1451,13 @@ export function getAvailablePersonalWargearForOperative(
   return PERSONAL_WARGEAR_POOL.filter((item) => {
     if (item.factions !== 'all' && !item.factions.includes(factionId)) return false;
     if (item.nonBeastOnly && tpl.isBeastOrDrone) return false;
+    if (item.factions !== 'all' && item.factions.includes('nobz_mob') && tpl.templateId.includes('grot')) {
+      return false;
+    }
+    if (item.teamWideNonGrot && tpl.templateId !== 'nob_killa_boss' && item.factions.includes('nobz_mob')) {
+      // Team-wide Nobz gear (Bosspoles / 'Eavy Armour) is held by the Killa Boss or the Faction Shelf so every Nob isn't cluttered with duplicate global buttons
+      return false;
+    }
     if (item.requiresRanged && !hasRanged) return false;
     return true;
   });

@@ -423,7 +423,7 @@ export function createInitialGameState(params: {
     battleLog: [
       `📜 战役载入完毕！杀戮区：${clonedKillzone.name}｜主任务：${critOp.name}`,
       `⚡ 开局指挥点：蓝方 ${playerState.cp} CP｜红方 ${enemyState.cp} CP（每个转折点先攻结算后还将持续补给 +1/+2 CP！）`,
-      `📍【开局部署与姿态声明】：全队已默认以【▼隐蔽】部署在出发掩体后（免疫首轮平地黑枪）；可自由调整站位或逐人声明【▼隐蔽 / ▲进攻】状态！`,
+      `📍【开局部署与姿态声明】：全队已默认以【▼隐蔽】部署在出发掩体后（免疫首轮平地黑枪）；可自由调整站位或逐人声明【▼隐蔽 / ▲交战】状态！`,
     ],
     aiBanner: null,
     effects: [],
@@ -451,7 +451,7 @@ export function declareOperativeOrder(
       battleLog: [
         ...state.battleLog,
         `🛡️ 部署声明：【${op.template.shortName}】开局姿态设为【${
-          nextOrder === 'engage' ? '▲ 进攻 Engage' : '▼ 隐蔽 Conceal'
+          nextOrder === 'engage' ? '▲ 交战 Engage' : '▼ 隐蔽 Conceal'
         }】。`,
       ].slice(-40),
     };
@@ -483,7 +483,7 @@ export function declareOperativeOrder(
       battleLog: [
         ...state.battleLog,
         `🛡️ 激活声明：【${op.template.shortName}】本轮采取【${
-          nextOrder === 'engage' ? '▲ 进攻状态 (可射击/常规冲锋)' : '▼ 隐蔽状态 (贴掩体防远程射击)'
+          nextOrder === 'engage' ? '▲ 交战状态 (可射击/常规冲锋)' : '▼ 隐蔽状态 (贴掩体防远程射击)'
         }】！`,
       ].slice(-40),
     };
@@ -507,7 +507,7 @@ export function setTeamDeploymentOrder(
     battleLog: [
       ...state.battleLog,
       `🛡️ 全队姿态统一声明：${side === 'player' ? '蓝方' : '红方'}全体特工设为【${
-        order === 'engage' ? '▲ 进攻状态' : '▼ 隐蔽状态'
+        order === 'engage' ? '▲ 交战状态' : '▼ 隐蔽状态'
       }】！`,
     ].slice(-40),
   };
@@ -2078,6 +2078,7 @@ export function advanceTurnAfterActivation(
       actionMode: 'idle',
       selectedWeaponId: null,
       selectedUniqueActionId: null,
+      aiBanner: nextSide === 'player' ? null : tempState.aiBanner,
     };
   }
 
@@ -2109,11 +2110,12 @@ export function advanceTurnAfterActivation(
       actionMode: 'idle',
       selectedWeaponId: null,
       selectedUniqueActionId: null,
+      aiBanner: nextSide === 'player' ? null : tempState.aiBanner,
       battleLog: [
         ...tempState.battleLog,
-        `⚡【反制行动 Counteract】触发！${
-          nextSide === 'player' ? '我方' : '敌方'
-        }全部特工已行动完毕，可选择 1 名待命特工免费执行 1AP 反制行动（移动限 2" / 射击 / 近战）或跳过！`,
+        nextSide === 'player'
+          ? '⚡【反制行动 Counteract】触发！我方全部特工已行动完毕，可选择 1 名待命特工免费执行 1AP 反制行动（移动限 2" / 射击 / 近战）或跳过！'
+          : '⚡【敌方反制 Counteract】触发！敌方全部在场特工已行动完毕，敌方可执行 1 次 1AP 反制行动。',
       ].slice(-40),
     };
   }
@@ -2127,6 +2129,7 @@ export function advanceTurnAfterActivation(
     actionMode: 'idle',
     selectedWeaponId: null,
     selectedUniqueActionId: null,
+    aiBanner: justActedSide === 'player' ? null : tempState.aiBanner,
   };
 }
 
@@ -2948,7 +2951,7 @@ export function executeSingleAiActivation(
       ),
     };
     actionSummaries.push(
-      declaredOrder === 'engage' ? '声明▲进攻' : '声明▼隐蔽'
+      declaredOrder === 'engage' ? '声明▲交战' : '声明▼隐蔽'
     );
   }
 
@@ -3424,6 +3427,7 @@ export function executeSingleAiActivation(
       if (isMeleeSpecialist) {
         const chargeExtra =
           aiExtraBase +
+          (curState.enemy.selectedSubOptionId === 'nobz_waaagh_bash' ? 0.5 : 0) +
           (curState.enemy.activePloys.includes('ploy_savage_fury') ? 1 : 0);
         let charged = false;
         for (const pTarget of playerOps.sort(

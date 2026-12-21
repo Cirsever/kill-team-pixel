@@ -1889,7 +1889,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                                 handleSetInitialOrder(origOp.templateId, 'engage')
                               }
                             >
-                              ▲ 进攻
+                              ▲ 交战
                             </button>
                           </div>
                         </div>
@@ -2017,11 +2017,14 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                         >
                           <div className="feq-card-top">
                             <span className="tac-arch-tag feq-ep">
-                              阵营专属 · {fItem.epCost} EP
+                              {fItem.teamWideNonGrot ? '全队光环' : '阵营专属'} · {fItem.epCost} EP
                             </span>
                             {isMounted && (
                               <span className="feq-carrier-tag">
-                                ✅ {carriers.map((c) => c.shortName).join(', ')}
+                                ✅{' '}
+                                {fItem.teamWideNonGrot
+                                  ? '全队老大(非屁精)'
+                                  : carriers.map((c) => c.shortName).join(', ')}
                               </span>
                             )}
                           </div>
@@ -2194,7 +2197,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ onStartBattleState }) 
                         initOrder === 'engage' ? 'eng' : 'con'
                       }`}
                     >
-                      {initOrder === 'engage' ? '▲进攻' : '▼隐蔽'}
+                      {initOrder === 'engage' ? '▲交战' : '▼隐蔽'}
                     </span>
                     <img
                       src={getOperativeDataUrl(op, !isEditingEnemy)}

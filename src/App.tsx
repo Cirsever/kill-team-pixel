@@ -1220,6 +1220,7 @@ export function App() {
         ...prev,
         stateVersion: prev.stateVersion + 1,
         shootingModal: null,
+        aiBanner: null,
         operatives: prev.operatives.map((o) =>
           o.uid === defender.uid && seq.ironHaloSaved > 0
             ? { ...o, ironHaloUsed: true }
@@ -1613,6 +1614,7 @@ export function App() {
         ...prev,
         stateVersion: prev.stateVersion + 1,
         meleeModal: null,
+        aiBanner: null,
         effects: [
           ...prev.effects,
           makeEffect({
@@ -2122,10 +2124,41 @@ export function App() {
     : 1;
   const maxFights = activeOp ? getEffectiveMaxFights(activeOp) : 1;
 
+  const activeUniqueAction =
+    activeOp && gameState.actionMode === 'unique_action'
+      ? activeOp.template.uniqueActions.find(
+          (u) => u.id === gameState.selectedUniqueActionId
+        ) ?? null
+      : null;
+
+  const activeRangedWeapon = activeOp
+    ? activeOp.template.weapons.find(
+        (w) => w.id === gameState.selectedWeaponId
+      ) || usableRangedWeapons[0] || rangedWeapons[0] || null
+    : null;
+
+  const hasZeroApActionReady = Boolean(
+    canActWithSelected &&
+      activeOp?.template.uniqueActions.some(
+        (u) =>
+          u.apCost === 0 &&
+          !activeOp.usedOnceTurnActions.includes(u.id) &&
+          !activeOp.usedOnceBattleActions.includes(u.id)
+      )
+  );
+
   const canMove =
     canActWithSelected &&
     activeOp!.ap >= 1 &&
     !activeOp!.hasMovedThisActivation &&
+    !activeOp!.hasChargedThisTurn &&
+    !heavyShotLockedMove &&
+    engagedEnemies.length === 0;
+
+  const canDash =
+    canActWithSelected &&
+    activeOp!.ap >= 1 &&
+    !activeOp!.hasDashedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
     !heavyShotLockedMove &&
     engagedEnemies.length === 0;
@@ -2770,7 +2803,7 @@ export function App() {
               ）
             </strong>
             <span className="strat-hint">
-              默认全员【▼隐蔽】贴掩体防首轮黑枪！点选特工后点击高亮区调整站位，或逐人声明开局【▼隐蔽 / ▲进攻】姿态。
+              默认全员【▼隐蔽】贴掩体防首轮黑枪！点选特工后点击高亮区调整站位，或逐人声明开局【▼隐蔽 / ▲交战】姿态。
             </span>
           </div>
 
@@ -2812,9 +2845,9 @@ export function App() {
                     : p
                 );
               }}
-              title="将全体本方特工设为▲进攻状态（开局即可使用全部枪械开火）"
+              title="将全体本方特工设为▲交战状态（开局即可使用全部枪械开火）"
             >
-              ▲ 全员进攻
+              ▲ 全员交战
             </button>
 
             <button
@@ -3002,13 +3035,86 @@ export function App() {
                     (gameState.phase === 'firefight' &&
                       selected &&
                       canChangeOrderNow));
+                const isAllyUaTarget = Boolean(
+                  activeOp &&
+                    canActWithSelected &&
+                    !dead &&
+                    !op.inReserve &&
+                    op.side === activeOp.side &&
+                    activeUniqueAction &&
+                    (activeUniqueAction.effectType === 'heal_ally' ||
+                      activeUniqueAction.effectType === 'buff_ally') &&
+                    (activeUniqueAction.id !== 'ua_stop_mukkin_about' ||
+                      isNonGrotNob(op)) &&
+                    edgeDistance(activeOp, op) <=
+                      (activeUniqueAction.range ?? 6) + 0.05
+                );
+                const isEnemyUaTarget = Boolean(
+                  activeOp &&
+                    canActWithSelected &&
+                    !dead &&
+                    !op.inReserve &&
+                    op.side !== activeOp.side &&
+                    activeUniqueAction &&
+                    (activeUniqueAction.effectType === 'scan_enemy' ||
+                      activeUniqueAction.effectType === 'markerlight') &&
+                    edgeDistance(activeOp, op) <=
+                      (activeUniqueAction.range ?? 18) + 0.05
+                );
+                const shootPreview =
+                  activeOp &&
+                  canActWithSelected &&
+                  !dead &&
+                  !op.inReserve &&
+                  op.side !== activeOp.side &&
+                  gameState.actionMode === 'shoot' &&
+                  activeRangedWeapon
+                    ? evaluateShootingTarget(
+                        activeOp,
+                        op,
+                        activeRangedWeapon,
+                        gameState.killzone,
+                        gameState.operatives,
+                        gameState.zoneTokens,
+                        { ignoreHeavyMoveLimit: ignoreHeavyMoveLimitNow }
+                      )
+                    : null;
+                const isEnemyShootTarget = Boolean(shootPreview?.valid);
+                const isEnemyFightTarget = Boolean(
+                  activeOp &&
+                    canActWithSelected &&
+                    !dead &&
+                    !op.inReserve &&
+                    op.side !== activeOp.side &&
+                    gameState.actionMode === 'fight' &&
+                    engagedEnemies.some((e) => e.uid === op.uid)
+                );
                 return (
                   <div
                     key={op.uid}
                     className={`roster-unit-row ${selected ? 'selected' : ''} ${
                       dead ? 'dead' : op.activatedThisTurn && !op.isCounteracting ? 'done' : ''
+                    } ${isAllyUaTarget ? 'target-ally' : ''} ${
+                      isEnemyUaTarget || isEnemyShootTarget || isEnemyFightTarget
+                        ? 'target-enemy'
+                        : ''
                     }`}
-                    onClick={() => !dead && handleSelectOperative(op.uid)}
+                    onClick={() => {
+                      if (dead) return;
+                      if (isAllyUaTarget || isEnemyUaTarget) {
+                        handleCommitUniqueActionAt(op.x, op.y, op.uid);
+                        return;
+                      }
+                      if (isEnemyShootTarget && shootPreview) {
+                        handleSelectShootTarget(op.uid, shootPreview);
+                        return;
+                      }
+                      if (isEnemyFightTarget) {
+                        handleSelectFightTarget(op.uid);
+                        return;
+                      }
+                      handleSelectOperative(op.uid);
+                    }}
                   >
                     <img
                       src={getOperativeDataUrl(op.template, true)}
@@ -3032,18 +3138,26 @@ export function App() {
                           }}
                           title={
                             canQuickFlipOrder
-                              ? '点击切换【▼隐蔽 / ▲进攻】姿态'
+                              ? '点击切换【▼隐蔽 / ▲交战】姿态'
                               : undefined
                           }
                         >
-                          {dead
+                          {isAllyUaTarget
+                            ? '🎯点选施放'
+                            : isEnemyShootTarget
+                            ? '🎯点选射击'
+                            : isEnemyFightTarget
+                            ? '🗡️点选拼刀'
+                            : isEnemyUaTarget
+                            ? '🎯点选锁定'
+                            : dead
                             ? '💀阵亡'
                             : op.isCounteracting
                             ? '⚡反制中'
                             : op.activatedThisTurn
                             ? '✓已完毕'
                             : op.order === 'engage'
-                            ? '▲进攻'
+                            ? '▲交战'
                             : '▼隐蔽'}
                         </span>
                       </div>
@@ -3083,13 +3197,86 @@ export function App() {
                 const dead = op.hp <= 0;
                 const selected = op.uid === gameState.selectedOperativeId;
                 const wgTags = getOperativeWargearTags(op.template);
+                const isAllyUaTarget = Boolean(
+                  activeOp &&
+                    canActWithSelected &&
+                    !dead &&
+                    !op.inReserve &&
+                    op.side === activeOp.side &&
+                    activeUniqueAction &&
+                    (activeUniqueAction.effectType === 'heal_ally' ||
+                      activeUniqueAction.effectType === 'buff_ally') &&
+                    (activeUniqueAction.id !== 'ua_stop_mukkin_about' ||
+                      isNonGrotNob(op)) &&
+                    edgeDistance(activeOp, op) <=
+                      (activeUniqueAction.range ?? 6) + 0.05
+                );
+                const isEnemyUaTarget = Boolean(
+                  activeOp &&
+                    canActWithSelected &&
+                    !dead &&
+                    !op.inReserve &&
+                    op.side !== activeOp.side &&
+                    activeUniqueAction &&
+                    (activeUniqueAction.effectType === 'scan_enemy' ||
+                      activeUniqueAction.effectType === 'markerlight') &&
+                    edgeDistance(activeOp, op) <=
+                      (activeUniqueAction.range ?? 18) + 0.05
+                );
+                const shootPreview =
+                  activeOp &&
+                  canActWithSelected &&
+                  !dead &&
+                  !op.inReserve &&
+                  op.side !== activeOp.side &&
+                  gameState.actionMode === 'shoot' &&
+                  activeRangedWeapon
+                    ? evaluateShootingTarget(
+                        activeOp,
+                        op,
+                        activeRangedWeapon,
+                        gameState.killzone,
+                        gameState.operatives,
+                        gameState.zoneTokens,
+                        { ignoreHeavyMoveLimit: ignoreHeavyMoveLimitNow }
+                      )
+                    : null;
+                const isEnemyShootTarget = Boolean(shootPreview?.valid);
+                const isEnemyFightTarget = Boolean(
+                  activeOp &&
+                    canActWithSelected &&
+                    !dead &&
+                    !op.inReserve &&
+                    op.side !== activeOp.side &&
+                    gameState.actionMode === 'fight' &&
+                    engagedEnemies.some((e) => e.uid === op.uid)
+                );
                 return (
                   <div
                     key={op.uid}
                     className={`roster-unit-row enemy ${selected ? 'selected' : ''} ${
                       dead ? 'dead' : op.activatedThisTurn && !op.isCounteracting ? 'done' : ''
+                    } ${isAllyUaTarget ? 'target-ally' : ''} ${
+                      isEnemyUaTarget || isEnemyShootTarget || isEnemyFightTarget
+                        ? 'target-enemy'
+                        : ''
                     }`}
-                    onClick={() => !dead && handleSelectOperative(op.uid)}
+                    onClick={() => {
+                      if (dead) return;
+                      if (isAllyUaTarget || isEnemyUaTarget) {
+                        handleCommitUniqueActionAt(op.x, op.y, op.uid);
+                        return;
+                      }
+                      if (isEnemyShootTarget && shootPreview) {
+                        handleSelectShootTarget(op.uid, shootPreview);
+                        return;
+                      }
+                      if (isEnemyFightTarget) {
+                        handleSelectFightTarget(op.uid);
+                        return;
+                      }
+                      handleSelectOperative(op.uid);
+                    }}
                   >
                     <img
                       src={getOperativeDataUrl(op.template, true)}
@@ -3100,7 +3287,15 @@ export function App() {
                       <div className="unit-row-top">
                         <strong>{op.template.shortName}</strong>
                         <span>
-                          {dead
+                          {isAllyUaTarget
+                            ? '🎯点选施放'
+                            : isEnemyShootTarget
+                            ? '🎯点选射击'
+                            : isEnemyFightTarget
+                            ? '🗡️点选拼刀'
+                            : isEnemyUaTarget
+                            ? '🎯点选锁定'
+                            : dead
                             ? '💀已歼灭'
                             : op.activatedThisTurn
                             ? '✓已完毕'
@@ -3171,22 +3366,28 @@ export function App() {
                   '🏃 战术撤退 (2AP)：脱离敌军 1" 控制圈重获射击自由，让队友得以集火该敌军！'}
                 {gameState.phase === 'firefight' &&
                   gameState.actionMode === 'charge' &&
-                  '⚔️ 冲锋规则：可直接点击射程内敌军自动贴底盘！普通单位须为▲交战才能冲锋（野狼在6"风暴内或兽人可▼隐蔽冲锋！）。'}
+                  '⚔️ 冲锋规则：可直接点击射程内敌军自动贴底盘！普通单位须为▲交战才能冲锋（野狼在6"风暴内或突击/特战/小刀屁精等潜行专精可▼隐蔽冲锋）。'}
                 {gameState.phase === 'firefight' &&
                   gameState.actionMode === 'shoot' &&
-                  '🔫 瞄准规则：绿圈为合法目标；若目标显示🔒【隐蔽+轻掩体】，尝试爬上▲制高点或冲锋破隐！'}
+                  '🔫 瞄准规则：绿圈与左侧红框敌军均为合法目标；若目标显示🔒【隐蔽+轻掩体】，尝试爬上▲制高点或冲锋破隐！'}
                 {gameState.phase === 'firefight' &&
                   (gameState.actionMode === 'unique_action' ||
                     gameState.actionMode === 'throw_smoke' ||
                     gameState.actionMode === 'throw_eq_frag' ||
                     gameState.actionMode === 'place_eq_barricade') &&
-                  '🎯 装备与专长瞄准中：地图青色虚线圈为最大施放距离，点击落点即可投掷烟雾/手雷或埋设诡雷！'}
+                  (activeUniqueAction?.effectType === 'buff_ally' ||
+                  activeUniqueAction?.effectType === 'heal_ally'
+                    ? '🎯 友军技能瞄准中：直接点击地图绿圈内或左侧绿色高亮的友军（如老大的【别磨蹭了！】限给非屁精老大施放）即可生效！'
+                    : activeUniqueAction?.effectType === 'scan_enemy' ||
+                      activeUniqueAction?.effectType === 'markerlight'
+                    ? '🎯 敌军锁定瞄准中：直接点击地图或左侧红色高亮的敌军即可扫描/标记！'
+                    : '🎯 装备与专长瞄准中：地图青色虚线圈为最大施放距离，点击落点即可投掷烟雾/手雷或埋设诡雷！')}
                 {gameState.phase === 'firefight' &&
                   gameState.actionMode === 'dash' &&
-                  '💨 冲刺微调 (3" · 1AP)：可在常规移动前后额外微调 3" 抢入掩体或目标点，但不可进入敌军 1" 控制圈。'}
+                  '💨 冲刺微调 (3" · 1AP)：可在常规移动前后额外微调 3" 抢入掩体或目标点，但不可进入敌军 1" 控制圈或攀爬二层高台。'}
                 {gameState.phase === 'firefight' &&
                   gameState.actionMode === 'idle' &&
-                  '💡 提示：点击【⚙️ 交互】可查看并释放角色专属诡雷/特技或小队烟雾雷；点击顶部【🎒 装备】查看全队道具详情。'}
+                  '💡 提示：底部主指令台已直出【🥾 移动 / 💨 冲刺 / 🔫 射击 / ⚔️ 冲锋 / 🗡️ 近战】；【⚙️ 交互】含 0AP 咆哮/专属诡雷、烟雾手雷与夺点动作。'}
               </p>
             </div>
           )}
@@ -3384,330 +3585,6 @@ export function App() {
           );
         })()}
 
-      {/* DETAILED WARGEAR & SPECIALIST INTERACT TRAY */}
-      {activeOp &&
-        gameState.phase === 'firefight' &&
-        showInteractTray &&
-        canActWithSelected && (
-          <div className="contextual-subtray interact-tray">
-            <div className="interact-tray-header">
-              <span className="subtray-label">
-                ⚙️ 【{activeOp.template.shortName}】可用专属装备 · 小队共享道具与战术动作：
-              </span>
-              <div className="interact-tray-head-btns">
-                <button
-                  type="button"
-                  className="wg-inline-link-btn"
-                  onClick={() => {
-                    setShowInteractTray(false);
-                    setShowWargearGuide(true);
-                  }}
-                >
-                  🎒 全部装备与诡雷图鉴 ▸
-                </button>
-                <button
-                  type="button"
-                  className="wg-inline-close-btn"
-                  onClick={() => setShowInteractTray(false)}
-                >
-                  收起 ✕
-                </button>
-              </div>
-            </div>
-
-            <div className="interact-cards-grid">
-              {/* 1. Operative Specialist Unique Actions FIRST (e.g. Trapmaster Haywire Mine, Skjald Storm, Fangbearer Heal) */}
-              {activeOp.template.uniqueActions.map((ua) => {
-                const um = getUniqueActionRichMeta(ua);
-                const usedTurn = activeOp.usedOnceTurnActions.includes(ua.id);
-                const usedBattle = activeOp.usedOnceBattleActions.includes(ua.id);
-                const disabled =
-                  activeOp.ap < ua.apCost || usedTurn || usedBattle;
-                return (
-                  <button
-                    key={ua.id}
-                    id={`interact-ua-${ua.id}`}
-                    type="button"
-                    className="wargear-tray-card specialist"
-                    disabled={disabled}
-                    onClick={() => {
-                      setShowInteractTray(false);
-                      if (ua.effectType === 'squig_boom') {
-                        pushUndoSnapshot(gameState);
-                        sfx.playExplosion();
-                        setGameState((p) =>
-                          p
-                            ? resolvePostActionLifecycle(
-                                performUniqueActionImmediate(
-                                  p,
-                                  activeOp.uid,
-                                  ua.id,
-                                  activeOp.x,
-                                  activeOp.y
-                                ),
-                                activeOp.uid
-                              )
-                            : p
-                        );
-                      } else {
-                        setGameState((p) =>
-                          p
-                            ? {
-                                ...p,
-                                actionMode: 'unique_action',
-                                selectedUniqueActionId: ua.id,
-                              }
-                            : p
-                        );
-                      }
-                    }}
-                  >
-                    <div className="wtc-top">
-                      <span className="wtc-title">
-                        {um.icon} {ua.name}
-                      </span>
-                      <span className="wtc-badge spec">
-                        角色专属 · {ua.apCost}AP ·{' '}
-                        {usedBattle
-                          ? '已用完'
-                          : usedTurn
-                          ? '本轮已用'
-                          : um.limitLabel}
-                      </span>
-                    </div>
-                    <div className="wtc-meta">{um.rangeLabel}</div>
-                    <div className="wtc-desc">{ua.description}</div>
-                  </button>
-                );
-              })}
-
-              {/* 2. Team Shared Universal Equipment Active Items (Smoke Grenade / Frag / Barricade / Med-Stimms) */}
-              {!activeOp.template.isBeastOrDrone &&
-                currentTeamForHud.equipment.map((eqId) => {
-                  const em = getEquipmentRichMeta(eqId);
-                  if (!em.isActive) return null;
-                  const isUsed =
-                    currentTeamForHud.usedEquipmentIds.includes(eqId);
-                  return (
-                    <button
-                      key={eqId}
-                      id={`interact-eq-${eqId}`}
-                      type="button"
-                      className="wargear-tray-card equipment"
-                      disabled={activeOp.ap < 1 || isUsed}
-                      onClick={() => {
-                        setShowInteractTray(false);
-                        if (eqId === 'eq_med_stimms') {
-                          pushUndoSnapshot(gameState);
-                          sfx.playStormOrBuff();
-                          setGameState((p) =>
-                            p
-                              ? resolvePostActionLifecycle(
-                                  performEquipmentAction(
-                                    p,
-                                    activeOp.uid,
-                                    'eq_med_stimms',
-                                    activeOp.x,
-                                    activeOp.y
-                                  ),
-                                  activeOp.uid
-                                )
-                              : p
-                          );
-                        } else {
-                          const modeMap: Record<string, GameState['actionMode']> = {
-                            eq_smoke_grenade: 'throw_smoke',
-                            eq_frag_pack: 'throw_eq_frag',
-                            eq_barricade: 'place_eq_barricade',
-                          };
-                          setGameState((p) =>
-                            p ? { ...p, actionMode: modeMap[eqId] || 'idle' } : p
-                          );
-                        }
-                      }}
-                    >
-                      <div className="wtc-top">
-                        <span className="wtc-title">
-                          {em.card.icon} {em.card.name}
-                        </span>
-                        <span className="wtc-badge eq">
-                          小队共享装备 · 1AP · {isUsed ? '已耗尽' : '限1次'}
-                        </span>
-                      </div>
-                      <div className="wtc-meta">{em.shortSpec}</div>
-                      <div className="wtc-desc">{em.card.summary}</div>
-                    </button>
-                  );
-                })}
-
-              {/* 3. Objective Mission Action */}
-              {nearbyControllableObj && !activeOp.template.isBeastOrDrone && (
-                <button
-                  type="button"
-                  className="wargear-tray-card mission"
-                  disabled={activeOp.ap < 1}
-                  onClick={() => {
-                    pushUndoSnapshot(gameState);
-                    sfx.playStormOrBuff();
-                    setShowInteractTray(false);
-                    setGameState((p) =>
-                      p
-                        ? resolvePostActionLifecycle(
-                            performObjectiveMissionAction(
-                              p,
-                              activeOp.uid,
-                              nearbyControllableObj.id
-                            ),
-                            activeOp.uid
-                          )
-                        : p
-                    );
-                  }}
-                >
-                  <div className="wtc-top">
-                    <span className="wtc-title">
-                      📡 点 {nearbyControllableObj.id}：{gameState.critOp.missionActionName}
-                    </span>
-                    <span className="wtc-badge obj">主任务交互 · 1AP</span>
-                  </div>
-                  <div className="wtc-desc">{gameState.critOp.shortRule}</div>
-                </button>
-              )}
-
-              {/* 4. Gallowdark Hatchway Open/Close */}
-              {nearbyDoor && (
-                <button
-                  type="button"
-                  className="wargear-tray-card mission"
-                  disabled={activeOp.ap < 1}
-                  onClick={() => {
-                    pushUndoSnapshot(gameState);
-                    sfx.playClick();
-                    setShowInteractTray(false);
-                    setGameState((p) =>
-                      p
-                        ? resolvePostActionLifecycle(
-                            toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id),
-                            activeOp.uid
-                          )
-                        : p
-                    );
-                  }}
-                >
-                  <div className="wtc-top">
-                    <span className="wtc-title">
-                      🚪 {nearbyDoor.isOpen ? '关闭' : '打开'}【{nearbyDoor.name}】
-                    </span>
-                    <span className="wtc-badge obj">舱门机关 · 1AP</span>
-                  </div>
-                  <div className="wtc-desc">
-                    开门打通射击视线与冲锋走廊；关门阻断敌军火力与移动路线。
-                  </div>
-                </button>
-              )}
-
-              {/* 5. 3" Dash (or 2" Counteract reposition/dash) */}
-              <button
-                type="button"
-                className="wargear-tray-card basic"
-                disabled={
-                  activeOp.ap < 1 ||
-                  activeOp.hasDashedThisActivation ||
-                  activeOp.hasChargedThisTurn ||
-                  heavyShotLockedMove ||
-                  engagedEnemies.length > 0
-                }
-                onClick={() => {
-                  setShowInteractTray(false);
-                  setGameState((p) => (p ? { ...p, actionMode: 'dash' } : p));
-                }}
-              >
-                <div className="wtc-top">
-                  <span className="wtc-title">💨 冲刺 Dash</span>
-                  <span className="wtc-badge">机动微调 · 1AP</span>
-                </div>
-                <div className="wtc-desc">
-                  额外微调移动最多 {gameState.isCounteractWindow ? '2"' : '3"'}（不可翻越二层高台，可让重武器手微调后仍能开火）。
-                </div>
-              </button>
-
-              {/* 6. 2AP Fall Back when engaged in melee */}
-              {engagedEnemies.length > 0 && (
-                <button
-                  type="button"
-                  className="wargear-tray-card mission"
-                  disabled={!canFallBack}
-                  onClick={() => {
-                    setShowInteractTray(false);
-                    setGameState((p) =>
-                      p ? { ...p, actionMode: 'fall_back' } : p
-                    );
-                  }}
-                >
-                  <div className="wtc-top">
-                    <span className="wtc-title">🏃 战术撤退 Fall Back</span>
-                    <span className="wtc-badge obj">脱离近战 · 2AP</span>
-                  </div>
-                  <div className="wtc-desc">
-                    撤出敌军 1" 控制圈脱离肉搏，使友军重获对该敌军的远程射击资格！
-                  </div>
-                </button>
-              )}
-
-              {/* 7. 1AP Guard Overwatch */}
-              {!gameState.isCounteractWindow &&
-                usableRangedWeapons.length > 0 &&
-                engagedEnemies.length === 0 && (
-                  <button
-                    type="button"
-                    className="wargear-tray-card basic"
-                    disabled={
-                      activeOp.ap < 1 ||
-                      activeOp.onGuard ||
-                      (activeOp.order === 'conceal' && !canChangeOrderNow)
-                    }
-                    onClick={() => {
-                      pushUndoSnapshot(gameState);
-                      sfx.playClick();
-                      setShowInteractTray(false);
-                      setGameState((p) =>
-                        p
-                          ? {
-                              ...p,
-                              stateVersion: p.stateVersion + 1,
-                              operatives: p.operatives.map((o) =>
-                                o.uid === activeOp.uid
-                                  ? {
-                                      ...o,
-                                      ap: o.ap - 1,
-                                      order: 'engage',
-                                      orderDeclaredThisActivation: true,
-                                      onGuard: true,
-                                    }
-                                  : o
-                              ),
-                              battleLog: [
-                                ...p.battleLog,
-                                `👁️【${activeOp.template.shortName}】进入【警戒架枪 Guard】状态，随时反应射击暴露移动的敌军！`,
-                              ],
-                            }
-                          : p
-                      );
-                    }}
-                  >
-                    <div className="wtc-top">
-                      <span className="wtc-title">👁️ 警戒架枪 Guard</span>
-                      <span className="wtc-badge">反应射击 · 1AP</span>
-                    </div>
-                    <div className="wtc-desc">
-                      转为▲交战架枪待命：敌方特工在 12" 视线内暴露移动时自动触发一次反应射击！
-                    </div>
-                  </button>
-                )}
-            </div>
-          </div>
-        )}
-
       {/* START-OF-ACTIVATION ORDER DECLARATION BAR (KT3E CONCEAL vs ENGAGE) */}
       {activeOp &&
         gameState.phase === 'firefight' &&
@@ -3718,7 +3595,7 @@ export function App() {
               <span className="order-declare-badge">🛡️ 激活姿态声明</span>
               <span>
                 <strong>【{activeOp.template.shortName}】</strong>准备行动 —— 请声明本轮采取
-                <strong> ▼隐蔽 </strong>还是<strong> ▲进攻 </strong>
+                <strong> ▼隐蔽 </strong>还是<strong> ▲交战 </strong>
                 （消耗行动点后本轮锁定）：
               </span>
             </div>
@@ -3750,7 +3627,7 @@ export function App() {
                 onClick={() => handleDeclareOrder(activeOp.uid, 'engage')}
               >
                 <span className="dob-main">
-                  {activeOp.order === 'engage' ? '✓ ' : ''}▲ 进攻交战 (Engage)
+                  {activeOp.order === 'engage' ? '✓ ' : ''}▲ 交战状态 (Engage)
                 </span>
                 <span className="dob-sub">
                   解锁全部远程枪械开火 & 常规冲锋肉搏
@@ -3790,6 +3667,305 @@ export function App() {
 
       {/* BOTTOM TACTICAL COMMAND DECK */}
       <footer className="battle-bottom-deck">
+        {/* DETAILED WARGEAR & SPECIALIST INTERACT TRAY (anchored above bottom deck, zero canvas layout shift) */}
+        {activeOp &&
+          gameState.phase === 'firefight' &&
+          showInteractTray &&
+          canActWithSelected && (
+            <div className="contextual-subtray interact-tray">
+              <div className="interact-tray-header">
+                <span className="subtray-label">
+                  ⚙️ 【{activeOp.template.shortName}】可用专属装备 · 小队共享道具与战术动作：
+                </span>
+                <div className="interact-tray-head-btns">
+                  <button
+                    type="button"
+                    className="wg-inline-link-btn"
+                    onClick={() => {
+                      setShowInteractTray(false);
+                      setShowWargearGuide(true);
+                    }}
+                  >
+                    🎒 全部装备与诡雷图鉴 ▸
+                  </button>
+                  <button
+                    type="button"
+                    className="wg-inline-close-btn"
+                    onClick={() => setShowInteractTray(false)}
+                  >
+                    收起 ✕
+                  </button>
+                </div>
+              </div>
+
+              <div className="interact-cards-grid">
+                {/* 1. Operative Specialist Unique Actions FIRST */}
+                {activeOp.template.uniqueActions.map((ua) => {
+                  const um = getUniqueActionRichMeta(ua);
+                  const usedTurn = activeOp.usedOnceTurnActions.includes(ua.id);
+                  const usedBattle = activeOp.usedOnceBattleActions.includes(ua.id);
+                  const disabled =
+                    activeOp.ap < ua.apCost || usedTurn || usedBattle;
+                  return (
+                    <button
+                      key={ua.id}
+                      id={`interact-ua-${ua.id}`}
+                      type="button"
+                      className="wargear-tray-card specialist"
+                      disabled={disabled}
+                      onClick={() => {
+                        setShowInteractTray(false);
+                        if (ua.effectType === 'squig_boom') {
+                          pushUndoSnapshot(gameState);
+                          sfx.playExplosion();
+                          setGameState((p) =>
+                            p
+                              ? resolvePostActionLifecycle(
+                                  performUniqueActionImmediate(
+                                    p,
+                                    activeOp.uid,
+                                    ua.id,
+                                    activeOp.x,
+                                    activeOp.y
+                                  ),
+                                  activeOp.uid
+                                )
+                              : p
+                          );
+                        } else {
+                          setGameState((p) =>
+                            p
+                              ? {
+                                  ...p,
+                                  actionMode: 'unique_action',
+                                  selectedUniqueActionId: ua.id,
+                                }
+                              : p
+                          );
+                        }
+                      }}
+                    >
+                      <div className="wtc-top">
+                        <span className="wtc-title">
+                          {um.icon} {ua.name}
+                        </span>
+                        <span className="wtc-badge spec">
+                          角色专属 · {ua.apCost}AP ·{' '}
+                          {usedBattle
+                            ? '已用完'
+                            : usedTurn
+                            ? '本轮已用'
+                            : um.limitLabel}
+                        </span>
+                      </div>
+                      <div className="wtc-meta">{um.rangeLabel}</div>
+                      <div className="wtc-desc">{ua.description}</div>
+                    </button>
+                  );
+                })}
+
+                {/* 2. Team Shared Universal Equipment Active Items */}
+                {!activeOp.template.isBeastOrDrone &&
+                  currentTeamForHud.equipment.map((eqId) => {
+                    const em = getEquipmentRichMeta(eqId);
+                    if (!em.isActive) return null;
+                    const isUsed =
+                      currentTeamForHud.usedEquipmentIds.includes(eqId);
+                    return (
+                      <button
+                        key={eqId}
+                        id={`interact-eq-${eqId}`}
+                        type="button"
+                        className="wargear-tray-card equipment"
+                        disabled={activeOp.ap < 1 || isUsed}
+                        onClick={() => {
+                          setShowInteractTray(false);
+                          if (eqId === 'eq_med_stimms') {
+                            pushUndoSnapshot(gameState);
+                            sfx.playStormOrBuff();
+                            setGameState((p) =>
+                              p
+                                ? resolvePostActionLifecycle(
+                                    performEquipmentAction(
+                                      p,
+                                      activeOp.uid,
+                                      'eq_med_stimms',
+                                      activeOp.x,
+                                      activeOp.y
+                                    ),
+                                    activeOp.uid
+                                  )
+                                : p
+                            );
+                          } else {
+                            const modeMap: Record<string, GameState['actionMode']> = {
+                              eq_smoke_grenade: 'throw_smoke',
+                              eq_frag_pack: 'throw_eq_frag',
+                              eq_barricade: 'place_eq_barricade',
+                            };
+                            setGameState((p) =>
+                              p ? { ...p, actionMode: modeMap[eqId] || 'idle' } : p
+                            );
+                          }
+                        }}
+                      >
+                        <div className="wtc-top">
+                          <span className="wtc-title">
+                            {em.card.icon} {em.card.name}
+                          </span>
+                          <span className="wtc-badge eq">
+                            小队共享装备 · 1AP · {isUsed ? '已耗尽' : '限1次'}
+                          </span>
+                        </div>
+                        <div className="wtc-meta">{em.shortSpec}</div>
+                        <div className="wtc-desc">{em.card.summary}</div>
+                      </button>
+                    );
+                  })}
+
+                {/* 3. Objective Mission Action */}
+                {nearbyControllableObj && !activeOp.template.isBeastOrDrone && (
+                  <button
+                    type="button"
+                    className="wargear-tray-card mission"
+                    disabled={activeOp.ap < 1}
+                    onClick={() => {
+                      pushUndoSnapshot(gameState);
+                      sfx.playStormOrBuff();
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p
+                          ? resolvePostActionLifecycle(
+                              performObjectiveMissionAction(
+                                p,
+                                activeOp.uid,
+                                nearbyControllableObj.id
+                              ),
+                              activeOp.uid
+                            )
+                          : p
+                      );
+                    }}
+                  >
+                    <div className="wtc-top">
+                      <span className="wtc-title">
+                        📡 点 {nearbyControllableObj.id}：{gameState.critOp.missionActionName}
+                      </span>
+                      <span className="wtc-badge obj">主任务交互 · 1AP</span>
+                    </div>
+                    <div className="wtc-desc">{gameState.critOp.shortRule}</div>
+                  </button>
+                )}
+
+                {/* 4. Gallowdark Hatchway Open/Close */}
+                {nearbyDoor && (
+                  <button
+                    type="button"
+                    className="wargear-tray-card mission"
+                    disabled={activeOp.ap < 1}
+                    onClick={() => {
+                      pushUndoSnapshot(gameState);
+                      sfx.playClick();
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p
+                          ? resolvePostActionLifecycle(
+                              toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id),
+                              activeOp.uid
+                            )
+                          : p
+                      );
+                    }}
+                  >
+                    <div className="wtc-top">
+                      <span className="wtc-title">
+                        🚪 {nearbyDoor.isOpen ? '关闭' : '打开'}【{nearbyDoor.name}】
+                      </span>
+                      <span className="wtc-badge obj">舱门机关 · 1AP</span>
+                    </div>
+                    <div className="wtc-desc">
+                      开门打通射击视线与冲锋走廊；关门阻断敌军火力与移动路线。
+                    </div>
+                  </button>
+                )}
+
+                {/* 5. 2AP Fall Back when engaged in melee */}
+                {engagedEnemies.length > 0 && (
+                  <button
+                    type="button"
+                    className="wargear-tray-card mission"
+                    disabled={!canFallBack}
+                    onClick={() => {
+                      setShowInteractTray(false);
+                      setGameState((p) =>
+                        p ? { ...p, actionMode: 'fall_back' } : p
+                      );
+                    }}
+                  >
+                    <div className="wtc-top">
+                      <span className="wtc-title">🏃 战术撤退 Fall Back</span>
+                      <span className="wtc-badge obj">脱离近战 · 2AP</span>
+                    </div>
+                    <div className="wtc-desc">
+                      撤出敌军 1" 控制圈脱离肉搏，使友军重获对该敌军的远程射击资格！
+                    </div>
+                  </button>
+                )}
+
+                {/* 6. 1AP Guard Overwatch */}
+                {!gameState.isCounteractWindow &&
+                  usableRangedWeapons.length > 0 &&
+                  engagedEnemies.length === 0 && (
+                    <button
+                      type="button"
+                      className="wargear-tray-card basic"
+                      disabled={
+                        activeOp.ap < 1 ||
+                        activeOp.onGuard ||
+                        (activeOp.order === 'conceal' && !canChangeOrderNow)
+                      }
+                      onClick={() => {
+                        pushUndoSnapshot(gameState);
+                        sfx.playClick();
+                        setShowInteractTray(false);
+                        setGameState((p) =>
+                          p
+                            ? {
+                                ...p,
+                                stateVersion: p.stateVersion + 1,
+                                operatives: p.operatives.map((o) =>
+                                  o.uid === activeOp.uid
+                                    ? {
+                                        ...o,
+                                        ap: o.ap - 1,
+                                        order: 'engage',
+                                        orderDeclaredThisActivation: true,
+                                        onGuard: true,
+                                      }
+                                    : o
+                                ),
+                                battleLog: [
+                                  ...p.battleLog,
+                                  `👁️【${activeOp.template.shortName}】进入【警戒架枪 Guard】状态，随时反应射击暴露移动的敌军！`,
+                                ],
+                              }
+                            : p
+                        );
+                      }}
+                    >
+                      <div className="wtc-top">
+                        <span className="wtc-title">👁️ 警戒架枪 Guard</span>
+                        <span className="wtc-badge">反应射击 · 1AP</span>
+                      </div>
+                      <div className="wtc-desc">
+                        转为▲交战架枪待命：敌方特工在 12" 视线内暴露移动时自动触发一次反应射击！
+                      </div>
+                    </button>
+                  )}
+              </div>
+            </div>
+          )}
+
         <div className="selected-unit-bar">
           <button
             type="button"
@@ -3879,7 +4055,7 @@ export function App() {
                 onClick={handleToggleOrder}
                 title={
                   gameState.phase === 'deployment' || canChangeOrderNow
-                    ? '点击声明该特工处于【▼隐蔽】或【▲进攻】状态'
+                    ? '点击声明该特工处于【▼隐蔽】或【▲交战】状态'
                     : '桌面规则：已消耗行动点，本轮激活内姿态已锁定'
                 }
               >
@@ -3888,7 +4064,7 @@ export function App() {
                 !canChangeOrderNow
                   ? '🔒 '
                   : ''}
-                {activeOp.order === 'engage' ? '▲ 进攻' : '▼ 隐蔽'}
+                {activeOp.order === 'engage' ? '▲ 交战' : '▼ 隐蔽'}
               </button>
             </>
           ) : (
@@ -3937,6 +4113,21 @@ export function App() {
               gameState.actionMode === 'move' ? 'selected-cmd' : ''
             }`}
             disabled={!canMove}
+            title={
+              canMove
+                ? '常规自由移动（1AP）'
+                : !canActWithSelected
+                ? '请等待轮到你激活且选择可行动特工'
+                : engagedEnemies.length > 0
+                ? '当前与敌军处于 1" 肉搏交战中，无法常规移动（可点⚙️交互选择战术撤退）'
+                : activeOp?.hasMovedThisActivation
+                ? '本轮激活已执行过常规移动'
+                : activeOp?.hasChargedThisTurn
+                ? '本轮已执行过冲锋，不能再常规移动'
+                : heavyShotLockedMove
+                ? '已使用重武器（Heavy）开火，本轮不可移动'
+                : 'AP 不足 1 点'
+            }
             onClick={() => {
               sfx.playClick();
               setShowInteractTray(false);
@@ -3962,12 +4153,69 @@ export function App() {
           </button>
 
           <button
+            id="cmd-dash-btn"
+            type="button"
+            className={`cmd-card-btn yellow ${
+              gameState.actionMode === 'dash' ? 'selected-cmd' : ''
+            }`}
+            disabled={!canDash}
+            title={
+              canDash
+                ? `冲刺微调（${gameState.isCounteractWindow ? '2"' : '3"'} · 1AP，重武器手微调后仍可开火）`
+                : !canActWithSelected
+                ? '请等待轮到你激活且选择可行动特工'
+                : engagedEnemies.length > 0
+                ? '处于敌军 1" 交战区内，无法冲刺'
+                : activeOp?.hasDashedThisActivation
+                ? '本轮激活已执行过冲刺'
+                : activeOp?.hasChargedThisTurn
+                ? '本轮已执行过冲锋，不能再冲刺'
+                : heavyShotLockedMove
+                ? '已使用重武器（Heavy）开火，本轮不可冲刺'
+                : 'AP 不足 1 点'
+            }
+            onClick={() => {
+              sfx.playClick();
+              setShowInteractTray(false);
+              setGameState((p) =>
+                p
+                  ? {
+                      ...p,
+                      actionMode: p.actionMode === 'dash' ? 'idle' : 'dash',
+                    }
+                  : p
+              );
+            }}
+          >
+            <span className="cmd-icon">💨</span>
+            <span className="cmd-title">冲刺</span>
+            <span className="cmd-sub">
+              {gameState.isCounteractWindow ? '2"微调 · 1点' : '3"微调 · 1点'}
+            </span>
+          </button>
+
+          <button
             id="cmd-shoot-btn"
             type="button"
             className={`cmd-card-btn cyan ${
               gameState.actionMode === 'shoot' ? 'selected-cmd' : ''
             }`}
             disabled={!canShoot}
+            title={
+              canShoot
+                ? '选择远程目标开火（1AP）'
+                : !canActWithSelected
+                ? '请等待轮到你激活且选择可行动特工'
+                : engagedEnemies.length > 0
+                ? '处于敌军 1" 交战区内，无法远程射击'
+                : usableRangedWeapons.length === 0
+                ? '无可使用的远程武器（重武器手常规移动后本轮不可开火，请改用💨冲刺）'
+                : activeOp?.order === 'conceal' && !hasSilentWeapon && !canChangeOrderNow
+                ? '已消耗 AP 且处于▼隐蔽状态（无静默武器），无法远程开火'
+                : activeOp && activeOp.shootCountThisActivation >= maxShoots
+                ? '本轮激活射击次数已达上限'
+                : 'AP 不足 1 点'
+            }
             onClick={() => {
               sfx.playClick();
               setShowInteractTray(false);
@@ -4009,7 +4257,7 @@ export function App() {
                   battleLog: autoDeclareEngage
                     ? [
                         ...p.battleLog,
-                        `🛡️ 激活声明：【${activeOp.template.shortName}】切换为【▲ 进攻状态】准备开火！`,
+                        `🛡️ 激活声明：【${activeOp.template.shortName}】切换为【▲ 交战状态】准备开火！`,
                       ].slice(-40)
                     : p.battleLog,
                 };
@@ -4034,6 +4282,23 @@ export function App() {
               gameState.actionMode === 'charge' ? 'selected-cmd' : ''
             }`}
             disabled={!canCharge}
+            title={
+              canCharge
+                ? '发起冲锋贴身肉搏（移动+2"，1AP）'
+                : !canActWithSelected
+                ? '请等待轮到你激活且选择可行动特工'
+                : engagedEnemies.length > 0
+                ? '当前已贴身敌军，可直接点🗡️近战拼刀'
+                : activeOp?.hasMovedThisActivation || activeOp?.hasDashedThisActivation
+                ? '本轮已执行过移动或冲刺，无法再冲锋'
+                : activeOp?.hasChargedThisTurn
+                ? '本轮已冲锋过一次'
+                : heavyShotLockedMove
+                ? '已使用重武器（Heavy）开火，本轮不可冲锋'
+                : activeOp?.order === 'conceal' && !canConcealChargeNow && !canChangeOrderNow
+                ? '处于▼隐蔽且已消耗 AP（无隐蔽冲锋特技），无法冲锋'
+                : 'AP 不足 1 点'
+            }
             onClick={() => {
               sfx.playClick();
               setShowInteractTray(false);
@@ -4060,7 +4325,7 @@ export function App() {
                   battleLog: autoDeclareEngageForCharge
                     ? [
                         ...p.battleLog,
-                        `🛡️ 激活声明：【${activeOp.template.shortName}】高呼战吼切为【▲ 进攻状态】发起冲锋！`,
+                        `🛡️ 激活声明：【${activeOp.template.shortName}】高呼战吼切为【▲ 交战状态】发起冲锋！`,
                       ].slice(-40)
                     : p.battleLog,
                 };
@@ -4087,6 +4352,17 @@ export function App() {
               gameState.actionMode === 'fight' ? 'selected-cmd' : ''
             }`}
             disabled={!canFight}
+            title={
+              canFight
+                ? '对 1" 交战区内的敌军发起肉搏近战（1AP）'
+                : !canActWithSelected
+                ? '请等待轮到你激活且选择可行动特工'
+                : engagedEnemies.length === 0
+                ? '当前 1" 交战区内没有敌军，请先使用⚔️冲锋贴身'
+                : activeOp && activeOp.fightCountThisActivation >= maxFights
+                ? '本轮激活近战次数已达上限'
+                : 'AP 不足 1 点'
+            }
             onClick={() => {
               sfx.playClick();
               setShowInteractTray(false);
@@ -4109,7 +4385,6 @@ export function App() {
             type="button"
             className={`cmd-card-btn cream ${
               showInteractTray ||
-              gameState.actionMode === 'dash' ||
               gameState.actionMode === 'fall_back' ||
               gameState.actionMode === 'unique_action' ||
               gameState.actionMode === 'throw_smoke' ||
@@ -4118,7 +4393,17 @@ export function App() {
                 ? 'selected-cmd'
                 : ''
             }`}
-            disabled={!canActWithSelected || (activeOp?.ap ?? 0) < 1}
+            disabled={
+              !canActWithSelected ||
+              ((activeOp?.ap ?? 0) < 1 && !hasZeroApActionReady)
+            }
+            title={
+              !canActWithSelected
+                ? '请等待轮到你激活且选择可行动特工'
+                : (activeOp?.ap ?? 0) < 1 && !hasZeroApActionReady
+                ? 'AP 不足 1 点且当前无可用 0AP 专属技能'
+                : '查看/释放角色专属技能、团队装备、任务交互与警戒撤退'
+            }
             onClick={() => {
               sfx.playClick();
               setShowInteractTray((v) => !v);
@@ -4129,6 +4414,9 @@ export function App() {
             <span className="cmd-sub">
               {(() => {
                 if (!activeOp) return '专长 · 装备 · 夺点';
+                if (activeOp.ap < 1 && hasZeroApActionReady) {
+                  return '⚡0AP特技可用';
+                }
                 const readyUa = activeOp.template.uniqueActions.find(
                   (u) =>
                     !activeOp.usedOnceBattleActions.includes(u.id) &&
@@ -4150,7 +4438,7 @@ export function App() {
                     return `${m.card.icon}${m.card.name.slice(0, 4)} · 动作`;
                   }
                 }
-                return '冲刺 · 警戒 · 夺点';
+                return '撤退 · 警戒 · 夺点';
               })()}
             </span>
           </button>

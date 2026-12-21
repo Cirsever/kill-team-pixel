@@ -172,9 +172,9 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
               type="button"
               className={`fast-dice-toggle-pill ${state.fastDiceMode ? 'on' : ''}`}
               onClick={onToggleFastDice}
-              title="开启后锁定目标即一步同投攻防双骰池，仍保留CP重投窗口"
+              title="开启后锁定目标即一步同投攻防双骰池（大幅减少点击次数），仍保留CP重投与激怒免伤窗口"
             >
-              {state.fastDiceMode ? '⚡ 快投结算: 开' : '🎲 标准分步投骰'}
+              {state.fastDiceMode ? '⚡ 极速一投: 开' : '🎲 逐步投骰 (可切极速)'}
             </button>
           )}
         </div>
@@ -205,7 +205,7 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
                 🏳️ 团策叠加 ({humanTeam.cp} CP)：
               </span>
               {humanActiveAllPloys.map((ap) => (
-                <span key={ap.id} className="combat-ploy-active-chip">
+                <span key={ap.id} className="combat-ploy-active-chip" title={ap.description}>
                   ✅ {ap.name}
                 </span>
               ))}
@@ -214,6 +214,12 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
                 .map((fp) => {
                   const isLuckyGrot = fp.id === 'ploy_nobz_lucky_grot';
                   const isUpForScrap = fp.id === 'ploy_nobz_up_for_a_scrap';
+                  if (
+                    fp.id === 'ploy_nobz_duff_up' ||
+                    fp.id === 'ploy_nobz_ere_we_go'
+                  ) {
+                    return null;
+                  }
                   if (isLuckyGrot && !luckyGrotAtkReady && !luckyGrotDefReady) {
                     return null;
                   }
@@ -233,6 +239,16 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
                   ) {
                     return null;
                   }
+                  const shortHint =
+                    fp.id === 'ploy_univ_suppress'
+                      ? '重投1未中'
+                      : fp.id === 'ploy_univ_go_to_ground'
+                      ? '切隐蔽+遮蔽'
+                      : fp.id === 'ploy_nobz_up_for_a_scrap'
+                      ? '2"反击1D3+1'
+                      : fp.id === 'ploy_nobz_lucky_grot'
+                      ? '改1骰为最高'
+                      : '';
                   return (
                     <button
                       key={fp.id}
@@ -251,7 +267,8 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
                         }
                       }}
                     >
-                      + 发动【{fp.name}】({fp.cpCost}CP)
+                      + {fp.name}
+                      {shortHint ? `(${shortHint})` : ''} · {fp.cpCost}CP
                     </button>
                   );
                 })}
@@ -261,8 +278,12 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
         {/* Might Makes Right: Collect Attack / Defense Dice Conceal->Engage & Gain Riled */}
         {(showAtkMightBar || showDefMightBar) && (
           <div className="combat-inline-ploy-bar" style={{ background: '#3b1512', borderColor: '#f59e0b' }}>
-            <span className="combat-ploy-bar-label" style={{ color: '#fde68a' }}>
-              😡 强者为王 (Might Makes Right)：
+            <span
+              className="combat-ploy-bar-label"
+              style={{ color: '#fde68a' }}
+              title="KT3E 强者为王：抓取攻防骰时可将隐蔽翻为交战并获 1 枚激怒；但本行动刚获得的激怒不可同行动内消耗免伤"
+            >
+              😡 强者为王 (抓取攻防骰 · 本行动获激怒后下回合起可用)：
             </span>
             {showAtkMightBar && (
               <button
@@ -277,7 +298,7 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
                 }
               >
                 {attacker.order === 'conceal' ? '⚔️ 攻手转交战' : ''}
-                {(attacker.riledTokens ?? 0) < 1 ? ' + 😡激怒' : ''}
+                {(attacker.riledTokens ?? 0) < 1 ? ' + 😡获得激怒' : ''}
               </button>
             )}
             {showDefMightBar && (
@@ -429,8 +450,8 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
           )}
         </div>
 
-        {/* STEP 4 SETTLEMENT SUMMARY (only shown once Defense Dice finish landing!) */}
-        {seq.stage === 'settled' && defAnimDone && (
+        {/* STEP 4 SETTLEMENT SUMMARY (only shown once Defense Dice finish landing or 0 defense dice) */}
+        {seq.stage === 'settled' && (defAnimDone || seq.defenseDice.length === 0) && (
           <div className="combat-result-banner">
             <div>
               穿透结算：未挡普通命中 <strong>{seq.finalNormalHits}</strong> 颗 · 未挡暴击{' '}
@@ -452,6 +473,14 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
                 <strong>{seq.riledIgnoredDamage ?? 0}</strong> 点普通伤害！
               </div>
             )}
+            {canHumanControlDef &&
+              isNonGrotNob(defender) &&
+              seq.riledGainedInAction &&
+              seq.totalDamage - seq.drSavedDamage > 0 && (
+                <div className="dr-rolls-line" style={{ opacity: 0.9, marginTop: 4 }}>
+                  ⏳ 本次行动刚因强者为王获得【激怒】，按 KT3E 规则不可在同次行动内立即消耗免伤（下一击起可用）
+                </div>
+              )}
             {onTriggerRiledIgnoreShooting &&
               canHumanControlDef &&
               isNonGrotNob(defender) &&
@@ -563,11 +592,13 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
             id="confirm-shooting-btn"
             type="button"
             className="kt-yellow-cta"
-            disabled={!defAnimDone}
+            disabled={!(defAnimDone || seq.defenseDice.length === 0)}
             onClick={onApplyFinalDamage}
           >
             <span>
-              {!defAnimDone ? '🎲 护甲骰翻滚结算中...' : '⚡ 确认结算伤害'}
+              {!(defAnimDone || seq.defenseDice.length === 0)
+                ? '🎲 护甲骰翻滚结算中...'
+                : '⚡ 确认结算伤害'}
             </span>
           </button>
         )}
@@ -817,10 +848,19 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                   }
                   if (
                     fp.id === 'ploy_nobz_up_for_a_scrap' ||
-                    fp.id === 'ploy_nobz_ere_we_go'
+                    fp.id === 'ploy_nobz_ere_we_go' ||
+                    fp.id === 'ploy_univ_suppress'
                   ) {
                     return null;
                   }
+                  const shortHint =
+                    fp.id === 'ploy_nobz_duff_up'
+                      ? '禁双方格挡'
+                      : fp.id === 'ploy_nobz_lucky_grot'
+                      ? '改1骰为最高'
+                      : fp.id === 'ploy_univ_go_to_ground'
+                      ? '切隐蔽+遮蔽'
+                      : '';
                   return (
                     <button
                       key={fp.id}
@@ -839,7 +879,8 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                         }
                       }}
                     >
-                      + 发动【{fp.name}】({fp.cpCost}CP)
+                      + {fp.name}
+                      {shortHint ? `(${shortHint})` : ''} · {fp.cpCost}CP
                     </button>
                   );
                 })}
@@ -1070,6 +1111,15 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                       duel.activeTurn === 'attacker' &&
                       !isAiStep;
                     const parryOk = canParryWith(d, true);
+                    const parryReason = duel.duffUpActive
+                      ? '💢禁格挡'
+                      : duel.defenderPool.length === 0
+                      ? '无敌骰可挡'
+                      : d.status !== 'crit' && duel.defenderWeapon.rules.includes('brutal')
+                      ? '🚫残暴禁普挡'
+                      : !parryOk
+                      ? '🚫需暴击挡'
+                      : '🛡️格挡';
                     const isRec = duel.coachRecommendation?.dieId === d.id;
                     return (
                       <div
@@ -1097,11 +1147,16 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                               type="button"
                               className="btn-parry"
                               disabled={!parryOk}
+                              title={
+                                parryOk
+                                  ? '消耗该骰挑飞对手 1 颗命中骰'
+                                  : `无法格挡：${parryReason}`
+                              }
                               onClick={() =>
                                 onPlayerChooseMeleeDie(d.id, 'parry')
                               }
                             >
-                              🛡️格挡
+                              {parryOk ? '🛡️格挡' : parryReason}
                             </button>
                           </div>
                         )}
@@ -1140,6 +1195,15 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                       duel.activeTurn === 'defender' &&
                       !isAiStep;
                     const parryOk = canParryWith(d, false);
+                    const parryReason = duel.duffUpActive
+                      ? '💢禁格挡'
+                      : duel.attackerPool.length === 0
+                      ? '无敌骰可挡'
+                      : d.status !== 'crit' && duel.attackerWeapon.rules.includes('brutal')
+                      ? '🚫残暴禁普挡'
+                      : !parryOk
+                      ? '🚫需暴击挡'
+                      : '🛡️格挡';
                     return (
                       <div
                         key={d.id}
@@ -1166,11 +1230,16 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                               type="button"
                               className="btn-parry"
                               disabled={!parryOk}
+                              title={
+                                parryOk
+                                  ? '消耗该骰挑飞对手 1 颗命中骰'
+                                  : `无法格挡：${parryReason}`
+                              }
                               onClick={() =>
                                 onPlayerChooseMeleeDie(d.id, 'parry')
                               }
                             >
-                              🛡️格挡
+                              {parryOk ? '🛡️格挡' : parryReason}
                             </button>
                           </div>
                         )}
