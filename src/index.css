@@ -775,11 +775,18 @@ button:disabled {
 }
 
 /* Main Battle Grid */
+.battle-status-panels,
+.battle-action-panels {
+  display: contents;
+}
+
 .battle-main-grid {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   background: #2b323b;
   overflow: hidden;
 }
@@ -790,7 +797,7 @@ button:disabled {
 
 @media (min-width: 1060px) {
   .battle-main-grid {
-    grid-template-columns: 270px 1fr 290px;
+    grid-template-columns: 270px minmax(0, 1fr) 290px;
   }
   .desktop-side-panel {
     display: flex;
@@ -929,31 +936,13 @@ button:disabled {
 
 /* Center Killzone Canvas Container — Steam HD-2D Hybrid: 3x Retina Canvas without CSS pixelated blur! */
 .battle-center-stage {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   min-height: 0;
   padding: 6px;
   background: radial-gradient(circle at center, #38404c 0%, #222730 100%);
-}
-
-.killzone-canvas-wrap {
-  height: 100%;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.killzone-canvas {
-  height: 100%;
-  width: auto;
-  max-height: 100%;
-  max-width: 100%;
-  aspect-ratio: 22 / 30;
-  border: 3px solid #14171d;
-  touch-action: none;
-  cursor: crosshair;
 }
 
 /* Contextual Sub-tray */
@@ -2169,34 +2158,6 @@ button:disabled {
   border-bottom: 2px solid #5ce1ff;
   padding: 5px 12px;
   font-size: 12px;
-}
-
-.killzone-canvas-wrap {
-  position: relative;
-}
-
-.killzone-canvas-wrap.zoomed-stage {
-  overflow: auto;
-  align-items: flex-start;
-}
-
-.killzone-canvas-wrap.zoomed-stage .killzone-canvas {
-  height: 136%;
-  max-height: none;
-}
-
-.canvas-zoom-toggle {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 5;
-  background: rgba(15, 20, 28, 0.92);
-  color: #f0f6ff;
-  border: 1.5px solid #637694;
-  border-radius: 5px;
-  padding: 4px 9px;
-  font-size: 11.5px;
-  font-weight: 800;
 }
 
 /* ==================== ZONE SPOTLIGHT FILTER CHIPS (OVERLAPPING STORM + CONTAGION CLARITY) ==================== */
@@ -5279,25 +5240,6 @@ button:disabled {
 }
 
 /* ==================== 2.5D MULTI-FLOOR TOOLBAR & UNDERFOOT INSPECTOR ==================== */
-.killzone-canvas-wrap {
-  flex-direction: column;
-  gap: 4px;
-  position: relative;
-}
-
-.killzone-canvas-wrap .killzone-canvas {
-  flex: 1;
-  min-height: 0;
-}
-
-.killzone-canvas-wrap .zone-filter-strip {
-  top: 40px;
-}
-
-.killzone-canvas-wrap .canvas-zoom-toggle {
-  top: 40px;
-}
-
 .floor-layer-toolbar {
   width: 100%;
   max-width: 760px;
@@ -6394,6 +6336,8 @@ button:disabled {
 
 /* ==================== SMOOTH ZOOM & PAN BATTLEFIELD VIEWPORT ==================== */
 .killzone-canvas-wrap {
+  container-type: inline-size;
+  min-width: 0;
   height: 100%;
   width: 100%;
   display: flex;
@@ -6424,39 +6368,42 @@ button:disabled {
 }
 
 .canvas-scroll-viewport {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
-  width: 100%;
-  overflow: auto;
-  display: flex;
-  padding: 2px;
+  position: relative;
+  overflow: clip;
   background: rgba(14, 18, 24, 0.35);
   border-radius: 6px;
-  touch-action: pan-x pan-y pinch-zoom;
+  touch-action: none;
+  user-select: none;
 }
 
-.canvas-scroll-viewport.is-zoomed {
+.killzone-canvas {
+  position: absolute;
+  inset: 0 auto auto 0;
+  display: block;
+  outline: 2px solid #14171d;
+  cursor: crosshair;
+}
+
+.canvas-scroll-viewport.is-zoomed,
+.canvas-scroll-viewport.is-zoomed .killzone-canvas {
   cursor: grab;
 }
 
-.canvas-scroll-viewport.is-zoomed:active {
+.canvas-scroll-viewport.is-zoomed:active,
+.canvas-scroll-viewport.is-zoomed:active .killzone-canvas {
   cursor: grabbing;
-}
-
-.killzone-canvas-wrap .killzone-canvas {
-  flex: 0 0 auto;
-  margin: auto;
-  height: 100%;
-  width: auto;
-  max-height: 100%;
-  max-width: 100%;
-  aspect-ratio: 22 / 30;
-  touch-action: pan-x pan-y pinch-zoom;
 }
 
 .killzone-canvas-wrap .underfoot-inspector-bar {
   flex-shrink: 0;
   max-width: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  justify-content: safe center;
+  scrollbar-width: none;
 }
 
 .canvas-zoom-controls {
@@ -6638,7 +6585,7 @@ button:disabled {
 
 @media (min-width: 1060px) {
   .battle-main-grid {
-    grid-template-columns: 244px 1fr 260px;
+    grid-template-columns: 244px minmax(0, 1fr) 260px;
   }
 
   .desktop-side-panel {
@@ -6646,3 +6593,352 @@ button:disabled {
   }
 }
 
+
+/* Keep zoom controls in view even when the floor tools need another row. */
+.killzone-canvas-wrap .floor-layer-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.floor-view-group,
+.zone-chip-row {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+}
+
+.canvas-zoom-controls .zoom-ctrl-btn {
+  min-width: 32px;
+  height: 32px;
+  font-size: 15px;
+}
+
+.canvas-zoom-controls .read,
+.canvas-zoom-controls .reset {
+  min-width: 42px;
+  font-size: 12px;
+}
+
+.floor-view-chip,
+.move-floor-btn {
+  min-height: 30px;
+}
+
+.move-floor-selector {
+  padding-left: 0;
+  border: 0;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1059px), (max-height: 620px) {
+  .battle-center-stage {
+    padding: 3px;
+  }
+
+  .battle-topbar .cream-rivet-btn,
+  .battle-status-panels .strat-btns-right button,
+  .battle-bottom-deck .cream-rivet-btn,
+  .chess-tool-btn {
+    padding: 4px 6px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    min-height: 28px;
+  }
+
+  .topbar-row-1, .objective-status-bar, .chess-match-strip,
+  .deployment-phase-bar, .strategy-phase-bar, .puzzle-goal-banner,
+  .order-declare-bar, .battle-bottom-deck, .contextual-subtray {
+    padding: 4px 6px;
+    gap: 5px;
+  }
+
+  .topbar-right-btns, .obj-right-btns, .obj-pills-wrap, .chess-tools-btns,
+  .strat-btns-right, .selected-unit-bar, .command-6-grid {
+    gap: 4px;
+  }
+
+  .topbar-right-btns, .obj-right-btns {
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .mission-title-btn, .mission-title-btn > div, .score-team-box,
+  .unit-avatar-inspect-btn, .hud-unit-names {
+    min-width: 0;
+  }
+
+  .mission-name-main, .score-team-name, .hud-unit-title, .hud-unit-sub,
+  .wargear-mini-bar-btn {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mission-title-btn {
+    flex: 0 0 30%;
+    padding: 2px;
+  }
+
+  .mission-name-main, .hud-unit-title {
+    font-size: 13px;
+  }
+
+  .score-team-box, .score-turn-center {
+    padding: 2px 4px;
+  }
+
+  .score-team-name, .tp-label, .turn-who, .obj-status-item,
+  .hud-unit-sub, .hud-ap-row, .hud-hp-pill {
+    font-size: 11px;
+  }
+
+  .score-vp-num {
+    font-size: 17px;
+  }
+
+  .eagle-icon, .mission-sub-link, .hud-ap-dots,
+  .battle-app-shell:not([data-phase="firefight"]) .command-6-grid {
+    display: none;
+  }
+
+  .chess-match-strip, .objective-status-bar {
+    flex-wrap: nowrap;
+  }
+
+  .winrate-meter-wrap {
+    min-width: 0;
+  }
+
+  .obj-status-item, .tacop-mini-card-btn, .hud-hp-ap-block {
+    white-space: nowrap;
+  }
+
+  .selected-unit-bar {
+    margin: 0;
+    padding: 2px 0;
+    font-size: 12px;
+  }
+
+  .hud-avatar-img {
+    width: 32px;
+    height: 32px;
+  }
+
+  .command-6-grid {
+    margin-top: 4px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cmd-card-btn {
+    flex-direction: row;
+    gap: 2px;
+    padding: 4px 2px;
+    min-height: 38px;
+  }
+
+  .cmd-title, .cmd-icon {
+    font-size: 12px;
+    margin: 0;
+  }
+
+  .cmd-sub {
+    display: none;
+  }
+
+  .interact-cards-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  }
+
+  .quick-chat-popover {
+    position: fixed;
+    inset: 20dvh 6px auto auto;
+    max-height: 64dvh;
+    overflow: auto;
+  }
+}
+
+/* Square foldables and short landscapes use the full screen height for the map.
+   Both parts of the control column can scroll without moving the battlefield. */
+@media (min-width: 540px) and (max-width: 1059px) and (min-aspect-ratio: 4/5),
+       (min-width: 540px) and (max-height: 620px) {
+  .battle-app-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(210px, 34vw, 340px);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .battle-main-grid {
+    grid-area: 1 / 1 / -1 / 2;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .desktop-side-panel {
+    display: none;
+  }
+
+  .battle-status-panels, .battle-action-panels {
+    display: block;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    border-left: 2px solid var(--metal-border);
+  }
+
+  .battle-action-panels {
+    max-height: 55dvh;
+  }
+
+  .topbar-row-1, .chess-match-strip, .objective-status-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mission-title-btn, .winrate-meter-wrap {
+    flex: auto;
+  }
+
+  .topbar-right-btns, .chess-tools-btns, .strat-btns-right {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .scoreboard-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .score-turn-center {
+    grid-area: 2 / 1 / 3 / 3;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-around;
+  }
+
+  .obj-pills-wrap {
+    justify-content: space-around;
+    overflow-x: auto;
+  }
+
+  .selected-unit-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .order-switch-btn {
+    grid-area: 2 / 1;
+  }
+
+  .hud-hp-ap-block {
+    align-items: center;
+    grid-area: 2 / 2;
+    flex-flow: row wrap;
+    justify-content: center;
+  }
+
+  .strat-btns-right button, .declare-order-btn {
+    flex: 1 1 auto;
+  }
+
+  .pzb-main-row, .wargear-aiming-bar {
+    flex-wrap: wrap;
+  }
+}
+
+/* Narrow cover screens keep the command deck within thumb reach. */
+@media (max-width: 539px), (max-width: 1059px) and (max-aspect-ratio: 4/5) {
+  .battle-status-panels, .battle-action-panels {
+    display: block;
+    overflow: auto;
+    flex-shrink: 0;
+    scrollbar-width: thin;
+  }
+
+  .battle-status-panels {
+    max-height: 33dvh;
+  }
+
+  .battle-action-panels {
+    max-height: 34dvh;
+  }
+
+  .wr-mid, .strat-hint, .deploy-next-phase {
+    display: none;
+  }
+
+  .deployment-phase-bar .strat-btns-right {
+    flex-wrap: wrap;
+  }
+
+  .deployment-phase-bar .strat-btns-right button {
+    flex: 1;
+    padding-inline: 3px;
+  }
+
+  .chess-tools-btns {
+    justify-content: flex-end;
+  }
+
+  .winrate-meter-wrap {
+    min-width: 83px;
+  }
+
+  .obj-pills-wrap {
+    overflow-x: auto;
+    flex-shrink: 0;
+    max-width: 58%;
+  }
+
+  .obj-status-item {
+    gap: 2px;
+  }
+
+  .strat-btns-right {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    width: 100%;
+    padding-bottom: 2px;
+  }
+
+  .start-firefight-btn {
+    position: sticky;
+    right: 0;
+  }
+
+  .order-declare-btns {
+    flex-wrap: nowrap;
+  }
+
+  .battle-action-panels .order-declare-prompt {
+    font-size: 11px;
+  }
+}
+
+.floor-short {
+  display: none;
+}
+
+@container (max-width: 444px) {
+  .floor-full {
+    display: none;
+  }
+
+  .floor-short {
+    display: inline;
+  }
+
+  .floor-view-chip {
+    flex: 1;
+    padding: 2px 4px;
+  }
+
+  .floor-layer-toolbar .move-floor-selector,
+  .floor-layer-toolbar .switch-floor-inplace-btn {
+    grid-column: 1 / -1;
+  }
+}

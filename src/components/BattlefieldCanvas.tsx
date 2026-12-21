@@ -23,6 +23,8 @@ import {
   isValidStandingSpot,
   resolveErgonomicMovePreview,
 } from '../engine/geometry';
+import { MAX_ZOOM, MIN_ZOOM } from './boardViewport';
+import { useBoardViewport } from './useBoardViewport';
 import { getZoneTokenRuleInfo } from '../data/equipment';
 import {
   getOperativeBoardSprite,
@@ -221,21 +223,13 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   onChangeTargetMoveFloor,
   onSwitchBuildingFloorInPlace,
 }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const panStateRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    scrollLeft: number;
-    scrollTop: number;
-  }>({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
+  const { viewportRef, zoomScale, changeZoom, resetZoom, canvasRef, handlers, didDrag } =
+    useBoardViewport();
 
   // Ref-backed hover coordinates prevent React re-renders on every pointermove!
   const hoverInchesRef = useRef<{ x: number; y: number } | null>(null);
   const hoveredOpIdRef = useRef<string | null>(null);
   const [hoveredOpId, setHoveredOpId] = useState<string | null>(null);
-  const [zoomScale, setZoomScale] = useState<number>(1.0);
   const [focusedZoneId, setFocusedZoneId] = useState<string | null>(null);
 
   const scheduleDrawRef = useRef<() => void>(() => {});
@@ -285,23 +279,6 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     onCommitStrategyStormAt,
     onRepositionDeploymentAt,
   ]);
-
-  const clampZoom = (val: number): number =>
-    Math.round(Math.max(0.7, Math.min(2.4, val)) * 100) / 100;
-
-  useEffect(() => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    const onWheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaY) < 0.5) return;
-      e.preventDefault();
-      const step = e.ctrlKey || e.metaKey ? 0.14 : 0.12;
-      const dir = e.deltaY < 0 ? 1 : -1;
-      setZoomScale((prev) => clampZoom(prev + dir * step));
-    };
-    vp.addEventListener('wheel', onWheel, { passive: false });
-    return () => vp.removeEventListener('wheel', onWheel);
-  }, []);
 
   const [blockedNotice, setBlockedNotice] = useState<{
     x: number;
@@ -409,7 +386,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return null;
+    if (!rect.width || !rect.height || clientX < rect.left || clientX > rect.right ||
+        clientY < rect.top || clientY > rect.bottom) return null;
     const rawX = ((clientX - rect.left) / rect.width) * state.killzone.boardWidth;
     const rawY = ((clientY - rect.top) / rect.height) * state.killzone.boardHeight;
     // Quantize to 0.05" to keep pointer hover crisp without sub-pixel pathfinding churn
@@ -479,6 +457,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.buttons || e.pointerType === 'touch') return;
     const pt = eventToInches(e.clientX, e.clientY);
     if (!pt) return;
     const prevPt = hoverInchesRef.current;
@@ -497,6 +476,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   };
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (didDrag.current) return;
     const pt = eventToInches(e.clientX, e.clientY);
     if (!pt) return;
 
@@ -719,6 +699,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    if (didDrag.current && e.button !== 2) return;
     const pt = eventToInches(e.clientX, e.clientY);
     if (!pt) return;
     const hit = findOperativeAt(pt.x, pt.y);
@@ -2684,7 +2665,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       if (idleTimerId) window.clearTimeout(idleTimerId);
       scheduleDrawRef.current = () => {};
     };
-  }, []);
+  }, [canvasRef]);
 
   const hoveredOp = hoveredOpId
     ? state.operatives.find((o) => o.uid === hoveredOpId && o.hp > 0) ?? null
@@ -2705,71 +2686,42 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       ? getOperativeFloor(selectedOp, state.killzone)
       : 1;
 
-  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    // Middle-click drag or Alt+left-drag pans smoothly at any zoom level
-    if (e.button === 1 || (e.button === 0 && e.altKey)) {
-      e.preventDefault();
-      panStateRef.current = {
-        active: true,
-        startX: e.clientX,
-        startY: e.clientY,
-        scrollLeft: vp.scrollLeft,
-        scrollTop: vp.scrollTop,
-      };
-      vp.setPointerCapture?.(e.pointerId);
-    }
-  };
-
-  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const ps = panStateRef.current;
-    const vp = viewportRef.current;
-    if (!ps.active || !vp) return;
-    vp.scrollLeft = ps.scrollLeft - (e.clientX - ps.startX);
-    vp.scrollTop = ps.scrollTop - (e.clientY - ps.startY);
-  };
-
-  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!panStateRef.current.active) return;
-    panStateRef.current.active = false;
-    viewportRef.current?.releasePointerCapture?.(e.pointerId);
-  };
-
   const isZoomedIn = zoomScale > 1.01;
   const isCustomZoom = Math.abs(zoomScale - 1.0) > 0.01;
 
   return (
-    <div className={`killzone-canvas-wrap ${isZoomedIn ? 'zoomed-stage' : ''}`}>
+    <div className="killzone-canvas-wrap">
       {/* Top Multi-Layer Building View, Debugger & Zoom Controls Bar */}
       <div className="floor-layer-toolbar">
         <div className="floor-view-group" title="切换双层建筑视角或开启多层碰撞与坐标调试">
           {(
             [
-              { id: 'all_25d', label: '🏢 2.5D' },
-              { id: 'floor_1', label: '🏠 1F剖面' },
-              { id: 'floor_2', label: '▲ 2F高台' },
-              { id: 'layer_debug', label: '🔧 调试' },
-            ] as Array<{ id: FloorViewMode; label: string }>
+              { id: 'all_25d', label: '🏢 2.5D', short: '2.5D' },
+              { id: 'floor_1', label: '🏠 1F剖面', short: '1F' },
+              { id: 'floor_2', label: '▲ 2F高台', short: '2F' },
+              { id: 'layer_debug', label: '🔧 调试', short: '调试' },
+            ] as Array<{ id: FloorViewMode; label: string; short: string }>
           ).map((m) => (
             <button
               key={m.id}
+              aria-label={m.label}
               type="button"
               className={`floor-view-chip ${viewMode === m.id ? 'active' : ''}`}
               onClick={() => onToggleFloorViewMode?.(m.id)}
             >
-              {m.label}
+              <span className="floor-full">{m.label}</span>
+              <span className="floor-short">{m.short}</span>
             </button>
           ))}
         </div>
 
         {/* Inline Zoom Controls (mouse wheel or buttons, Alt+drag / middle-drag to pan) */}
-        <div className="canvas-zoom-controls" title="滚轮缩放画布，放大后可用滚轮/滚动条或 Alt+左键 / 中键拖动视角">
+        <div className="canvas-zoom-controls" title="双指或滚轮缩放，拖动平移，点击比例复位">
           <button
             type="button"
             className="zoom-ctrl-btn"
-            onClick={() => setZoomScale((z) => clampZoom(z - 0.2))}
-            disabled={zoomScale <= 0.7}
+            onClick={() => changeZoom(-0.2)}
+            disabled={zoomScale <= MIN_ZOOM}
             aria-label="缩小战场"
           >
             −
@@ -2777,7 +2729,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           <button
             type="button"
             className={`zoom-ctrl-btn read ${isCustomZoom ? 'active' : ''}`}
-            onClick={() => setZoomScale(1.0)}
+            onClick={resetZoom}
             title="点击重置为 100% 适应窗口"
           >
             {Math.round(zoomScale * 100)}%
@@ -2785,21 +2737,19 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           <button
             type="button"
             className="zoom-ctrl-btn"
-            onClick={() => setZoomScale((z) => clampZoom(z + 0.2))}
-            disabled={zoomScale >= 2.4}
+            onClick={() => changeZoom(0.2)}
+            disabled={zoomScale >= MAX_ZOOM}
             aria-label="放大战场"
           >
             +
           </button>
-          {isCustomZoom && (
-            <button
-              type="button"
-              className="zoom-ctrl-btn reset"
-              onClick={() => setZoomScale(1.0)}
-            >
-              适应
-            </button>
-          )}
+          <button
+            type="button"
+            className="zoom-ctrl-btn reset"
+            onClick={resetZoom}
+          >
+            适应
+          </button>
         </div>
 
         {/* Active Floor Target Selector when Moving / Charging into Two-Story Buildings */}
@@ -2905,10 +2855,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       <div
         ref={viewportRef}
         className={`canvas-scroll-viewport ${isZoomedIn ? 'is-zoomed' : ''}`}
-        onPointerDown={handleViewportPointerDown}
-        onPointerMove={handleViewportPointerMove}
-        onPointerUp={handleViewportPointerUp}
-        onPointerCancel={handleViewportPointerUp}
+        {...handlers}
       >
         <canvas
           ref={canvasRef}
@@ -2927,21 +2874,11 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           onClick={handleClick}
           onContextMenu={handleContextMenu}
           className="killzone-canvas"
-          style={
-            isCustomZoom
-              ? {
-                  height: `${Math.round(zoomScale * 100)}%`,
-                  width: 'auto',
-                  maxHeight: 'none',
-                  maxWidth: 'none',
-                }
-              : undefined
-          }
         />
       </div>
 
       {/* Bottom Under-Foot Terrain & Elevation Inspector Bar (Eliminates any ambiguity under chess pieces!) */}
-      {focusUnderfootOp && (
+      {focusUnderfootOp ? (
         <div className="underfoot-inspector-bar">
           <span className="underfoot-op-tag">
             📍 {focusUnderfootOp.side === 'player' ? '🔵' : '🔴'}【
@@ -2957,6 +2894,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             )}
           </span>
         </div>
+      ) : (
+        <div className="underfoot-inspector-bar">双指或滚轮缩放 · 拖动平移 · 点击比例复位</div>
       )}
     </div>
   );

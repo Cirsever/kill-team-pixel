@@ -2195,7 +2195,8 @@ export function App() {
   const matchAdv = memoMatchAdv!;
 
   return (
-    <div className="battle-app-shell">
+    <div className="battle-app-shell" data-phase={gameState.phase}>
+      <div className="battle-status-panels">
       {/* TOP BAR */}
       <header className="battle-topbar">
         <div className="topbar-row-1">
@@ -2844,8 +2845,8 @@ export function App() {
               ✅{' '}
               {gameState.mode === 'pvp' &&
               (gameState.deployingSide ?? 'player') === 'player'
-                ? '蓝方部署完毕 → 轮到红方'
-                : '确认部署 · 投先攻骰开战 ▸'}
+                ? <>蓝方部署完毕<span className="deploy-next-phase"> → 轮到红方</span></>
+                : <>确认部署<span className="deploy-next-phase"> · 投先攻骰开战 ▸</span></>}
             </button>
           </div>
         </div>
@@ -2976,6 +2977,8 @@ export function App() {
       {gameState.aiBanner && gameState.phase === 'firefight' && (
         <div className="ai-action-toast">{gameState.aiBanner}</div>
       )}
+
+      </div>
 
       {/* MAIN 3-COLUMN WORKSPACE */}
       <div className="battle-main-grid">
@@ -3262,6 +3265,7 @@ export function App() {
         </aside>
       </div>
 
+      <div className="battle-action-panels">
       {/* CONTEXTUAL WEAPON / WARGEAR AIMING / INTERACT SUB-TRAY */}
       {activeOp &&
         gameState.phase === 'firefight' &&
@@ -4180,6 +4184,7 @@ export function App() {
           </button>
         </div>
       </footer>
+      </div>
 
       {/* MODALS */}
       {gameState.phase === 'strategy' &&
