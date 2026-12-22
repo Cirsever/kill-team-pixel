@@ -119,6 +119,8 @@ export function App() {
   const [llmConfig, setLlmConfig] = useState<LlmAiConfig>(() => loadLlmAiConfig());
   const [showInteractTray, setShowInteractTray] = useState(false);
   const [showSquadDrawer, setShowSquadDrawer] = useState(false);
+  const [showLeftRoster, setShowLeftRoster] = useState(false);
+  const [showRightIntel, setShowRightIntel] = useState(true);
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
 
@@ -2370,9 +2372,41 @@ export function App() {
               {soundMuted ? '🔇' : '🔊'}
             </button>
             <button
+              id="toggle-left-roster-btn"
+              type="button"
+              className={`cream-rivet-btn subtle desktop-panel-toggle ${
+                showLeftRoster ? 'tutorial-on' : ''
+              }`}
+              onClick={() => {
+                sfx.playClick();
+                setShowLeftRoster((v) => !v);
+              }}
+              title="展开或收起左侧蓝/红小队名单抽屉（默认收起以最大化战场视野）"
+            >
+              👥 小队
+            </button>
+            <button
+              id="toggle-right-intel-btn"
+              type="button"
+              className={`cream-rivet-btn subtle desktop-panel-toggle ${
+                showRightIntel ? 'tutorial-on' : ''
+              }`}
+              onClick={() => {
+                sfx.playClick();
+                setShowRightIntel((v) => !v);
+              }}
+              title="展开或收起右侧战报与计分栏（收起可进入全宽战场模式）"
+            >
+              📜 战报
+            </button>
+            <button
               type="button"
               className="cream-rivet-btn subtle"
-              onClick={() => setGameState(null)}
+              onClick={() => {
+                sfx.playClick();
+                setShowLeftRoster(false);
+                setGameState(null);
+              }}
               title="返回对弈大厅重选模式与编队"
             >
               🏛️ 大厅
@@ -3013,13 +3047,30 @@ export function App() {
 
       </div>
 
-      {/* MAIN 3-COLUMN WORKSPACE */}
-      <div className="battle-main-grid">
-        {/* DESKTOP LEFT PANEL */}
-        <aside className="desktop-side-panel left-roster-panel">
-          <div className="side-panel-title">
-            🔵 蓝方小队 ({gameState.operatives.filter((o) => o.side === 'player' && o.hp > 0).length}/
-            {gameState.player.roster.operatives.length})
+      {/* MAIN WORKSPACE (Left roster collapsed to on-demand drawer by default for maximum battlefield viewport) */}
+      <div
+        className="battle-main-grid"
+        data-right-open={showRightIntel ? '1' : '0'}
+      >
+        {/* DESKTOP LEFT OVERLAY DRAWER */}
+        <aside
+          className={`desktop-side-panel left-roster-panel ${
+            showLeftRoster ? 'open' : ''
+          }`}
+        >
+          <div className="side-panel-head-flex" style={{ marginBottom: 6 }}>
+            <div className="side-panel-title" style={{ marginBottom: 0 }}>
+              🔵 蓝方小队 ({gameState.operatives.filter((o) => o.side === 'player' && o.hp > 0).length}/
+              {gameState.player.roster.operatives.length})
+            </div>
+            <button
+              type="button"
+              className="side-panel-close-btn"
+              onClick={() => setShowLeftRoster(false)}
+              title="收起小队名单抽屉"
+            >
+              收起 ✕
+            </button>
           </div>
           <div className="roster-unit-list">
             {gameState.operatives
@@ -3349,7 +3400,24 @@ export function App() {
         </main>
 
         {/* DESKTOP RIGHT PANEL */}
-        <aside className="desktop-side-panel right-intel-panel">
+        <aside
+          className={`desktop-side-panel right-intel-panel ${
+            showRightIntel ? '' : 'collapsed'
+          }`}
+        >
+          <div className="side-panel-head-flex" style={{ marginBottom: -2 }}>
+            <span className="side-panel-title" style={{ marginBottom: 0 }}>
+              📡 战场情报与战报
+            </span>
+            <button
+              type="button"
+              className="side-panel-close-btn"
+              onClick={() => setShowRightIntel(false)}
+              title="收起右侧战报栏以全宽展开战场"
+            >
+              收起 ▸
+            </button>
+          </div>
           {gameState.coachMode && (
             <div className="coach-live-box">
               <div className="side-panel-title">🎓 桌面过渡实时教练</div>
@@ -3970,9 +4038,17 @@ export function App() {
           <button
             type="button"
             className="cream-rivet-btn squad-btn"
-            onClick={() => setShowSquadDrawer((v) => !v)}
+            onClick={() => {
+              sfx.playClick();
+              if (window.innerWidth >= 1060) {
+                setShowLeftRoster((v) => !v);
+              } else {
+                setShowSquadDrawer((v) => !v);
+              }
+            }}
+            title="展开或收起小队成员名单"
           >
-            小队 {aliveMySquadCount}
+            👥 小队 {aliveMySquadCount}
           </button>
 
           {activeOp ? (
