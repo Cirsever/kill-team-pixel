@@ -764,4 +764,17 @@ export interface GameState {
   battleLog: string[];
   aiBanner: string | null;
   effects: FloatingEffect[];
+  cosmetics?: MatchCosmeticsLoadout;
+  bootcampStageId?: string;
 }
+
+export interface MatchCosmeticsLoadout {
+  playerSkinId?: string;
+  enemySkinId?: string;
+  playerPedestalId?: string;
+  enemyPedestalId?: string;
+  playerVfxId?: string;
+  enemyVfxId?: string;
+  mapThemeId?: string;
+}
+

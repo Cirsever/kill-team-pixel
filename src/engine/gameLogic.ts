@@ -2887,7 +2887,7 @@ export function executeSingleAiActivation(
 
   const actionSummaries: string[] = [];
 
-  // KT3E Symmetrical Rule: AI MUST declare its Order (▼隐蔽 or ▲进攻) AT THE START of activation before spending AP!
+  // KT3E Symmetrical Rule: AI MUST declare its Order (▼隐蔽 or ▲交战) AT THE START of activation before spending AP!
   if (!actor.orderDeclaredThisActivation && actor.ap === actor.maxAp) {
     const livePlayerOps = curState.operatives.filter(
       (o) => o.side === 'player' && o.hp > 0 && !o.inReserve

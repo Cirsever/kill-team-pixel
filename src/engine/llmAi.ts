@@ -1,4 +1,5 @@
 import type { GameState } from '../types/game';
+import { apiClient, ExternalHttpError, platformStorage } from '../platform';
 import {
   edgeDistance,
   evaluateShootingTarget,
@@ -9,7 +10,7 @@ export interface LlmAiConfig {
   enabled: boolean;
   baseUrl: string; // OpenAI-compatible endpoint base, e.g. https://api.openai.com/v1 or http://localhost:11434/v1
   model: string; // e.g. gpt-4o-mini, gemini-2.5-flash, qwen2.5:7b
-  apiKey: string; // Stored strictly in browser localStorage only
+  apiKey: string; // Stored strictly in local platform storage only
 }
 
 export const LLM_AI_STORAGE_KEY = 'kt_llm_ai_config_v1';
@@ -23,7 +24,7 @@ export const DEFAULT_LLM_AI_CONFIG: LlmAiConfig = {
 
 export function loadLlmAiConfig(): LlmAiConfig {
   try {
-    const raw = localStorage.getItem(LLM_AI_STORAGE_KEY);
+    const raw = platformStorage.getItem(LLM_AI_STORAGE_KEY);
     if (!raw) return DEFAULT_LLM_AI_CONFIG;
     const parsed = JSON.parse(raw) as Partial<LlmAiConfig>;
     return {
@@ -43,7 +44,7 @@ export function loadLlmAiConfig(): LlmAiConfig {
 
 export function saveLlmAiConfig(cfg: LlmAiConfig): void {
   try {
-    localStorage.setItem(LLM_AI_STORAGE_KEY, JSON.stringify(cfg));
+    platformStorage.setItem(LLM_AI_STORAGE_KEY, JSON.stringify(cfg));
   } catch {
     // ignore storage errors
   }
@@ -160,6 +161,10 @@ export function usesCompletionTokensParam(model: string): boolean {
   return /^(o\d+|gpt-(?:[5-9]|\d{2,}))(-|$|\.)/.test(base);
 }
 
+interface ChatCompletionResponse {
+  choices?: Array<{ message?: { content?: string } }>;
+}
+
 /**
  * Sends a Chat Completions request with automatic compatibility handling for
  * both legacy (`max_tokens` + `temperature`) and newer (`max_completion_tokens`,
@@ -172,7 +177,7 @@ async function postChatCompletionWithCompat(
   messages: Array<{ role: 'system' | 'user'; content: string }>,
   opts: { legacyMaxTokens: number; completionMaxTokens: number; temperature: number },
   signal: AbortSignal
-): Promise<Response> {
+): Promise<ChatCompletionResponse> {
   let useCompletionTokens = usesCompletionTokensParam(model);
   let omitTemperature = useCompletionTokens;
 
@@ -192,44 +197,41 @@ async function postChatCompletionWithCompat(
     return JSON.stringify(body);
   };
 
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    signal,
-    body: makeBody(),
-  });
-
   // Up to 2 automatic retries for unknown-model providers that reject max_tokens or temperature
-  for (let attempt = 0; attempt < 2 && res.status === 400; attempt++) {
-    let errText = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const cloned = res.clone();
-      const errJson = (await cloned.json()) as { error?: { message?: string } };
-      errText = errJson.error?.message ?? '';
-    } catch {
-      break;
+      return await apiClient.requestExternalJson<ChatCompletionResponse>(endpoint, {
+        method: 'POST',
+        headers,
+        signal,
+        body: makeBody(),
+      });
+    } catch (err) {
+      if (attempt < 2 && err instanceof ExternalHttpError && err.status === 400) {
+        const errJson =
+          err.responseJson && typeof err.responseJson === 'object'
+            ? (err.responseJson as { error?: { message?: string } })
+            : null;
+        const errText = errJson?.error?.message ?? err.responseText ?? '';
+        const lower = errText.toLowerCase();
+        let changed = false;
+        if (lower.includes('max_completion_tokens') && !useCompletionTokens) {
+          useCompletionTokens = true;
+          changed = true;
+        }
+        if (lower.includes('temperature') && !omitTemperature) {
+          omitTemperature = true;
+          changed = true;
+        }
+        if (changed) {
+          continue;
+        }
+      }
+      throw err;
     }
-    const lower = errText.toLowerCase();
-    let changed = false;
-    if (lower.includes('max_completion_tokens') && !useCompletionTokens) {
-      useCompletionTokens = true;
-      changed = true;
-    }
-    if (lower.includes('temperature') && !omitTemperature) {
-      omitTemperature = true;
-      changed = true;
-    }
-    if (!changed) break;
-
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      signal,
-      body: makeBody(),
-    });
   }
 
-  return res;
+  throw new Error('Chat completion retry loop terminated unexpectedly');
 }
 
 /**
@@ -266,7 +268,7 @@ export async function requestLlmTacticalDecision(
       headers.Authorization = `Bearer ${config.apiKey.trim()}`;
     }
 
-    const res = await postChatCompletionWithCompat(
+    const data = await postChatCompletionWithCompat(
       endpoint,
       headers,
       config.model.trim(),
@@ -282,10 +284,6 @@ export async function requestLlmTacticalDecision(
       controller.signal
     );
 
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
     const rawText = data.choices?.[0]?.message?.content?.trim();
     if (!rawText) return null;
 
@@ -370,7 +368,7 @@ export async function testLlmConnection(
     if (config.apiKey.trim()) {
       headers.Authorization = `Bearer ${config.apiKey.trim()}`;
     }
-    const res = await postChatCompletionWithCompat(
+    const data = await postChatCompletionWithCompat(
       endpoint,
       headers,
       model,
@@ -383,23 +381,6 @@ export async function testLlmConnection(
       controller.signal
     );
     const latencyMs = Math.round(performance.now() - startedAt);
-    if (!res.ok) {
-      let detail = '';
-      try {
-        const errJson = (await res.json()) as { error?: { message?: string } };
-        detail = errJson.error?.message ? ` · ${errJson.error.message}` : '';
-      } catch {
-        // ignore parse error
-      }
-      return {
-        ok: false,
-        latencyMs,
-        message: `HTTP ${res.status} 请求失败${detail}`,
-      };
-    }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
     const reply = data.choices?.[0]?.message?.content?.trim() || '(空响应)';
     return {
       ok: true,
@@ -408,6 +389,18 @@ export async function testLlmConnection(
     };
   } catch (err) {
     const latencyMs = Math.round(performance.now() - startedAt);
+    if (err instanceof ExternalHttpError) {
+      const errJson =
+        err.responseJson && typeof err.responseJson === 'object'
+          ? (err.responseJson as { error?: { message?: string } })
+          : null;
+      const detail = errJson?.error?.message ? ` · ${errJson.error.message}` : '';
+      return {
+        ok: false,
+        latencyMs,
+        message: `HTTP ${err.status} 请求失败${detail}`,
+      };
+    }
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
       ok: false,

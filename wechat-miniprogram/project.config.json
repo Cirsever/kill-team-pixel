@@ -1,0 +1,25 @@
+{
+  "description": "Kill Team: Chibi Ops WeChat Mini-Program WebView Shell",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "urlCheck": true,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.5.0",
+  "appid": "wx0000000000000000",
+  "projectname": "kill-team-chibi-ops",
+  "condition": {}
+}

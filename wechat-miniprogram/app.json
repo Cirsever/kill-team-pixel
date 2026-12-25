@@ -1,0 +1,23 @@
+{
+  "pages": [
+    "pages/game/index"
+  ],
+  "window": {
+    "navigationStyle": "custom",
+    "backgroundColor": "#14181f",
+    "backgroundTextStyle": "light",
+    "navigationBarBackgroundColor": "#14181f",
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "杀戮小队：战棋对弈"
+  },
+  "networkTimeout": {
+    "request": 15000,
+    "connectSocket": 15000
+  },
+  "style": "v2",
+  "rendererOptions": {
+    "skyline": {
+      "defaultDisplayBlock": true
+    }
+  }
+}

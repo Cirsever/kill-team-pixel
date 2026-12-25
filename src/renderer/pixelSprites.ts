@@ -8,9 +8,21 @@ import {
   HD_FACTION_HERO_URLS,
   HD_OPERATIVE_SPRITE_URLS,
 } from '../assets/hdPixelSprites';
+import {
+  DEFAULT_SKIN_ID,
+  getTeamSkinById,
+  hexToRgb,
+  transformSkinPixelRgba,
+} from '../data/cosmetics';
+import {
+  canCreateRendererCanvas,
+  createRendererCanvas,
+  createRendererImage,
+} from './canvasFactory';
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
 const boardSpriteCache = new Map<string, OperativeBoardSpriteInfo>();
+const tintedDataUrlCache = new Map<string, string>();
 const hdImageCache = new Map<SpriteArchetype, HTMLImageElement>();
 
 export interface OperativeBoardSpriteInfo {
@@ -64,12 +76,13 @@ export function getOperativeRenderMetrics(tmpl: OperativeTemplate): {
 function getDecodedHdSpriteImage(
   archetype: SpriteArchetype
 ): HTMLImageElement | null {
-  if (typeof Image === 'undefined') return null;
   const url = HD_OPERATIVE_SPRITE_URLS[archetype];
   if (!url) return null;
   let img = hdImageCache.get(archetype);
   if (!img) {
-    img = new Image();
+    const created = createRendererImage();
+    if (!created) return null;
+    img = created;
     img.src = url;
     hdImageCache.set(archetype, img);
   }
@@ -80,7 +93,6 @@ export function preloadOperativeHdSprites(
   templates: OperativeTemplate[],
   onAnyLoaded: () => void
 ): () => void {
-  if (typeof Image === 'undefined') return () => {};
   let active = true;
   const cleanups: Array<() => void> = [];
   const seen = new Set<SpriteArchetype>();
@@ -92,7 +104,9 @@ export function preloadOperativeHdSprites(
     if (!url) continue;
     let img = hdImageCache.get(tmpl.sprite);
     if (!img) {
-      img = new Image();
+      const created = createRendererImage();
+      if (!created) return () => {};
+      img = created;
       img.src = url;
       hdImageCache.set(tmpl.sprite, img);
     }
@@ -100,14 +114,78 @@ export function preloadOperativeHdSprites(
       const handler = () => {
         if (active) onAnyLoaded();
       };
-      img.addEventListener('load', handler);
-      cleanups.push(() => img?.removeEventListener('load', handler));
+      if (typeof img.addEventListener === 'function') {
+        img.addEventListener('load', handler);
+        cleanups.push(() => img?.removeEventListener('load', handler));
+      } else {
+        const prevOnload = img.onload;
+        img.onload = (ev) => {
+          if (typeof prevOnload === 'function') prevOnload.call(img, ev);
+          handler();
+        };
+      }
     }
   }
   return () => {
     active = false;
     for (const c of cleanups) c();
   };
+}
+
+/**
+ * Luminance-preserving offscreen palette-swap baker adapted from LittleJS `tintImageData` (MIT).
+ * Keeps transparent background (a < 16), crisp black outlines (Y < 0.13), and bright white
+ * highlights (Y > 0.91) untouched while recoloring midtones once per cached sprite.
+ */
+export function bakeSkinTintedCanvas(
+  srcCanvas: HTMLCanvasElement,
+  skinId?: string
+): HTMLCanvasElement {
+  const skin = getTeamSkinById(skinId);
+  if (
+    skin.isDefault ||
+    skin.id === DEFAULT_SKIN_ID ||
+    (skin.tintStrength <= 0 && skin.hueShiftDeg === 0 && skin.satScale === 1)
+  ) {
+    return srcCanvas;
+  }
+
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  if (w <= 0 || h <= 0) return srcCanvas;
+
+  const sCtx = srcCanvas.getContext('2d');
+  if (!sCtx) return srcCanvas;
+
+  const outCanvas = createRendererCanvas(w, h);
+  const oCtx = outCanvas.getContext('2d');
+  if (!oCtx) return srcCanvas;
+
+  const imgData = sCtx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+  const tintRgb = hexToRgb(skin.tintHex);
+  const additiveRgb = skin.additiveHex ? hexToRgb(skin.additiveHex) : undefined;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3];
+    if (a < 16) continue;
+    const [nr, ng, nb, na] = transformSkinPixelRgba(
+      data[i],
+      data[i + 1],
+      data[i + 2],
+      a,
+      skin,
+      tintRgb,
+      additiveRgb
+    );
+    data[i] = nr;
+    data[i + 1] = ng;
+    data[i + 2] = nb;
+    data[i + 3] = na;
+  }
+
+  oCtx.putImageData(imgData, 0, 0);
+  return outCanvas;
 }
 
 function measureOpaqueBounds(
@@ -147,10 +225,12 @@ function measureOpaqueBounds(
 export function getOperativeBoardSprite(
   tmpl: OperativeTemplate,
   frame: 0 | 1 = 0,
-  renderScale = 3
+  renderScale = 3,
+  skinId?: string
 ): OperativeBoardSpriteInfo {
   const hdImg = getDecodedHdSpriteImage(tmpl.sprite);
-  const key = `${tmpl.templateId}_${hdImg ? 'hd' : 'proc'}_${frame}_s${renderScale}`;
+  const resolvedSkinId = skinId && skinId.trim() ? skinId : DEFAULT_SKIN_ID;
+  const key = `${tmpl.templateId}_${resolvedSkinId}_${hdImg ? 'hd' : 'proc'}_${frame}_s${renderScale}`;
   const cached = boardSpriteCache.get(key);
   if (cached) return cached;
 
@@ -160,9 +240,7 @@ export function getOperativeBoardSprite(
 
   if (hdImg) {
     isHd = true;
-    const rawC = document.createElement('canvas');
-    rawC.width = hdImg.naturalWidth;
-    rawC.height = hdImg.naturalHeight;
+    const rawC = createRendererCanvas(hdImg.naturalWidth, hdImg.naturalHeight);
     const rCtx = rawC.getContext('2d')!;
     rCtx.drawImage(hdImg, 0, 0);
     srcCanvas = rawC;
@@ -176,9 +254,10 @@ export function getOperativeBoardSprite(
   const drawHeight = Math.max(12, Math.round(bounds.h * scale));
 
   // Pre-bake directly at final 3x Retina pixel size for crispness & zero per-frame scaling cost
-  const out = document.createElement('canvas');
-  out.width = Math.max(1, Math.round(drawWidth * renderScale));
-  out.height = Math.max(1, Math.round(drawHeight * renderScale));
+  const out = createRendererCanvas(
+    Math.max(1, Math.round(drawWidth * renderScale)),
+    Math.max(1, Math.round(drawHeight * renderScale))
+  );
   const oCtx = out.getContext('2d')!;
   oCtx.imageSmoothingEnabled = isHd;
   if (isHd) {
@@ -197,8 +276,13 @@ export function getOperativeBoardSprite(
     out.height - Math.abs(bobShiftY)
   );
 
+  const finalCanvas =
+    resolvedSkinId !== DEFAULT_SKIN_ID
+      ? bakeSkinTintedCanvas(out, resolvedSkinId)
+      : out;
+
   const info: OperativeBoardSpriteInfo = {
-    canvas: out,
+    canvas: finalCanvas,
     drawWidth,
     drawHeight,
   };
@@ -240,9 +324,7 @@ function applyPixelOutline(
   const img = sCtx.getImageData(0, 0, w, h);
   const data = img.data;
 
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = w;
-  outCanvas.height = h;
+  const outCanvas = createRendererCanvas(w, h);
   const oCtx = outCanvas.getContext('2d')!;
 
   const isOpaque = (x: number, y: number) => {
@@ -273,9 +355,7 @@ function applyPixelOutline(
 
   // Optional crisp cream/white tabletop cutout sticker border (like reference image.png!)
   if (outerStickerColor) {
-    const finalCanvas = document.createElement('canvas');
-    finalCanvas.width = w;
-    finalCanvas.height = h;
+    const finalCanvas = createRendererCanvas(w, h);
     const fCtx = finalCanvas.getContext('2d')!;
     fCtx.fillStyle = outerStickerColor;
     for (let y = 0; y < h; y++) {
@@ -315,9 +395,7 @@ export function getOperativePixelCanvas(
 
   if (hdImg) {
     const BOX = 160;
-    const hdCanvas = document.createElement('canvas');
-    hdCanvas.width = BOX;
-    hdCanvas.height = BOX;
+    const hdCanvas = createRendererCanvas(BOX, BOX);
     const hCtx = hdCanvas.getContext('2d')!;
     hCtx.imageSmoothingEnabled = true;
     hCtx.imageSmoothingQuality = 'high';
@@ -336,9 +414,7 @@ export function getOperativePixelCanvas(
 
   const W = 32;
   const H = 32;
-  const raw = document.createElement('canvas');
-  raw.width = W;
-  raw.height = H;
+  const raw = createRendererCanvas(W, H);
   const ctx = raw.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
@@ -823,16 +899,45 @@ export function getOperativePixelCanvas(
 
 export function getOperativeDataUrl(
   tmpl: OperativeTemplate,
-  withStickerBorder = true
+  withStickerBorder = true,
+  skinId?: string
 ): string {
+  const resolvedSkinId = skinId && skinId.trim() ? skinId : DEFAULT_SKIN_ID;
+  const isDefaultSkin = resolvedSkinId === DEFAULT_SKIN_ID;
   const hdUrl = HD_OPERATIVE_SPRITE_URLS[tmpl.sprite];
-  if (hdUrl) {
-    // Also trigger background Image decode so canvas battles have it ready immediately
-    getDecodedHdSpriteImage(tmpl.sprite);
-    return hdUrl;
+
+  if (isDefaultSkin) {
+    if (hdUrl) {
+      // Also trigger background Image decode so canvas battles have it ready immediately
+      getDecodedHdSpriteImage(tmpl.sprite);
+      return hdUrl;
+    }
+    const c = getOperativePixelCanvas(tmpl, withStickerBorder, 0);
+    return c.toDataURL();
   }
-  const c = getOperativePixelCanvas(tmpl, withStickerBorder, 0);
-  return c.toDataURL();
+
+  const hdImg = getDecodedHdSpriteImage(tmpl.sprite);
+  const cacheKey = `${tmpl.templateId}_${resolvedSkinId}_${
+    withStickerBorder ? 'stk' : 'raw'
+  }_${hdImg ? 'hd' : 'proc'}`;
+  const cached = tintedDataUrlCache.get(cacheKey);
+  if (cached) return cached;
+
+  if (!canCreateRendererCanvas()) {
+    return hdUrl || '';
+  }
+
+  const baseCanvas = getOperativePixelCanvas(tmpl, withStickerBorder, 0, !hdImg);
+  const tinted = bakeSkinTintedCanvas(baseCanvas, resolvedSkinId);
+  const url = typeof tinted.toDataURL === 'function' ? tinted.toDataURL() : hdUrl || '';
+  if (url) {
+    tintedDataUrlCache.set(cacheKey, url);
+  }
+  return url;
+}
+
+export function getSpriteArchetypeDataUrl(archetype: SpriteArchetype): string {
+  return HD_OPERATIVE_SPRITE_URLS[archetype] || '';
 }
 
 export function getFactionHeroDataUrl(

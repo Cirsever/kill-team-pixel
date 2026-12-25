@@ -102,12 +102,78 @@ import {
   ENDGAME_PUZZLES,
   QUICK_CHAT_PHRASES,
   getRankInfoFromElo,
-  loadCommanderProfile,
   pickAiReplyPhrase,
-  recordMatchOutcomeToProfile,
 } from './data/matchmaking';
+import {
+  COMMANDER_ACCOUNT_STORAGE_KEY,
+  LEGACY_PROFILE_STORAGE_KEY,
+  buildMatchCosmeticsFromProfile,
+  createDefaultCommanderAccount,
+  ensureDailyReset,
+  getCommanderLevelTitle,
+  getXpRequiredForNextLevel,
+  mergeAccountProfiles,
+  migrateLegacyProfileV1,
+  normalizeCommanderAccount,
+  settleActivityRewards,
+  type ActivitySettlementResult,
+  type CommanderAccountProfile,
+  type LegacyCommanderProfileV1,
+} from './data/commanderProgression';
+import {
+  BOOTCAMP_STAGES,
+  applyBootcampVictoryIfComplete,
+  buildBootcampStageState,
+  getBootcampStageById,
+} from './data/bootcamp';
+import { getPedestalStyleById } from './data/cosmetics';
+import {
+  apiClient,
+  platformAudio,
+  platformAuth,
+  platformStorage,
+  platformViewport,
+} from './platform';
 import { getOperativeDataUrl } from './renderer/pixelSprites';
 import './index.css';
+
+function loadInitialCommanderAccount(): CommanderAccountProfile {
+  const storedV2 = platformStorage.getJson<unknown>(
+    COMMANDER_ACCOUNT_STORAGE_KEY,
+    null
+  );
+  if (storedV2 && typeof storedV2 === 'object') {
+    return ensureDailyReset(normalizeCommanderAccount(storedV2));
+  }
+  const legacy = platformStorage.getJson<LegacyCommanderProfileV1 | null>(
+    LEGACY_PROFILE_STORAGE_KEY,
+    null
+  );
+  if (legacy && typeof legacy === 'object') {
+    return ensureDailyReset(migrateLegacyProfileV1(legacy));
+  }
+  return createDefaultCommanderAccount();
+}
+
+function persistCommanderAccountToStorage(profile: CommanderAccountProfile): void {
+  platformStorage.setJson(COMMANDER_ACCOUNT_STORAGE_KEY, profile);
+  platformStorage.setJson(LEGACY_PROFILE_STORAGE_KEY, {
+    elo: profile.stats.elo,
+    wins: profile.stats.wins,
+    losses: profile.stats.losses,
+    draws: profile.stats.draws,
+    winStreak: profile.stats.winStreak,
+    bestStreak: profile.stats.bestStreak,
+    clearedPuzzles: profile.clearedPuzzles,
+  });
+}
+
+function withBootcampCheck(state: GameState): GameState {
+  if (state.bootcampStageId && state.screen === 'battle') {
+    return applyBootcampVictoryIfComplete(state);
+  }
+  return state;
+}
 
 export function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
@@ -124,6 +190,12 @@ export function App() {
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
 
+  // Commander Account v2 Profile & Reward Settlement State
+  const [accountProfile, setAccountProfile] = useState<CommanderAccountProfile>(
+    () => loadInitialCommanderAccount()
+  );
+  const latestAccountRef = useRef<CommanderAccountProfile>(accountProfile);
+
   // Chess / Go Competitive Match State: Undo Stack, 3-Stage Byo-yomi Clock, Quick Chat, Puzzle Hint & ELO Settlement
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [undosRemaining, setUndosRemaining] = useState<number>(2);
@@ -137,6 +209,10 @@ export function App() {
     title: string;
     badgeIcon: string;
   } | null>(null);
+  const [rewardSummary, setRewardSummary] = useState<{
+    beforeLevel: number;
+    result: ActivitySettlementResult;
+  } | null>(null);
 
   const lastPushedVersionRef = useRef<number>(0);
   const recordedGameOverRef = useRef<boolean>(false);
@@ -145,6 +221,124 @@ export function App() {
   useEffect(() => {
     latestGameStateRef.current = gameState;
   }, [gameState]);
+
+  useEffect(() => {
+    latestAccountRef.current = accountProfile;
+  }, [accountProfile]);
+
+  const handleAccountProfileChange = useCallback(
+    (next: CommanderAccountProfile) => {
+      const normalized = ensureDailyReset(normalizeCommanderAccount(next));
+      latestAccountRef.current = normalized;
+      persistCommanderAccountToStorage(normalized);
+      setAccountProfile(normalized);
+    },
+    []
+  );
+
+  // Bootstrap platform safe-area CSS vars, WebAudio gesture unlock, and WeChat/Web auth session on mount
+  useEffect(() => {
+    platformViewport.installSafeAreaCssVars();
+    platformAudio.unlockOnFirstGesture();
+
+    let cancelled = false;
+    void (async () => {
+      const session = await platformAuth.bootstrapFromUrlOrWx(
+        latestAccountRef.current
+      );
+      if (cancelled) return;
+
+      let merged = latestAccountRef.current;
+      let changed = false;
+
+      if (
+        session.authMode !== 'guest' &&
+        (merged.uid !== session.uid ||
+          merged.authMode !== session.authMode ||
+          (session.accountHandle &&
+            merged.accountHandle !== session.accountHandle))
+      ) {
+        merged = {
+          ...merged,
+          uid: session.uid,
+          authMode: session.authMode,
+          accountHandle: session.accountHandle ?? merged.accountHandle,
+          nickname: session.nickname || merged.nickname,
+        };
+        changed = true;
+      }
+
+      if (session.authMode !== 'guest') {
+        const cloudRes =
+          await platformAuth.fetchCloudProfile<CommanderAccountProfile>(
+            session.uid
+          );
+        if (cancelled) return;
+        if (cloudRes.ok && cloudRes.data) {
+          const normalizedRemote = normalizeCommanderAccount(cloudRes.data);
+          merged = ensureDailyReset(
+            mergeAccountProfiles(merged, normalizedRemote)
+          );
+          changed = true;
+        }
+      }
+
+      if (changed && !cancelled) {
+        latestAccountRef.current = merged;
+        persistCommanderAccountToStorage(merged);
+        setAccountProfile(merged);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleStartBattle = useCallback((initialState: GameState) => {
+    const profile = latestAccountRef.current;
+    const cosmetics =
+      initialState.cosmetics ??
+      buildMatchCosmeticsFromProfile(
+        profile,
+        initialState.player.roster.factionId
+      );
+
+    let tutorial = initialState.tutorial;
+    if (initialState.bootcampStageId) {
+      tutorial = {
+        active: true,
+        step: 1,
+        completedSteps: [],
+      };
+    } else if (
+      profile.tutorialSkippedByVeteran ||
+      platformStorage.getItem('kt_tutorial_dismissed') === '1'
+    ) {
+      tutorial = {
+        active: false,
+        step: initialState.tutorial?.step ?? 4,
+        completedSteps: initialState.tutorial?.completedSteps ?? [1, 2, 3],
+      };
+    }
+
+    const prepared: GameState = {
+      ...initialState,
+      cosmetics,
+      tutorial,
+    };
+
+    lastPushedVersionRef.current = prepared.stateVersion;
+    recordedGameOverRef.current = false;
+    setUndoStack([]);
+    setUndosRemaining(prepared.isRankedMatch ? 2 : 99);
+    setEloDeltaSummary(null);
+    setRewardSummary(null);
+    setShowQuickChat(false);
+    setShowPuzzleHint(false);
+    setMinimizeGameOverModal(false);
+    setGameState(prepared);
+  }, []);
 
   const pushUndoSnapshot = useCallback((snapshot: GameState | null) => {
     if (!snapshot || snapshot.mode === 'online_pvp' || snapshot.screen !== 'battle') {
@@ -325,19 +519,22 @@ export function App() {
     [clockReserveSec, clockBlitzSec]
   );
 
-  // Record Commander ELO / Puzzle Clear exactly once when entering Game Over
+  // Record Commander Account Rewards, ELO, Level/XP, Daily Chests & Cloud Sync once on Game Over
   useEffect(() => {
     if (!gameState || gameState.screen !== 'gameover') {
       return;
     }
     if (recordedGameOverRef.current) return;
-    recordedGameOverRef.current = true;
 
-    if (gameState.mode === 'pve' && (gameState.isRankedMatch || gameState.puzzleMeta)) {
-      const before = loadCommanderProfile();
-      const pVp = getTotalVp(gameState.player);
-      const eVp = getTotalVp(gameState.enemy);
-      const reason = gameState.gameOverReason;
+    const snapshot = gameState;
+    const tid = globalThis.setTimeout(() => {
+      if (recordedGameOverRef.current) return;
+      recordedGameOverRef.current = true;
+
+      const beforeAccount = ensureDailyReset(latestAccountRef.current);
+      const pVp = getTotalVp(snapshot.player);
+      const eVp = getTotalVp(snapshot.enemy);
+      const reason = snapshot.gameOverReason;
       const outcome: 'win' | 'loss' | 'draw' =
         reason === 'puzzle_solved' || reason === 'resign_enemy'
           ? 'win'
@@ -351,21 +548,58 @@ export function App() {
           ? 'loss'
           : 'draw';
 
-      const { updated, eloDelta } = recordMatchOutcomeToProfile(
+      const enemyKills = snapshot.operatives.filter(
+        (o) => o.side === 'enemy' && o.hp <= 0
+      ).length;
+
+      const kind = snapshot.bootcampStageId
+        ? 'bootcamp'
+        : snapshot.puzzleMeta
+        ? 'puzzle'
+        : 'match';
+
+      const settlement = settleActivityRewards(beforeAccount, {
+        kind,
         outcome,
-        gameState.aiDifficulty,
-        gameState.puzzleMeta?.id
-      );
-      const nextRank = getRankInfoFromElo(updated.elo);
-      setEloDeltaSummary({
-        beforeElo: before.elo,
-        afterElo: updated.elo,
-        delta: eloDelta,
-        danLabel: nextRank.danLabel,
-        title: nextRank.title,
-        badgeIcon: nextRank.badgeIcon,
+        mode: snapshot.mode,
+        aiDifficulty: snapshot.aiDifficulty,
+        isRankedMatch: snapshot.isRankedMatch,
+        turningPoint: snapshot.turningPoint,
+        playerVp: pVp,
+        enemyKills,
+        gameOverReason: reason,
+        puzzleId: snapshot.puzzleMeta?.id,
+        bootcampStageId: snapshot.bootcampStageId,
       });
-    }
+
+      const nextAccount = settlement.profile;
+      latestAccountRef.current = nextAccount;
+      persistCommanderAccountToStorage(nextAccount);
+      setAccountProfile(nextAccount);
+      setRewardSummary({
+        beforeLevel: beforeAccount.level,
+        result: settlement,
+      });
+
+      const shouldShowElo =
+        (kind === 'match' && snapshot.mode !== 'pvp' && snapshot.isRankedMatch) ||
+        (kind === 'puzzle' && settlement.eloDelta !== 0);
+      if (shouldShowElo) {
+        const nextRank = getRankInfoFromElo(nextAccount.stats.elo);
+        setEloDeltaSummary({
+          beforeElo: beforeAccount.stats.elo,
+          afterElo: nextAccount.stats.elo,
+          delta: settlement.eloDelta,
+          danLabel: nextRank.danLabel,
+          title: nextRank.title,
+          badgeIcon: nextRank.badgeIcon,
+        });
+      }
+
+      void platformAuth.syncProfileToCloud(nextAccount).catch(() => {});
+    }, 0);
+
+    return () => globalThis.clearTimeout(tid);
   }, [gameState]);
 
   // Sync Online Room PVP State (Push local updates when stateVersion increments)
@@ -376,16 +610,12 @@ export function App() {
     }
     if (st.stateVersion > lastPushedVersionRef.current) {
       lastPushedVersionRef.current = st.stateVersion;
-      fetch(`/api/rooms/${st.roomCode}/state`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          gameState: {
-            ...st,
-            onlineRole: undefined,
-          },
-        }),
-      }).catch(() => {});
+      void apiClient
+        .pushRoomState(st.roomCode, {
+          ...st,
+          onlineRole: undefined,
+        } as unknown as Record<string, unknown>)
+        .catch(() => {});
     }
   }, [gameState?.mode, gameState?.roomCode, gameState?.stateVersion]);
 
@@ -396,11 +626,12 @@ export function App() {
     if (onlineMode !== 'online_pvp' || !onlineRoomCode) {
       return;
     }
-    const pollId = setInterval(async () => {
+    const pollId = globalThis.setInterval(async () => {
       try {
-        const res = await fetch(`/api/rooms/${onlineRoomCode}`);
-        const data = await res.json();
-        const remote = data?.room?.gameState as GameState | undefined;
+        const res = await apiClient.getRoom(onlineRoomCode);
+        const remote = res.ok
+          ? (res.data?.room?.gameState as GameState | undefined)
+          : undefined;
         if (remote && remote.stateVersion > lastPushedVersionRef.current) {
           lastPushedVersionRef.current = remote.stateVersion;
           setGameState((prev) =>
@@ -419,7 +650,7 @@ export function App() {
       }
     }, 850);
 
-    return () => clearInterval(pollId);
+    return () => globalThis.clearInterval(pollId);
   }, [onlineMode, onlineRoomCode]);
 
   // Automatic PVE AI Turn Execution when activeTurnSide === 'enemy' in Firefight
@@ -438,7 +669,7 @@ export function App() {
     }
 
     let cancelled = false;
-    const timer = setTimeout(async () => {
+    const timer = globalThis.setTimeout(async () => {
       if (cancelled) return;
       let llmNote: string | null = null;
       let llmMaterialiseUid: string | null = null;
@@ -468,7 +699,7 @@ export function App() {
         if (llmMaterialiseUid) {
           working = materialiseReserveOperative(working, llmMaterialiseUid);
         }
-        const next = executeSingleAiActivation(working, true);
+        const next = withBootcampCheck(executeSingleAiActivation(working, true));
         if (llmNote) {
           return {
             ...next,
@@ -488,7 +719,7 @@ export function App() {
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      globalThis.clearTimeout(timer);
     };
   }, [gameState, llmConfig]);
 
@@ -513,31 +744,40 @@ export function App() {
       (o) => o.uid === gameState.selectedOperativeId
     );
     if (aliveP === 0 || aliveE === 0) {
-      setGameState((prev) =>
-        prev && prev.screen === 'battle' ? finalizeBattle(prev) : prev
-      );
-    } else if (sel && sel.hp <= 0) {
-      setGameState((prev) =>
-        prev && prev.screen === 'battle'
-          ? resolvePostActionLifecycle(prev, sel.uid)
-          : prev
-      );
+      const tid = globalThis.setTimeout(() => {
+        setGameState((prev) =>
+          prev && prev.screen === 'battle'
+            ? prev.bootcampStageId
+              ? applyBootcampVictoryIfComplete(prev)
+              : finalizeBattle(prev)
+            : prev
+        );
+      }, 0);
+      return () => globalThis.clearTimeout(tid);
+    }
+    if (sel && sel.hp <= 0) {
+      const deadSelUid = sel.uid;
+      const tid = globalThis.setTimeout(() => {
+        setGameState((prev) =>
+          prev && prev.screen === 'battle'
+            ? withBootcampCheck(resolvePostActionLifecycle(prev, deadSelUid))
+            : prev
+        );
+      }, 0);
+      return () => globalThis.clearTimeout(tid);
     }
   }, [gameState]);
 
   // Advance tutorial step helper
   const markTutorialStep = (st: GameState, stepDone: number): GameState => {
+    if (st.bootcampStageId) return st;
     if (!st.tutorial?.active) return st;
     if (st.tutorial.completedSteps.includes(stepDone)) return st;
     const completed = [...st.tutorial.completedSteps, stepDone];
     const nextStep = Math.min(4, Math.max(st.tutorial.step, stepDone + 1));
     const finishedAll = completed.length >= 3;
     if (finishedAll) {
-      try {
-        localStorage.setItem('kt_tutorial_dismissed', '1');
-      } catch {
-        // ignore
-      }
+      platformStorage.setItem('kt_tutorial_dismissed', '1');
     }
     return {
       ...st,
@@ -762,7 +1002,7 @@ export function App() {
       };
 
       nextState = checkTriggersAfterMoveOrDoor(nextState, op.uid);
-      return resolvePostActionLifecycle(nextState, op.uid);
+      return withBootcampCheck(resolvePostActionLifecycle(nextState, op.uid));
     });
   };
 
@@ -1369,10 +1609,12 @@ export function App() {
         };
       }
 
-      return resolvePostActionLifecycle(
-        { ...cur, pendingShootingQueue: [] },
-        attacker.uid,
-        seq.resumeAiActorId
+      return withBootcampCheck(
+        resolvePostActionLifecycle(
+          { ...cur, pendingShootingQueue: [] },
+          attacker.uid,
+          seq.resumeAiActorId
+        )
       );
     });
   };
@@ -1692,7 +1934,9 @@ export function App() {
         };
       }
 
-      return resolvePostActionLifecycle(cur, attacker.uid, duel.resumeAiActorId);
+      return withBootcampCheck(
+        resolvePostActionLifecycle(cur, attacker.uid, duel.resumeAiActorId)
+      );
     });
   };
 
@@ -1937,7 +2181,7 @@ export function App() {
           performUniqueActionImmediate(prev, opId, prev.selectedUniqueActionId, x, y, targetUid),
           2
         );
-        return resolvePostActionLifecycle(next, opId);
+        return withBootcampCheck(resolvePostActionLifecycle(next, opId));
       });
     },
     [pushUndoSnapshot]
@@ -1960,7 +2204,7 @@ export function App() {
       setGameState((prev) => {
         if (!prev) return prev;
         const next = markTutorialStep(performEquipmentAction(prev, opId, eqId, x, y), 2);
-        return resolvePostActionLifecycle(next, opId);
+        return withBootcampCheck(resolvePostActionLifecycle(next, opId));
       });
     },
     [pushUndoSnapshot]
@@ -2021,27 +2265,28 @@ export function App() {
     pushUndoSnapshot(st);
     sfx.playMove();
     setGameState((p) =>
-      p ? resolvePostActionLifecycle(switchOperativeBuildingFloor(p, opId), opId) : p
+      p
+        ? withBootcampCheck(
+            resolvePostActionLifecycle(switchOperativeBuildingFloor(p, opId), opId)
+          )
+        : p
     );
   }, [pushUndoSnapshot]);
 
   if (!gameState || gameState.screen === 'setup') {
     return (
       <SetupScreen
-        onStartBattleState={(st) => {
-          lastPushedVersionRef.current = st.stateVersion;
-          recordedGameOverRef.current = false;
-          setUndoStack([]);
-          setUndosRemaining(st.isRankedMatch ? 2 : 99);
-          setEloDeltaSummary(null);
-          setShowQuickChat(false);
-          setShowPuzzleHint(false);
-          setMinimizeGameOverModal(false);
-          setGameState(st);
-        }}
+        onStartBattleState={handleStartBattle}
+        accountProfile={accountProfile}
+        onAccountProfileChange={handleAccountProfileChange}
       />
     );
   }
+
+  const getSkinIdForSide = (side: TeamSide): string | undefined =>
+    side === 'player'
+      ? gameState.cosmetics?.playerSkinId
+      : gameState.cosmetics?.enemySkinId;
 
   // ==================== BATTLE & GAMEOVER SCREEN ====================
   const activeOp =
@@ -2328,14 +2573,10 @@ export function App() {
                 setGameState((p) => {
                   if (!p) return p;
                   const turnOn = !p.tutorial?.active;
-                  try {
-                    if (turnOn) {
-                      window.localStorage.removeItem('kt_tutorial_dismissed');
-                    } else {
-                      window.localStorage.setItem('kt_tutorial_dismissed', '1');
-                    }
-                  } catch {
-                    // ignore storage errors
+                  if (turnOn) {
+                    platformStorage.removeItem('kt_tutorial_dismissed');
+                  } else {
+                    platformStorage.setItem('kt_tutorial_dismissed', '1');
                   }
                   return {
                     ...p,
@@ -2646,7 +2887,7 @@ export function App() {
                 sfx.playClick();
                 setGameState((p) => {
                   if (!p) return p;
-                  if (p.puzzleMeta) {
+                  if (p.puzzleMeta || p.bootcampStageId) {
                     return finalizeBattle(p, 'puzzle_failed');
                   }
                   const resignOutcome =
@@ -2773,10 +3014,7 @@ export function App() {
                   );
                   if (def) {
                     const fresh = def.buildState();
-                    recordedGameOverRef.current = false;
-                    setUndoStack([]);
-                    setEloDeltaSummary(null);
-                    setGameState({
+                    handleStartBattle({
                       ...fresh,
                       clockConfig: {
                         enabled: false,
@@ -3168,7 +3406,11 @@ export function App() {
                     }}
                   >
                     <img
-                      src={getOperativeDataUrl(op.template, true)}
+                      src={getOperativeDataUrl(
+                        op.template,
+                        true,
+                        getSkinIdForSide(op.side)
+                      )}
                       alt={op.template.shortName}
                       className="kt-pixel-img mini-unit-avatar"
                     />
@@ -3330,7 +3572,11 @@ export function App() {
                     }}
                   >
                     <img
-                      src={getOperativeDataUrl(op.template, true)}
+                      src={getOperativeDataUrl(
+                        op.template,
+                        true,
+                        getSkinIdForSide(op.side)
+                      )}
                       alt={op.template.shortName}
                       className="kt-pixel-img mini-unit-avatar"
                     />
@@ -3463,7 +3709,7 @@ export function App() {
           <div className="side-panel-card-summary wargear-side-box">
             <div className="side-panel-head-flex">
               <span className="side-panel-title" style={{ marginBottom: 0 }}>
-                🎒 小队装备与诡雷速览
+                🎒 小队装备速览
               </span>
               <button
                 type="button"
@@ -3788,15 +4034,17 @@ export function App() {
                           sfx.playExplosion();
                           setGameState((p) =>
                             p
-                              ? resolvePostActionLifecycle(
-                                  performUniqueActionImmediate(
-                                    p,
-                                    activeOp.uid,
-                                    ua.id,
-                                    activeOp.x,
-                                    activeOp.y
-                                  ),
-                                  activeOp.uid
+                              ? withBootcampCheck(
+                                  resolvePostActionLifecycle(
+                                    performUniqueActionImmediate(
+                                      p,
+                                      activeOp.uid,
+                                      ua.id,
+                                      activeOp.x,
+                                      activeOp.y
+                                    ),
+                                    activeOp.uid
+                                  )
                                 )
                               : p
                           );
@@ -3853,15 +4101,17 @@ export function App() {
                             sfx.playStormOrBuff();
                             setGameState((p) =>
                               p
-                                ? resolvePostActionLifecycle(
-                                    performEquipmentAction(
-                                      p,
-                                      activeOp.uid,
-                                      'eq_med_stimms',
-                                      activeOp.x,
-                                      activeOp.y
-                                    ),
-                                    activeOp.uid
+                                ? withBootcampCheck(
+                                    resolvePostActionLifecycle(
+                                      performEquipmentAction(
+                                        p,
+                                        activeOp.uid,
+                                        'eq_med_stimms',
+                                        activeOp.x,
+                                        activeOp.y
+                                      ),
+                                      activeOp.uid
+                                    )
                                   )
                                 : p
                             );
@@ -3903,13 +4153,15 @@ export function App() {
                       setShowInteractTray(false);
                       setGameState((p) =>
                         p
-                          ? resolvePostActionLifecycle(
-                              performObjectiveMissionAction(
-                                p,
-                                activeOp.uid,
-                                nearbyControllableObj.id
-                              ),
-                              activeOp.uid
+                          ? withBootcampCheck(
+                              resolvePostActionLifecycle(
+                                performObjectiveMissionAction(
+                                  p,
+                                  activeOp.uid,
+                                  nearbyControllableObj.id
+                                ),
+                                activeOp.uid
+                              )
                             )
                           : p
                       );
@@ -3937,9 +4189,11 @@ export function App() {
                       setShowInteractTray(false);
                       setGameState((p) =>
                         p
-                          ? resolvePostActionLifecycle(
-                              toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id),
-                              activeOp.uid
+                          ? withBootcampCheck(
+                              resolvePostActionLifecycle(
+                                toggleHatchwayDoor(p, activeOp.uid, nearbyDoor.id),
+                                activeOp.uid
+                              )
                             )
                           : p
                       );
@@ -4064,7 +4318,11 @@ export function App() {
                 }
               >
                 <img
-                  src={getOperativeDataUrl(activeOp.template, true)}
+                  src={getOperativeDataUrl(
+                    activeOp.template,
+                    true,
+                    getSkinIdForSide(activeOp.side)
+                  )}
                   alt={activeOp.template.shortName}
                   className="kt-pixel-img hud-avatar-img"
                 />
@@ -4171,7 +4429,11 @@ export function App() {
                   }}
                 >
                   <img
-                    src={getOperativeDataUrl(op.template, true)}
+                    src={getOperativeDataUrl(
+                      op.template,
+                      true,
+                      getSkinIdForSide(op.side)
+                    )}
                     alt={op.template.shortName}
                     className="kt-pixel-img"
                   />
@@ -4531,10 +4793,12 @@ export function App() {
               if (activeOp) {
                 setGameState((p) => {
                   if (!p) return p;
-                  return advanceTurnAfterActivation(
-                    p,
-                    activeOp.uid,
-                    p.isCounteractWindow
+                  return withBootcampCheck(
+                    advanceTurnAfterActivation(
+                      p,
+                      activeOp.uid,
+                      p.isCounteractWindow
+                    )
                   );
                 });
               }
@@ -4749,7 +5013,13 @@ export function App() {
 
             <div className="gameover-reason-banner">
               <div className="gameover-reason-tag">
-                {gameState.gameOverReason === 'puzzle_solved'
+                {gameState.bootcampStageId &&
+                gameState.gameOverReason === 'puzzle_solved'
+                  ? '🎓 终局触发原因：新兵训练营实战科目全部达成！'
+                  : gameState.bootcampStageId &&
+                    gameState.gameOverReason === 'puzzle_failed'
+                  ? '⚠️ 终局触发原因：训练营特工阵亡或提前结束训练'
+                  : gameState.gameOverReason === 'puzzle_solved'
                   ? '🧩 终局触发原因：达成实战残局一击破局目标！'
                   : gameState.gameOverReason === 'puzzle_failed'
                   ? '⚠️ 终局触发原因：残局关键特工阵亡或主动重开'
@@ -4771,6 +5041,79 @@ export function App() {
                 {gameState.gameOverSummary}
               </p>
             </div>
+
+            {rewardSummary && (() => {
+              const res = rewardSummary.result;
+              const nextProfile = res.profile;
+              const xpNeeded = getXpRequiredForNextLevel(nextProfile.level);
+              const xpPct = Math.min(
+                100,
+                Math.round((nextProfile.xp / Math.max(1, xpNeeded)) * 100)
+              );
+              return (
+                <div className="gameover-reward-banner">
+                  <div className="grb-header">
+                    <span className="grb-title">🎖️ 指挥官战备结算</span>
+                    <span className="grb-level-pill">
+                      Lv.{nextProfile.level} ·{' '}
+                      {getCommanderLevelTitle(nextProfile.level)} (
+                      {nextProfile.xp}/{xpNeeded} XP)
+                    </span>
+                  </div>
+
+                  <div className="grb-pills-row">
+                    <span className="grb-stat-chip gold">
+                      获得军功 🪙 +{res.totalGoldGained}
+                    </span>
+                    <span className="grb-stat-chip xp">
+                      经验 +{res.xpGained} XP
+                    </span>
+                    <span className="grb-stat-chip">
+                      当前余额 🪙 {nextProfile.gold}
+                    </span>
+                  </div>
+
+                  <div className="grb-xp-track">
+                    <div
+                      className="grb-xp-fill"
+                      style={{ width: `${xpPct}%` }}
+                    />
+                  </div>
+
+                  {res.levelsGained > 0 && (
+                    <div className="grb-highlight-callout levelup">
+                      🌟 指挥官等级提升！Lv.{rewardSummary.beforeLevel} → Lv.
+                      {res.newLevel}（{getCommanderLevelTitle(res.newLevel)}），
+                      额外获得升级里程碑军功 🪙 +{res.levelUpGold}！
+                    </div>
+                  )}
+
+                  {res.unlockedCosmeticIds.length > 0 && (
+                    <div className="grb-highlight-callout unlock">
+                      🏅 首通解锁专属底座：
+                      {res.unlockedCosmeticIds
+                        .map((cid) => `【${getPedestalStyleById(cid).name}】`)
+                        .join('、')}
+                      ！前往大厅【涂装工坊】即可免费穿戴。
+                    </div>
+                  )}
+
+                  {res.newlyClaimableChestTiers.length > 0 && (
+                    <div className="grb-highlight-callout chest">
+                      🎁 每日三胜战备箱已解锁第{' '}
+                      {res.newlyClaimableChestTiers.join(' / ')} 档（今日累计{' '}
+                      {nextProfile.dailyWinCount} 胜），返回大厅即可一键开箱！
+                    </div>
+                  )}
+
+                  {res.antiFarmTriggered && (
+                    <div className="grb-highlight-callout warn">
+                      ⚠️ 第 1 轮 0 VP 零击杀秒投触发防刷保护：本次无军功金币与经验奖励。
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {eloDeltaSummary && (
               <div
@@ -4798,8 +5141,11 @@ export function App() {
             )}
 
             <h2 className="gameover-headline">
-              {gameState.gameOverReason === 'puzzle_solved' ||
-              gameState.gameOverReason === 'resign_enemy'
+              {gameState.bootcampStageId &&
+              gameState.gameOverReason === 'puzzle_solved'
+                ? '🎓 训练营通关 —— 战术科目圆满达成！'
+                : gameState.gameOverReason === 'puzzle_solved' ||
+                  gameState.gameOverReason === 'resign_enemy'
                 ? '🏆 妙手破局 —— 蓝方杀戮小队获胜！'
                 : gameState.gameOverReason === 'puzzle_failed' ||
                   gameState.gameOverReason === 'resign_player'
@@ -4831,7 +5177,11 @@ export function App() {
               return (
                 <div className="gameover-mvp-card">
                   <img
-                    src={getOperativeDataUrl(mvp.template, true)}
+                    src={getOperativeDataUrl(
+                      mvp.template,
+                      true,
+                      getSkinIdForSide(mvp.side)
+                    )}
                     alt={mvp.template.name}
                     className="kt-pixel-img mvp-avatar-img"
                   />
@@ -4909,10 +5259,10 @@ export function App() {
             </div>
 
             <div className="kt-coach-note" style={{ marginBottom: 14 }}>
-              🎓 <strong>对弈收官规则说明：</strong>标准对局在<strong>完成第 4 转折点</strong>、<strong>任意一方全员阵亡</strong>或<strong>主动议和/认输</strong>时收官；排位对弈与残局闯关会自动记录至指挥官棋力档案！
+              🎓 <strong>对弈收官规则说明：</strong>标准对局在<strong>完成第 4 转折点</strong>、<strong>任意一方全员阵亡</strong>或<strong>主动议和/认输</strong>时收官；军功金币、指挥官经验、残局与训练营首通均会自动同步至你的指挥官档案！
             </div>
 
-            <div className="stage-btn-pair">
+            <div className="stage-btn-pair gameover-footer-actions">
               <button
                 id="gameover-inspect-board-btn"
                 type="button"
@@ -4921,6 +5271,51 @@ export function App() {
               >
                 🗺️ 复盘终局棋盘
               </button>
+
+              {gameState.bootcampStageId && (() => {
+                const curStage = getBootcampStageById(gameState.bootcampStageId);
+                const nextStage = curStage
+                  ? BOOTCAMP_STAGES.find(
+                      (s) => s.orderIndex === curStage.orderIndex + 1
+                    )
+                  : undefined;
+                if (
+                  gameState.gameOverReason === 'puzzle_solved' &&
+                  nextStage
+                ) {
+                  return (
+                    <button
+                      id="gameover-next-bootcamp-btn"
+                      type="button"
+                      className="ploy-cast-btn"
+                      onClick={() => {
+                        sfx.playStormOrBuff();
+                        const nextRaw = buildBootcampStageState(nextStage.id);
+                        handleStartBattle(nextRaw);
+                      }}
+                    >
+                      ➡️ 下一关训练营 ({nextStage.orderIndex}/3)
+                    </button>
+                  );
+                }
+                if (curStage) {
+                  return (
+                    <button
+                      id="gameover-retry-bootcamp-btn"
+                      type="button"
+                      className="ploy-cast-btn"
+                      onClick={() => {
+                        sfx.playStormOrBuff();
+                        const retryRaw = buildBootcampStageState(curStage.id);
+                        handleStartBattle(retryRaw);
+                      }}
+                    >
+                      🔄 重练本课训练营
+                    </button>
+                  );
+                }
+                return null;
+              })()}
 
               {gameState.puzzleMeta && (
                 <button
@@ -4934,11 +5329,7 @@ export function App() {
                     );
                     if (def) {
                       const fresh = def.buildState();
-                      recordedGameOverRef.current = false;
-                      setUndoStack([]);
-                      setEloDeltaSummary(null);
-                      setMinimizeGameOverModal(false);
-                      setGameState({
+                      handleStartBattle({
                         ...fresh,
                         clockConfig: {
                           enabled: false,
@@ -4978,11 +5369,7 @@ export function App() {
           <GuidedTutorialOverlay
             state={gameState}
             onDismissTutorial={() => {
-              try {
-                window.localStorage.setItem('kt_tutorial_dismissed', '1');
-              } catch {
-                // ignore storage errors
-              }
+              platformStorage.setItem('kt_tutorial_dismissed', '1');
               setGameState((p) =>
                 p
                   ? {
@@ -4997,11 +5384,7 @@ export function App() {
               );
             }}
             onCompleteTutorial={() => {
-              try {
-                window.localStorage.setItem('kt_tutorial_dismissed', '1');
-              } catch {
-                // ignore storage errors
-              }
+              platformStorage.setItem('kt_tutorial_dismissed', '1');
               setGameState((p) =>
                 p
                   ? {

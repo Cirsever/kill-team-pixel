@@ -1,4 +1,14 @@
 import type { GameState, PuzzleMeta, TeamSide } from '../types/game';
+import { platformStorage } from '../platform';
+import {
+  COMMANDER_ACCOUNT_STORAGE_KEY,
+  LEGACY_PROFILE_STORAGE_KEY,
+  ensureDailyReset,
+  migrateLegacyProfileV1,
+  normalizeCommanderAccount,
+  type CommanderAccountProfile,
+  type LegacyCommanderProfileV1,
+} from './commanderProgression';
 import {
   ROSTER_ANGELS_OF_DEATH,
   ROSTER_KOMMANDOS,
@@ -29,7 +39,7 @@ export interface RankTierInfo {
   nextElo: number;
 }
 
-const PROFILE_STORAGE_KEY = 'kt_commander_profile_v1';
+const PROFILE_STORAGE_KEY = LEGACY_PROFILE_STORAGE_KEY;
 
 const DEFAULT_PROFILE: CommanderProfile = {
   elo: 1200,
@@ -107,7 +117,7 @@ export function getRankInfoFromElo(elo: number): RankTierInfo {
 
 export function loadCommanderProfile(): CommanderProfile {
   try {
-    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    const raw = platformStorage.getItem(PROFILE_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PROFILE };
     const parsed = JSON.parse(raw) as Partial<CommanderProfile>;
     return {
@@ -128,10 +138,60 @@ export function loadCommanderProfile(): CommanderProfile {
 
 export function saveCommanderProfile(profile: CommanderProfile): void {
   try {
-    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    platformStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
   } catch {
     // ignore storage errors
   }
+}
+
+export function loadCommanderAccount(): CommanderAccountProfile {
+  try {
+    const rawV2 = platformStorage.getItem(COMMANDER_ACCOUNT_STORAGE_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as unknown;
+      return ensureDailyReset(normalizeCommanderAccount(parsed));
+    }
+  } catch {
+    // Fall through to legacy migration or fresh account
+  }
+
+  try {
+    const rawV1 = platformStorage.getItem(LEGACY_PROFILE_STORAGE_KEY);
+    if (rawV1) {
+      const parsedV1 = JSON.parse(rawV1) as LegacyCommanderProfileV1;
+      const migrated = ensureDailyReset(migrateLegacyProfileV1(parsedV1));
+      platformStorage.setJson(COMMANDER_ACCOUNT_STORAGE_KEY, migrated);
+      return migrated;
+    }
+  } catch {
+    // Fall through to fresh account
+  }
+
+  const fresh = ensureDailyReset(normalizeCommanderAccount(null));
+  platformStorage.setJson(COMMANDER_ACCOUNT_STORAGE_KEY, fresh);
+  return fresh;
+}
+
+export function saveCommanderAccount(
+  account: CommanderAccountProfile
+): CommanderAccountProfile {
+  const normalized = ensureDailyReset(normalizeCommanderAccount(account));
+  const saved: CommanderAccountProfile = {
+    ...normalized,
+    updatedAt: Math.max(normalized.updatedAt, Date.now()),
+  };
+  platformStorage.setJson(COMMANDER_ACCOUNT_STORAGE_KEY, saved);
+  const legacyMirror: CommanderProfile = {
+    elo: saved.stats.elo,
+    wins: saved.stats.wins,
+    losses: saved.stats.losses,
+    draws: saved.stats.draws,
+    winStreak: saved.stats.winStreak,
+    bestStreak: saved.stats.bestStreak,
+    clearedPuzzles: [...saved.clearedPuzzles],
+  };
+  platformStorage.setJson(LEGACY_PROFILE_STORAGE_KEY, legacyMirror);
+  return saved;
 }
 
 export function recordMatchOutcomeToProfile(
@@ -341,7 +401,7 @@ export const ENDGAME_PUZZLES: EndgamePuzzleDef[] = [
         },
         battleLog: [
           '🧩【残局闯关 · 风雪破枪阵】：敌方磁轨狙击手正扼守中场目标 B！',
-          '💡 破局提示：我方侦察队长身处 6" 元素风暴内，无需暴露为进攻态，可直接【▼隐蔽冲锋】突袭斩首！',
+          '💡 破局提示：我方侦察队长身处 6" 元素风暴内，无需暴露为交战态，可直接【▼隐蔽冲锋】突袭斩首！',
         ],
       };
     },

@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:standalone": "npm run build && node scripts/bundle-single.mjs",
-    "lint": "oxlint",
+    "build": "npm run lint && tsc -b && vite build && node scripts/verify-release-system.mjs",
+    "build:standalone": "npm run build && node scripts/bundle-single.mjs && node scripts/verify-release-system.mjs --standalone",
+    "lint": "oxlint --deny-warnings && node scripts/lint-game-invariants.mjs",
+    "verify:release": "node scripts/verify-release-system.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },

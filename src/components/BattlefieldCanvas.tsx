@@ -26,6 +26,12 @@ import {
 import { MAX_ZOOM, MIN_ZOOM } from './boardViewport';
 import { useBoardViewport } from './useBoardViewport';
 import { getZoneTokenRuleInfo } from '../data/equipment';
+import { applyMapThemePalette } from '../data/cosmetics';
+import { createRendererCanvas } from '../renderer/canvasFactory';
+import {
+  BattleParticlePool,
+  drawStylizedPedestalRim,
+} from '../renderer/particleVfx';
 import {
   getOperativeBoardSprite,
   getOperativeRenderMetrics,
@@ -241,6 +247,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     key: string;
     canvas: HTMLCanvasElement;
   } | null>(null);
+  const particlePoolRef = useRef<BattleParticlePool | null>(null);
   const zoneGradCacheRef = useRef<Map<string, CanvasGradient>>(new Map());
   const movePreviewCacheRef = useRef<{
     key: string;
@@ -712,7 +719,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
   useEffect(() => {
     let animId = 0;
-    let idleTimerId = 0;
+    let idleTimerId: ReturnType<typeof globalThis.setTimeout> | undefined;
+    let lastFrameNow = 0;
     let destroyed = false;
 
     const drawStaticGroundAndTerrains = (
@@ -725,7 +733,10 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     ) => {
       sCtx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
       sCtx.imageSmoothingEnabled = false;
-      const pal = kz.groundPalette;
+      const pal = applyMapThemePalette(
+        kz.groundPalette,
+        curState.cosmetics?.mapThemeId
+      );
 
       // 1. Pixel Ground Texture (Static portion)
       sCtx.fillStyle = pal.bg;
@@ -1135,6 +1146,11 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     const render = (now: number) => {
       animId = 0;
       if (destroyed) return;
+      const dtSec =
+        lastFrameNow > 0
+          ? Math.min(0.1, Math.max(0.008, (now - lastFrameNow) / 1000))
+          : 0.016;
+      lastFrameNow = now;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -1178,11 +1194,13 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       const preview1FSig = is1FMoveHover
         ? `${hoverInches!.x.toFixed(1)},${hoverInches!.y.toFixed(1)}`
         : '';
-      const staticCacheKey = `${kz.id}|${viewMode}|${doorKey}|${terrainSig}|${ops1FSig}|${preview1FSig}`;
+      const mapThemeId = state.cosmetics?.mapThemeId ?? 'map_theme_classic';
+      const staticCacheKey = `${kz.id}|${mapThemeId}|${viewMode}|${doorKey}|${terrainSig}|${ops1FSig}|${preview1FSig}`;
 
       if (!staticTerrainCacheRef.current || staticTerrainCacheRef.current.key !== staticCacheKey) {
         const offCanvas =
-          staticTerrainCacheRef.current?.canvas ?? document.createElement('canvas');
+          staticTerrainCacheRef.current?.canvas ??
+          createRendererCanvas(CANVAS_W * RENDER_SCALE, CANVAS_H * RENDER_SCALE);
         if (offCanvas.width !== CANVAS_W * RENDER_SCALE) {
           offCanvas.width = CANVAS_W * RENDER_SCALE;
           offCanvas.height = CANVAS_H * RENDER_SCALE;
@@ -2265,44 +2283,51 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           ctx.stroke();
         }
 
-        // Translucent Glass Base Center (0.14 alpha so floor tiles / Objective A-B-C / cover stay crystal clear!)
-        ctx.fillStyle = isSelected
-          ? op.isCounteracting
-            ? 'rgba(124, 232, 255, 0.22)'
-            : 'rgba(255, 224, 102, 0.20)'
-          : op.side === 'player'
-          ? 'rgba(65, 160, 255, 0.14)'
-          : 'rgba(255, 95, 85, 0.14)';
-        ctx.beginPath();
-        ctx.ellipse(ox, oy, rx, ry, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Crisp Team Outer Rim + Selection Halo
-        ctx.strokeStyle = isSelected
+        // Translucent Glass Base & Stylized Pedestal Rim (INV-11: exact getBaseEllipsePx & centerAlpha <= 0.22)
+        const pedestalId =
+          op.side === 'player'
+            ? state.cosmetics?.playerPedestalId
+            : state.cosmetics?.enemyPedestalId;
+        const basePrimaryColor = isSelected
           ? op.isCounteracting
             ? '#7ce8ff'
             : '#ffe066'
           : op.side === 'player'
           ? op.activatedThisTurn
-            ? 'rgba(95, 165, 245, 0.62)'
+            ? '#5fa5f5'
             : '#4fc3f7'
           : op.activatedThisTurn
-          ? 'rgba(235, 110, 100, 0.62)'
+          ? '#eb6e64'
           : '#ff6b63';
-        ctx.lineWidth = isSelected || isHovered ? 2.8 : 2.1;
-        ctx.stroke();
+        drawStylizedPedestalRim(
+          ctx,
+          ox,
+          oy,
+          rx,
+          ry,
+          pedestalId,
+          basePrimaryColor,
+          isSelected
+        );
 
-        // Exact Ground Center Crosshair Dot (shows exact standing coordinate without covering terrain!)
-        ctx.fillStyle = isSelected ? '#ffe066' : 'rgba(255, 255, 255, 0.78)';
-        ctx.beginPath();
-        ctx.arc(ox, oy, 2.2, 0, Math.PI * 2);
-        ctx.fill();
+        if (isHovered && !isSelected) {
+          ctx.strokeStyle = op.side === 'player' ? '#7ce8ff' : '#ff9e96';
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.ellipse(ox, oy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
 
         // 8B. Stature-Matched Tight-Cropped Chibi Standee anchored cleanly on upper base rim
+        const opSkinId =
+          op.side === 'player'
+            ? state.cosmetics?.playerSkinId
+            : state.cosmetics?.enemySkinId;
         const spriteInfo = getOperativeBoardSprite(
           op.template,
           op.activatedThisTurn && !op.isCounteracting ? 0 : animFrame,
-          RENDER_SCALE
+          RENDER_SCALE,
+          opSkinId
         );
         const drawW = spriteInfo.drawWidth;
         const drawH = spriteInfo.drawHeight;
@@ -2613,16 +2638,42 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         }
       }
 
+      // 9B. Zero-GC Combat Burst & Map-Theme Ambient Particle Pool (<= 160 total, <= 24 ambient)
+      let particlePool = particlePoolRef.current;
+      if (!particlePool) {
+        particlePool = new BattleParticlePool();
+        particlePoolRef.current = particlePool;
+      }
+      const activeVfxId =
+        state.activeTurnSide === 'enemy'
+          ? state.cosmetics?.enemyVfxId
+          : state.cosmetics?.playerVfxId;
+      particlePool.ingestFloatingEffects(
+        state.effects,
+        PX_PER_INCH,
+        wallNow,
+        activeVfxId
+      );
+      particlePool.updateAmbientTheme(
+        state.cosmetics?.mapThemeId,
+        CANVAS_W,
+        CANVAS_H,
+        dtSec
+      );
+      particlePool.update(dtSec);
+      particlePool.render(ctx);
+
       // 10. Top-Most HD Vector UI Pass (Never occluded by miniatures or pixelated!)
       for (const drawFn of deferredTopLabels) {
         drawFn();
       }
 
-      // Smart Frame Pacing: 60fps during live effects/slides/flashes; ~10fps idle ambient/breath; 0fps if stopped
+      // Smart Frame Pacing: 60fps during live effects/particles/slides/flashes; ~10fps idle ambient/breath; 0fps if stopped
       const hasLiveEffects = state.effects.some((fx) => {
         const age = wallNow - fx.createdAt;
         return age >= 0 && age <= 1150;
       });
+      const hasActiveCombatParticles = particlePool.hasActiveCombatParticles();
       const hasMoveSlide = Boolean(
         state.lastMoveTrace?.movedAt && wallNow - state.lastMoveTrace.movedAt < 250
       );
@@ -2633,6 +2684,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       const needsFastRaf =
         state.phase === 'deployment' ||
         hasLiveEffects ||
+        hasActiveCombatParticles ||
         hasMoveSlide ||
         hasHitFlash ||
         hasBlockedNotice;
@@ -2640,8 +2692,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       if (needsFastRaf) {
         animId = requestAnimationFrame(render);
       } else {
-        idleTimerId = window.setTimeout(() => {
-          idleTimerId = 0;
+        idleTimerId = globalThis.setTimeout(() => {
+          idleTimerId = undefined;
           if (!destroyed && animId === 0) {
             animId = requestAnimationFrame(render);
           }
@@ -2651,9 +2703,9 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
     const scheduleDraw = () => {
       if (destroyed) return;
-      if (idleTimerId) {
-        window.clearTimeout(idleTimerId);
-        idleTimerId = 0;
+      if (idleTimerId !== undefined) {
+        globalThis.clearTimeout(idleTimerId);
+        idleTimerId = undefined;
       }
       if (animId === 0) {
         animId = requestAnimationFrame(render);
@@ -2666,7 +2718,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     return () => {
       destroyed = true;
       if (animId) cancelAnimationFrame(animId);
-      if (idleTimerId) window.clearTimeout(idleTimerId);
+      if (idleTimerId !== undefined) globalThis.clearTimeout(idleTimerId);
       scheduleDrawRef.current = () => {};
     };
   }, [canvasRef]);

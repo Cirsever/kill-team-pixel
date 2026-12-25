@@ -157,6 +157,23 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
     !seq.defenderRerolled &&
     seq.defenseDice.some((d) => d.status === 'fail');
 
+  const atkSkinId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const defSkinId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const atkVfxId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+  const defVfxId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+
   return (
     <div className="kt-modal-backdrop">
       <div
@@ -324,7 +341,7 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
         <div className="combat-vs-row">
           <div className="combat-fighter-card">
             <img
-              src={getOperativeDataUrl(attacker.template, true)}
+              src={getOperativeDataUrl(attacker.template, true, atkSkinId)}
               alt={attacker.template.shortName}
               className="kt-pixel-img combat-avatar"
             />
@@ -352,7 +369,7 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
               </div>
             </div>
             <img
-              src={getOperativeDataUrl(defender.template, true)}
+              src={getOperativeDataUrl(defender.template, true, defSkinId)}
               alt={defender.template.shortName}
               className="kt-pixel-img combat-avatar"
             />
@@ -396,6 +413,7 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
             expectedCount={seq.expectedAttackDice}
             rollTriggerKey={`atk_${seq.attackDice.length}_${seq.attackerId}`}
             canRerollFail={canHumanRerollAtk}
+            diceSkinId={atkVfxId}
             onRerollDie={onCommandRerollAttackDie}
             onAnimationComplete={() => {
               setAtkAnimDone(true);
@@ -438,6 +456,7 @@ export const ShootingModal: React.FC<ShootingModalProps> = ({
             piercedCount={seq.piercingApplied}
             rollTriggerKey={`def_${seq.defenseDice.length}_${seq.defenderId}`}
             canRerollFail={canHumanRerollDef}
+            diceSkinId={defVfxId}
             onRerollDie={onCommandRerollDefenseDie}
             onAnimationComplete={() => setDefAnimDone(true)}
           />
@@ -788,6 +807,23 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
     duel.stage === 'roll_defender' &&
     (defender.order === 'conceal' || (defender.riledTokens ?? 0) < 1);
 
+  const atkSkinId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const defSkinId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const atkVfxId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+  const defVfxId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+
   return (
     <div className="kt-modal-backdrop">
       <div
@@ -849,7 +885,8 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                   if (
                     fp.id === 'ploy_nobz_up_for_a_scrap' ||
                     fp.id === 'ploy_nobz_ere_we_go' ||
-                    fp.id === 'ploy_univ_suppress'
+                    fp.id === 'ploy_univ_suppress' ||
+                    fp.id === 'ploy_univ_suppress_fire'
                   ) {
                     return null;
                   }
@@ -981,7 +1018,7 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
         <div className="combat-vs-row">
           <div className="combat-fighter-card">
             <img
-              src={getOperativeDataUrl(attacker.template, true)}
+              src={getOperativeDataUrl(attacker.template, true, atkSkinId)}
               alt={attacker.template.shortName}
               className="kt-pixel-img combat-avatar"
             />
@@ -1013,7 +1050,7 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
               </div>
             </div>
             <img
-              src={getOperativeDataUrl(defender.template, true)}
+              src={getOperativeDataUrl(defender.template, true, defSkinId)}
               alt={defender.template.shortName}
               className="kt-pixel-img combat-avatar"
             />
@@ -1048,6 +1085,7 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                 dice={duel.attackerRawRolls}
                 expectedCount={duel.atkExpectedDice}
                 rollTriggerKey={`matk_${duel.attackerRawRolls.length}_${duel.attackerId}`}
+                diceSkinId={atkVfxId}
                 onAnimationComplete={() => setAtkAnimDone(true)}
               />
             </div>
@@ -1067,6 +1105,7 @@ export const MeleeModal: React.FC<MeleeModalProps> = ({
                 dice={duel.defenderRawRolls}
                 expectedCount={duel.defExpectedDice}
                 rollTriggerKey={`mdef_${duel.defenderRawRolls.length}_${duel.defenderId}`}
+                diceSkinId={defVfxId}
                 onAnimationComplete={() => setDefAnimDone(true)}
               />
             </div>

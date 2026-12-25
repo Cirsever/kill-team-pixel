@@ -1,0 +1,14 @@
+{
+  "deviceOrientation": "portrait",
+  "showStatusBar": false,
+  "networkTimeout": {
+    "request": 15000,
+    "connectSocket": 15000
+  },
+  "subpackages": [
+    {
+      "name": "sprites",
+      "root": "subpackages/sprites/"
+    }
+  ]
+}

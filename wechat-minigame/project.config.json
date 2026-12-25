@@ -1,0 +1,17 @@
+{
+  "description": "Kill Team: Chibi Ops WeChat Mini-Game Adapter Shell",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "es6": true,
+    "enhance": true,
+    "minified": true,
+    "urlCheck": true
+  },
+  "compileType": "game",
+  "libVersion": "3.5.0",
+  "appid": "wx0000000000000000",
+  "projectname": "kill-team-chibi-ops-minigame",
+  "condition": {}
+}

@@ -22,7 +22,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm run lint
+      - run: npm test -- --run
       - run: npm run build
       - run: echo "$GITHUB_SHA" > dist/revision.txt
       - uses: actions/upload-artifact@v4

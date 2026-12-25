@@ -1,0 +1,30 @@
+<view class="kt-shell-root">
+  <web-view
+    wx:if="{{webViewUrl && !loadError}}"
+    src="{{webViewUrl}}"
+    bindmessage="onWebViewMessage"
+    bindload="onWebViewLoad"
+    binderror="onWebViewError"
+  />
+
+  <view wx:else class="kt-fallback-wrap" style="padding-top: {{safeTopPx}}px; padding-bottom: {{safeBottomPx}}px;">
+    <view class="kt-fallback-card">
+      <view class="kt-fallback-badge">KILL TEAM · CHIBI OPS</view>
+      <view class="kt-fallback-title">杀戮小队：战棋对弈</view>
+      <view class="kt-fallback-desc">{{statusText}}</view>
+
+      <view wx:if="{{latestRoomCode}}" class="kt-room-pill">
+        当前约战房间号：{{latestRoomCode}}
+      </view>
+
+      <view class="kt-hint-box">
+        <view class="kt-hint-line">1. 请确认手机网络连接正常，并已在微信小程序后台配置合法业务域名。</view>
+        <view class="kt-hint-line">2. 若处于本地调试期，请在微信开发者工具开启「不校验合法域名」。</view>
+      </view>
+
+      <button class="kt-retry-btn" bindtap="onRetryLoad" disabled="{{loading}}">
+        {{loading ? '正在重连战区...' : '重新连接杀戮区'}}
+      </button>
+    </view>
+  </view>
+</view>

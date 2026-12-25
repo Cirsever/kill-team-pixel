@@ -1,23 +1,37 @@
-# Kill Team: Chibi Ops (`杀戮小队：战棋对弈`) — Design Brief
+# Kill Team: Chibi Ops (`杀戮小队：战棋对弈`) — Design Brief (v2 Dual-End Commercial & Competitive Edition)
 
 ## Core Player Experience
-- **Tabletop authenticity first**: Real Warhammer 40K Kill Team 3E / Armageddon rules (`Conceal` vs `Engage`, `Heavy/Dash`, `Obscured`, `Brutal` parry-restriction, Nobz `Might Makes Right` `1D6`/`+1D3` & 8 official ploys, `LotD` Manifestation Reserves, `Counteract`, `TP1 +1/+1 CP` -> `TP2+ +1/+2 CP` catch-up).
-- **Zero-friction digital pacing**: Do NOT force tedious 6-click loops or layout jumps while preserving tactical choice (4-step manual dice vs 1-click Fast Dice, instant hover range/path preview, clean single reading spine on desktop).
+- **Tabletop authenticity first**: 100% authentic Warhammer 40K Kill Team 3E / Armageddon rules (`Conceal` vs `▲ 交战 (Engage)`, `Heavy/Dash`, `Vantage` `▲ 2F` breaking Light-cover Conceal with auto-cover saves, `Obscured`, `Brutal` parry-restriction, Nobz `Might Makes Right` `1D6`/`+1D3` & 8 official ploys, `LotD` Manifestation Reserves, `Counteract`, `TP1 +1/+1 CP` -> `TP2+ +1/+2 CP` catch-up).
+- **《象棋手游》/《皇室战争》streamlined entry + progressive depth**: 3-second **`⚡ 快速开战`** for instant mobile/WeChat/Web play using smart recommended presets, paired with collapsible **`🔧 进阶配装与战术整备`** exposing full KT3E weapons, 4 EP equipment, starting orders, Dual D6 Map/Crit-Op roll-off, Tac Ops, Primary Op bets, and LLM Commander for tabletop veterans.
+- **Zero-friction digital pacing & zero pay-to-win progression**: Sustainable Commander `Lv.1 ~ Lv.30` progression, 3-Stage interactive Bootcamp, Daily 3-Win Supply Chest (`每日三胜战备箱`), 3 Free + 6 Gold-Unlockable Kill Teams, and procedural Cosmetics (Team Colorways, Glass Pedestals, Combat VFX/Dice, Map Themes) with **0% gameplay balance impact** and **0 KB external binary asset bloat**.
 
 ## KEEP (Non-Negotiable Pins)
-- Chibi standees with translucent non-occluding glass pedestals, Imperial Winged Skull crests + Purity Wax Seals, and multi-floor `2.5D / 1F / ▲ 2F / Debug` views.
-- Dual D6 Roll-off Map/Crit-Op setup, 4 EP shared+faction equipment, Chess/Go 3-stage clock, Kyu/Dan ELO, and optional LLM Commander.
-- All 48 existing Vitest gameplay/rules assertions preserved & green.
+- **2.5D Non-Occluding Chibi Miniatures**: Chibi standees with translucent non-occluding glass pedestals (`centerAlpha <= 0.22`), exact `getBaseEllipsePx(baseSize)` tabletop collision footprints (`25mm` / `28mm` / `32mm` / `40mm` / `60x35mm`), bottom `脚下区域透视条`, Imperial Winged Skull crests + Purity Wax Seals, and multi-floor `2.5D / 1F / ▲ 2F / Debug` views.
+- **Full 8-Faction / 9-Roster & 9-Killzone Content Baseline**: All 9 playable rosters (`aod_intercession`, `sw_wolf_scouts`, `ork_kommandos`, `sw_strike_pack`, `pm_bubonic`, `admech_clade`, `tau_pathfinders`, `lotd_spectral`, `ork_nobz_mob`), 9 Killzone maps (`volkus`, `gallowdark`, `fenris_rig`, `armageddon`..`armageddon_6`), Dual D6 Roll-off, 4 EP shared+faction equipment, Chess/Go 3-stage clock (`1m+3m+10s`), Kyu/Dan ELO (`9级` ~ `九段`), 3 Tactical Endgame Puzzles, and optional LLM Commander.
+- **Locked Team Transparency & AI Variety**: Locked teams ALWAYS allow full Unit Datacard & Faction Ploy inspection (`先看图鉴再解锁`) and remain usable by AI opponents & fixed Endgame Puzzles from Match 1.
+- **Dual-End Web + WeChat Mini-Program Parity**: Unified `src/platform/` abstraction supporting Web Browser (`dist/`), Offline Single-File (`release/kill-team-pixel-standalone.html`), WeChat Mini-Program (`wechat-miniprogram/` `<web-view>` shell `< 120 KB`), and WeChat Mini-Game bridge (`wechat-minigame/` `< 4 MB`).
+- **Regression & Shift-Left Gate**: All 55 existing Vitest gameplay/rules assertions preserved & green, plus `oxlint --deny-warnings` (`0` warnings, `0` errors) and `scripts/lint-game-invariants.mjs` (`INV-01..12` + `WX-01..08`) enforced on every `npm run lint` and `npm run build`.
 
 ## AVOID
-- **Phantom/fallback zone badges**: Never fall back non-mine zone tokens (`manifestation`, etc.) to `电磁诡雷`.
-- **Stale banners**: Clear `aiBanner` once combat modals or AI turns hand control back to the player.
-- **Layout-shifting drawers**: Opening `⚙️ 交互` MUST float above the command deck without resizing or jumping the battlefield canvas.
-- **Disabled buttons without explanation**: Always tell the player *why* an action/parry button is disabled (e.g., `Brutal` blocks normal parries, out of range, Concealed).
-- **Terminology drift**: Always call the active stance **`▲ 交战 (Engage)`** (never mix `▲ 进攻` vs `▲ 交战`).
-- **Grid blowout on zoom**: Center column must use `minmax(0, 1fr)` / `min-width: 0` and wrapping toolbars so zooming to 120%+ never pushes zoom controls or Drop Zones out of bounds.
+- **20-knob mandatory onboarding wall**: Never dump new players into multi-screen weapon/EP/Tac-Op forms when clicking Quick Play; advanced KT3E setup must use progressive disclosure (`🔧 进阶配装与战术整备`).
+- **Pay-to-win or hitbox drift**: Never attach stat bonuses, range tweaks, or altered base radii to Commander Levels, Team Unlocks, Skins, Pedestals, or Map Themes; never raise pedestal center fill alpha above `0.22`.
+- **Dark-pattern timers or instant-resign farming**: No multi-hour chest unlock countdowns; resigning on TP1 before scoring VP or resolving combat awards `0 🪙 / 0 XP`.
+- **Hardcoded content counts**: Never hardcode stale counts like `"3 张战区地图"` or `"6 阵营 / 7 队"` in UI copy — always read `KILLZONES.length`, `FACTION_GROUPS.length`, and `ALL_ROSTERS.length`.
+- **Raw platform globals outside `src/platform/`**: Never call `localStorage`, `sessionStorage`, `AudioContext`, `webkitAudioContext`, or `fetch('/api/...')` directly in UI, data, or engine modules; never use `100dvh` in CSS without a preceding `100vh` fallback or omit `--kt-capsule-pad-right` on topbars.
+- **Phantom/fallback zone badges & stale banners**: Never fall back non-mine zone tokens (`manifestation`, etc.) to `电磁诡雷`; always clear `aiBanner` once combat modals or AI turns hand control back to the player.
+- **Layout-shifting drawers & grid blowout**: Opening `⚙️ 交互` MUST float above the command deck without resizing or jumping the battlefield canvas; `.battle-main-grid` center column must retain `minmax(0, 1fr)` / `min-width: 0` so `120%+` zoom never blows out controls.
+- **Disabled buttons without explanation & terminology drift**: Always explain *why* an action/parry button is disabled (`Brutal`, out of range, `▼ 隐蔽`, `0 EP`); always call the active stance **`▲ 交战 (Engage)`** (never `▲ 进攻`).
 
-## After Play (2026-12-21 Playtester Audit Fixes)
+## UX Visual Budget & 4-Bucket HUD Contract (v2)
+1. **Home Hub Navigation Budget**: Strictly **1 Persistent Top Account Bar** (Avatar, Nickname/Auth status, `Lv.X` + XP bar, `🪙 Gold`, Kyu/Dan Rank badge, compact settings/library cluster respecting `--kt-capsule-pad-right` & `--kt-safe-top`) + **4 Primary Tabs** (`⚔️ 对战大厅` / `🎓 新兵训练营 & 残局` / `🛡️ 军械库与涂装商店` / `🏅 指挥官生涯 & 账号`). Never stack 8–9 topbar buttons in a wrapping row.
+2. **In-Battle 4-Bucket Information Architecture**:
+   - **Must Show**: Compact top mission/VP/CP/TP scoreboard + `MatchClockPill` (padded for WeChat capsule), dominant center 2.5D Killzone Canvas (`>= 45%` desktop viewport area, single reading spine), active operative summary + primary command deck (`移动`, `💨 冲刺`, `冲锋`, `射击`, `近战`, `姿态`, `结束激活`).
+   - **Contextual**: Deployment preset bar, Strategy Ploy strip, `▲ 2F(+1.5")` climb selector (hidden during `dash`), `Counteract` banner, and inline `ShootingModal` / `MeleeModal` Firefight Ploy chips (with inline effect summary text).
+   - **On Demand**: Floating `⚙️ 交互` popover (non-layout-shifting), `OperativeDetailModal`, `CodexModal`, `TacticalLibraryModal`, `AccountAuthModal`.
+   - **Hidden / Diegetic**: Offscreen-cached palette skins, decorative glass pedestal rims, `BattleParticlePool` hit/weather particles (60fps active -> 10fps idle), and `ZzFX` procedural audio cues.
+3. **Typography & Contrast Floor**: Clean sans-serif stack (`PingFang SC` / `Microsoft YaHei UI` / `Noto Sans SC`, zero unintended `SimSun`/`Songti` serif fallback), primary UI/rule copy `>= 12px` with `>= 4.5:1` WCAG contrast, and non-blocking spotlight overlays (`pointer-events: none` on dimming mask).
+
+## After Play (2026-12-21 Playtester Audit Fixes — Preserved Baseline)
 1. Fix phantom `电磁诡雷` zone chips (`manifestation` beacons labeled properly).
 2. Fix `aiBanner` clearing on modal close/cancel and player handover.
 3. Promote `💨 冲刺 Dash` directly onto the main command deck; convert `⚙️ 交互` tray into a non-shifting floating popover; allow opening `⚙️ 交互` when operative has 0 AP unique actions (`别磨蹭了!`).

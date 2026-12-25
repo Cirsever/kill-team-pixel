@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { GameState, OperativeInstance } from '../types/game';
 import {
   computeFreeMovePreview,
+  distPoints,
   evaluateShootingTarget,
   getEnemiesInControlRange,
 } from '../engine/geometry';
+import { evaluateBootcampProgress } from '../data/bootcamp';
+import { platformViewport } from '../platform';
 import { sfx } from '../engine/sfx';
 
 interface SpotlightRect {
@@ -98,9 +101,24 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
   const [ackDeploymentMove, setAckDeploymentMove] = useState(false);
   const [ackStormSkip, setAckStormSkip] = useState(false);
   const [spotRect, setSpotRect] = useState<SpotlightRect | null>(null);
-  const [viewport, setViewport] = useState<{ w: number; h: number }>({
-    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
-    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() => {
+    const size = platformViewport.getSize();
+    return { w: size.width, h: size.height };
+  });
+  const [hudBounds, setHudBounds] = useState<{
+    safeTop: number;
+    topProtectedBottom: number;
+    bottomProtectedTop: number;
+    cardHeight: number;
+  }>(() => {
+    const size = platformViewport.getSize();
+    const safe = platformViewport.getSafeAreaMetrics();
+    return {
+      safeTop: safe.safeTopPx,
+      topProtectedBottom: Math.max(12, safe.safeTopPx + 8),
+      bottomProtectedTop: size.height,
+      cardHeight: 168,
+    };
   });
 
   // Track initial player coordinates so moving ANY unit in deployment automatically advances spotlight to Confirm button!
@@ -233,6 +251,227 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         domId: 'finish-melee-btn',
         pad: 6,
       };
+    }
+
+    // 2.5. 3-STAGE BOOTCAMP GUIDED SPOTLIGHTS (Stage 1: Move/Dash Conceal, Stage 2: Engage/2F Vantage/Shoot, Stage 3: Charge/Melee/Objective)
+    if (state.bootcampStageId) {
+      const progress = evaluateBootcampProgress(state);
+      if (!progress || progress.isVictory || progress.isFailed) return null;
+      if (state.activeTurnSide !== 'player') return null;
+
+      const stepNo = Math.min(progress.totalSteps, progress.completedCount + 1);
+      const stepBadge = `训练营 · 步骤 ${stepNo} / ${progress.totalSteps}`;
+      const targetPt = progress.targetInchCoords;
+      const bw = state.killzone.boardWidth;
+      const bh = state.killzone.boardHeight;
+      const makeTargetBox = (radius = 2.3): InchBox | undefined =>
+        targetPt
+          ? {
+              x1: Math.max(0.5, targetPt.x - radius),
+              y1: Math.max(0.5, targetPt.y - radius),
+              x2: Math.min(bw - 0.5, targetPt.x + radius),
+              y2: Math.min(bh - 0.5, targetPt.y + radius),
+            }
+          : undefined;
+
+      switch (progress.spotlightAction) {
+        case 'move':
+          if (state.actionMode === 'move' && targetPt) {
+            return {
+              key: `bootcamp_${progress.stageId}_move_canvas`,
+              stepBadge,
+              icon: '📏',
+              title: '点击高亮掩体后方完成隐蔽移动',
+              body: progress.activeHint,
+              canvasInchBox: makeTargetBox(2.4),
+              pad: 4,
+            };
+          }
+          return {
+            key: `bootcamp_${progress.stageId}_move_btn`,
+            stepBadge,
+            icon: '🥾',
+            title: '点击【🥾 移动】贴靠掩体推进',
+            body: progress.activeHint,
+            domId: 'cmd-move-btn',
+            pad: 6,
+          };
+
+        case 'dash':
+          if (state.actionMode === 'dash' && targetPt) {
+            return {
+              key: `bootcamp_${progress.stageId}_dash_canvas`,
+              stepBadge,
+              icon: '💨',
+              title: '点击目标点 A 掩体旁完成冲刺',
+              body: progress.activeHint,
+              canvasInchBox: makeTargetBox(2.3),
+              pad: 4,
+            };
+          }
+          return {
+            key: `bootcamp_${progress.stageId}_dash_btn`,
+            stepBadge,
+            icon: '💨',
+            title: '点击【💨 冲刺】占领目标点 A 并保持 ▼ 隐蔽',
+            body: progress.activeHint,
+            domId: 'cmd-dash-btn',
+            pad: 6,
+          };
+
+        case 'engage':
+          return {
+            key: `bootcamp_${progress.stageId}_engage_btn`,
+            stepBadge,
+            icon: '▲',
+            title: '将特工姿态切换为【▲ 交战】',
+            body: progress.activeHint,
+            domSelector: '#declare-engage-btn, #toggle-order-btn',
+            pad: 6,
+          };
+
+        case 'climb_2f':
+          if (state.actionMode === 'move' && targetPt) {
+            return {
+              key: `bootcamp_${progress.stageId}_climb_canvas`,
+              stepBadge,
+              icon: '▲',
+              title: '点击南侧废墟【▲ 2F 制高露台】登顶破隐',
+              body: progress.activeHint,
+              canvasInchBox: makeTargetBox(2.5),
+              pad: 4,
+            };
+          }
+          return {
+            key: `bootcamp_${progress.stageId}_climb_btn`,
+            stepBadge,
+            icon: '🥾',
+            title: '点击【🥾 移动】攀爬登上【▲ 2F】制高点',
+            body: progress.activeHint,
+            domId: 'cmd-move-btn',
+            pad: 6,
+          };
+
+        case 'shoot':
+          if (state.actionMode === 'shoot' && targetPt) {
+            return {
+              key: `bootcamp_${progress.stageId}_shoot_target`,
+              stepBadge,
+              icon: '🎯',
+              title: '点击轻掩体后的敌方枪手开火！',
+              body: progress.activeHint,
+              canvasInchBox: makeTargetBox(2.2),
+              pad: 5,
+            };
+          }
+          return {
+            key: `bootcamp_${progress.stageId}_shoot_btn`,
+            stepBadge,
+            icon: '🔫',
+            title: '点击【🔫 射击】俯射破隐并投骰击倒目标',
+            body: progress.activeHint,
+            domId: 'cmd-shoot-btn',
+            pad: 6,
+          };
+
+        case 'charge':
+          if (state.actionMode === 'charge' && targetPt) {
+            return {
+              key: `bootcamp_${progress.stageId}_charge_target`,
+              stepBadge,
+              icon: '⚔️',
+              title: '点击目标点 B 守军发起冲锋贴身！',
+              body: progress.activeHint,
+              canvasInchBox: makeTargetBox(2.2),
+              pad: 5,
+            };
+          }
+          return {
+            key: `bootcamp_${progress.stageId}_charge_btn`,
+            stepBadge,
+            icon: '⚔️',
+            title: '点击【⚔️ 冲锋】切入敌方 1" 控制区',
+            body: progress.activeHint,
+            domId: 'cmd-charge-btn',
+            pad: 6,
+          };
+
+        case 'fight':
+          if (state.actionMode === 'fight' && targetPt) {
+            return {
+              key: `bootcamp_${progress.stageId}_fight_target`,
+              stepBadge,
+              icon: '🗡️',
+              title: '点击贴身守军进入近战劈砍/格挡对决！',
+              body: progress.activeHint,
+              canvasInchBox: makeTargetBox(2.2),
+              pad: 5,
+            };
+          }
+          return {
+            key: `bootcamp_${progress.stageId}_fight_btn`,
+            stepBadge,
+            icon: '🗡️',
+            title: '点击【🗡️ 近战】与守军拼刀格挡',
+            body: progress.activeHint,
+            domId: 'cmd-fight-btn',
+            pad: 6,
+          };
+
+        case 'objective': {
+          const onObjB = Boolean(
+            activeOp &&
+              activeOp.hp > 0 &&
+              targetPt &&
+              distPoints(activeOp.x, activeOp.y, targetPt.x, targetPt.y) <= 2.35
+          );
+          if (!activeOp || activeOp.hp <= 0 || activeOp.ap < 1) {
+            return {
+              key: `bootcamp_${progress.stageId}_obj_end_turn`,
+              stepBadge,
+              icon: '✔',
+              title: '点【结束行动】切友军占领目标点 B',
+              body: '当前特工 AP 已耗尽，点击结束行动切换友军小子上点执行【📡 信号上传】夺胜！',
+              domId: 'cmd-end-turn-btn',
+              pad: 6,
+            };
+          }
+          if (!onObjB) {
+            if (state.actionMode === 'move' && targetPt) {
+              return {
+                key: `bootcamp_${progress.stageId}_obj_move_canvas`,
+                stepBadge,
+                icon: '📍',
+                title: '点击中场目标点 B 圈内站位占点',
+                body: '移动至目标点 B 控制圈内，随后打开【⚙️ 交互】执行【📡 信号上传】即可夺胜！',
+                canvasInchBox: makeTargetBox(2.2),
+                pad: 4,
+              };
+            }
+            return {
+              key: `bootcamp_${progress.stageId}_obj_move_btn`,
+              stepBadge,
+              icon: '🥾',
+              title: '点击【🥾 移动】进入目标点 B 控制圈',
+              body: progress.activeHint,
+              domId: 'cmd-move-btn',
+              pad: 6,
+            };
+          }
+          return {
+            key: `bootcamp_${progress.stageId}_obj_interact`,
+            stepBadge,
+            icon: '📡',
+            title: '点击【⚙️ 交互】执行信号上传夺胜！',
+            body: progress.activeHint,
+            domId: 'cmd-interact-btn',
+            pad: 6,
+          };
+        }
+
+        default:
+          return null;
+      }
     }
 
     // 3. INSIDE INITIATIVE ROLL-OFF MODAL
@@ -565,16 +804,79 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
 
   // Continuously measure target DOM rect or Canvas sub-rect so spotlight & popover stay pixel-accurate on resize/scroll/modal transitions!
   useEffect(() => {
-    if (!cue) {
-      setSpotRect(null);
-      return;
-    }
+    if (!cue) return;
 
     let rafId = 0;
     const measure = () => {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const { width: vw, height: vh } = platformViewport.getSize();
       setViewport((prev) => (prev.w === vw && prev.h === vh ? prev : { w: vw, h: vh }));
+
+      const safeTop = platformViewport.getSafeAreaMetrics().safeTopPx;
+      const orderBarEl =
+        document.getElementById('activation-order-declare-bar') ??
+        (document.querySelector('.order-declare-bar') as HTMLElement | null);
+      const bottomDeckEl = document.querySelector(
+        '.battle-bottom-deck'
+      ) as HTMLElement | null;
+      const selectedUnitEl = document.querySelector(
+        '.selected-unit-bar'
+      ) as HTMLElement | null;
+      const deploymentBarEl = document.querySelector(
+        '.deployment-phase-bar'
+      ) as HTMLElement | null;
+      const popoverEl = document.getElementById('kt-guided-popover');
+
+      let topProtectedBottom = Math.max(12, safeTop + 8);
+      if (deploymentBarEl) {
+        const dr = deploymentBarEl.getBoundingClientRect();
+        if (dr.height > 0 && dr.bottom > 0 && dr.bottom <= vh * 0.58) {
+          topProtectedBottom = Math.max(topProtectedBottom, Math.round(dr.bottom) + 8);
+        }
+      }
+
+      let bottomProtectedTop = vh;
+      for (const hudEl of [orderBarEl, bottomDeckEl, selectedUnitEl, deploymentBarEl]) {
+        if (!hudEl) continue;
+        const hr = hudEl.getBoundingClientRect();
+        if (hr.height > 0 && hr.top > vh * 0.42 && hr.top < bottomProtectedTop) {
+          bottomProtectedTop = Math.round(hr.top);
+        }
+      }
+      const measuredCardH = popoverEl
+        ? Math.ceil(popoverEl.getBoundingClientRect().height)
+        : 0;
+      const nextCardHeight = measuredCardH >= 60 ? measuredCardH : 168;
+
+      setHudBounds((prev) =>
+        prev.safeTop === safeTop &&
+        prev.topProtectedBottom === topProtectedBottom &&
+        prev.bottomProtectedTop === bottomProtectedTop &&
+        prev.cardHeight === nextCardHeight
+          ? prev
+          : {
+              safeTop,
+              topProtectedBottom,
+              bottomProtectedTop,
+              cardHeight: nextCardHeight,
+            }
+      );
+
+      const updateSpot = (next: SpotlightRect | null) => {
+        setSpotRect((prev) => {
+          if (!prev && !next) return prev;
+          if (
+            prev &&
+            next &&
+            prev.left === next.left &&
+            prev.top === next.top &&
+            prev.width === next.width &&
+            prev.height === next.height
+          ) {
+            return prev;
+          }
+          return next;
+        });
+      };
 
       const pad = cue.pad ?? 6;
       if (cue.canvasInchBox) {
@@ -588,7 +890,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             const top = cr.top + (cue.canvasInchBox.y1 / bh) * cr.height - pad;
             const right = cr.left + (cue.canvasInchBox.x2 / bw) * cr.width + pad;
             const bottom = cr.top + (cue.canvasInchBox.y2 / bh) * cr.height + pad;
-            setSpotRect({
+            updateSpot({
               left: Math.max(4, Math.round(left)),
               top: Math.max(4, Math.round(top)),
               width: Math.max(28, Math.round(right - left)),
@@ -605,7 +907,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         if (el) {
           const r = el.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) {
-            setSpotRect({
+            updateSpot({
               left: Math.max(2, Math.round(r.left - pad)),
               top: Math.max(2, Math.round(r.top - pad)),
               width: Math.round(r.width + pad * 2),
@@ -613,7 +915,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             });
           }
         } else {
-          setSpotRect(null);
+          updateSpot(null);
         }
       }
 
@@ -624,28 +926,55 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [cue, state.killzone.boardWidth, state.killzone.boardHeight]);
 
+  const activeSpotRect = cue ? spotRect : null;
   if (!cue) return null;
 
-  // Compute smart non-overlapping floating popover coordinates anchored right next to `spotRect`!
+  const isInitiativeModal = Boolean(
+    state.phase === 'strategy' && !state.strategyInfo.decided
+  );
+  const isInsideModal = Boolean(
+    state.shootingModal || state.meleeModal || isInitiativeModal
+  );
+
+  // Compute smart non-overlapping floating popover coordinates anchored right next to `activeSpotRect`
+  // while strictly staying ABOVE #activation-order-declare-bar, .selected-unit-bar, .battle-bottom-deck,
+  // and clear of .deployment-phase-bar!
   const cardWidth = Math.min(344, viewport.w - 24);
+  const safeTopMin = Math.max(12, hudBounds.safeTop + 8);
+  const deploySafeTopMin = Math.max(safeTopMin, hudBounds.topProtectedBottom);
+  const cardHeight = hudBounds.cardHeight;
+  const bottomProtectedTop = Math.min(viewport.h - 12, hudBounds.bottomProtectedTop);
+  const maxCardTopAboveBottomHud = Math.max(
+    safeTopMin,
+    bottomProtectedTop - cardHeight - 12
+  );
+
   let cardStyle: React.CSSProperties = {
     width: cardWidth,
     left: Math.round((viewport.w - cardWidth) / 2),
-    bottom: 18,
+    top: maxCardTopAboveBottomHud,
   };
   let arrowSide: 'top' | 'bottom' | 'left' | 'right' | 'none' = 'none';
   let arrowOffsetPx = Math.round(cardWidth / 2);
 
-  if (spotRect) {
-    const holeRight = spotRect.left + spotRect.width;
-    const holeBottom = spotRect.top + spotRect.height;
-    const holeCenterX = spotRect.left + spotRect.width / 2;
-    const holeCenterY = spotRect.top + spotRect.height / 2;
+  if (isInitiativeModal) {
+    // Dock near the top during InitiativeModal so it never covers the D6 dice or winner banner
+    cardStyle = {
+      width: cardWidth,
+      left: Math.round((viewport.w - cardWidth) / 2),
+      top: safeTopMin,
+    };
+    arrowSide = 'none';
+  } else if (activeSpotRect) {
+    const holeRight = activeSpotRect.left + activeSpotRect.width;
+    const holeBottom = activeSpotRect.top + activeSpotRect.height;
+    const holeCenterX = activeSpotRect.left + activeSpotRect.width / 2;
+    const holeCenterY = activeSpotRect.top + activeSpotRect.height / 2;
 
-    const spaceAbove = spotRect.top;
-    const spaceBelow = viewport.h - holeBottom;
+    const spaceAbove = activeSpotRect.top - safeTopMin;
+    const spaceBelowProtected = bottomProtectedTop - holeBottom;
     const spaceRight = viewport.w - holeRight;
-    const spaceLeft = spotRect.left;
+    const spaceLeft = activeSpotRect.left;
 
     const clampedLeft = Math.max(
       12,
@@ -656,11 +985,41 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       Math.min(cardWidth - 22, Math.round(holeCenterX - clampedLeft))
     );
 
-    // For large map regions on desktop, dock right next to the spotlight horizontally!
-    if (spotRect.height > viewport.h * 0.36 && spaceRight >= cardWidth + 24) {
+    const isBottomDeckSpotlight =
+      !isInsideModal && activeSpotRect.top >= bottomProtectedTop - 16;
+
+    if (state.phase === 'deployment' && cue.key === 'deploy_zone') {
+      // Sit strictly below .deployment-phase-bar (✅ 确认部署) and strictly above the blue 4" deployment zone
+      const deployMaxTop = Math.max(
+        deploySafeTopMin,
+        Math.min(activeSpotRect.top - cardHeight - 14, maxCardTopAboveBottomHud)
+      );
+      const deployTop = Math.max(
+        deploySafeTopMin,
+        Math.min(Math.round(viewport.h * 0.24), deployMaxTop)
+      );
+      cardStyle = {
+        width: cardWidth,
+        left: clampedLeft,
+        top: deployTop,
+      };
+      arrowSide = 'bottom';
+    } else if (isBottomDeckSpotlight) {
+      // Strictly sit in the lower-middle canvas area ABOVE #activation-order-declare-bar & .selected-unit-bar
+      const dockedTop = Math.max(
+        safeTopMin,
+        Math.min(maxCardTopAboveBottomHud, activeSpotRect.top - cardHeight - 14)
+      );
+      cardStyle = {
+        width: cardWidth,
+        left: clampedLeft,
+        top: dockedTop,
+      };
+      arrowSide = 'bottom';
+    } else if (activeSpotRect.height > viewport.h * 0.36 && spaceRight >= cardWidth + 24) {
       const topPos = Math.max(
-        16,
-        Math.min(viewport.h - 210, Math.round(holeCenterY - 95))
+        safeTopMin,
+        Math.min(maxCardTopAboveBottomHud, Math.round(holeCenterY - cardHeight / 2))
       );
       cardStyle = {
         width: cardWidth,
@@ -668,47 +1027,48 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         top: topPos,
       };
       arrowSide = 'left';
-    } else if (spotRect.height > viewport.h * 0.36 && spaceLeft >= cardWidth + 24) {
+    } else if (activeSpotRect.height > viewport.h * 0.36 && spaceLeft >= cardWidth + 24) {
       const topPos = Math.max(
-        16,
-        Math.min(viewport.h - 210, Math.round(holeCenterY - 95))
+        safeTopMin,
+        Math.min(maxCardTopAboveBottomHud, Math.round(holeCenterY - cardHeight / 2))
       );
       cardStyle = {
         width: cardWidth,
-        left: spotRect.left - cardWidth - 16,
+        left: activeSpotRect.left - cardWidth - 16,
         top: topPos,
       };
       arrowSide = 'right';
-    } else if (spaceBelow >= 195 && (spaceBelow >= spaceAbove || spaceAbove < 185)) {
+    } else if (
+      spaceBelowProtected >= cardHeight + 16 &&
+      (spaceBelowProtected >= spaceAbove || spaceAbove < cardHeight + 16)
+    ) {
+      const belowTop = Math.min(maxCardTopAboveBottomHud, holeBottom + 14);
       cardStyle = {
         width: cardWidth,
         left: clampedLeft,
-        top: holeBottom + 14,
+        top: Math.max(safeTopMin, belowTop),
       };
       arrowSide = 'top';
-    } else if (spaceAbove >= 175) {
+    } else if (spaceAbove >= cardHeight + 14) {
+      const aboveTop = Math.max(
+        safeTopMin,
+        Math.min(maxCardTopAboveBottomHud, activeSpotRect.top - cardHeight - 14)
+      );
       cardStyle = {
         width: cardWidth,
         left: clampedLeft,
-        bottom: Math.max(10, viewport.h - spotRect.top + 14),
+        top: aboveTop,
       };
       arrowSide = 'bottom';
     } else {
-      // Fallback: place at top-right or top-center away from bottom button
       cardStyle = {
         width: cardWidth,
         left: clampedLeft,
-        top: 12,
+        top: safeTopMin,
       };
       arrowSide = 'none';
     }
   }
-
-  const isInsideModal = Boolean(
-    state.shootingModal ||
-      state.meleeModal ||
-      (state.phase === 'strategy' && !state.strategyInfo.decided)
-  );
 
   return (
     <div
@@ -717,7 +1077,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       data-cue-key={cue.key}
     >
       {/* Dimming Mask with Crisp Cutout Hole (pointer-events: none so target clicks go right through!) */}
-      {spotRect && !isInsideModal && (
+      {activeSpotRect && !isInsideModal && (
         <svg
           className="kt-spotlight-svg"
           width={viewport.w}
@@ -728,10 +1088,10 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             <mask id="kt-tutorial-cutout-mask">
               <rect x="0" y="0" width={viewport.w} height={viewport.h} fill="white" />
               <rect
-                x={spotRect.left}
-                y={spotRect.top}
-                width={spotRect.width}
-                height={spotRect.height}
+                x={activeSpotRect.left}
+                y={activeSpotRect.top}
+                width={activeSpotRect.width}
+                height={activeSpotRect.height}
                 rx="10"
                 ry="10"
                 fill="black"
@@ -750,14 +1110,14 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       )}
 
       {/* Animated Golden Spotlight Reticle Ring around Target */}
-      {spotRect && (
+      {activeSpotRect && (
         <div
           className="kt-spotlight-reticle"
           style={{
-            left: spotRect.left,
-            top: spotRect.top,
-            width: spotRect.width,
-            height: spotRect.height,
+            left: activeSpotRect.left,
+            top: activeSpotRect.top,
+            width: activeSpotRect.width,
+            height: activeSpotRect.height,
           }}
         >
           <span className="reticle-corner tl" />
@@ -801,8 +1161,38 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         </div>
 
         <div className="kt-coach-popover-body">
-          <div className="kt-coach-avatar-badge" aria-hidden="true">
-            {cue.icon}
+          <div
+            className="kt-coach-avatar-badge"
+            aria-hidden="true"
+            data-icon={cue.icon}
+          >
+            {cue.icon === '🎲' ? (
+              <svg
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <rect
+                  x="2.5"
+                  y="2.5"
+                  width="19"
+                  height="19"
+                  rx="4"
+                  fill="#fff7dc"
+                  stroke="#f5c542"
+                  strokeWidth="2"
+                />
+                <circle cx="7.5" cy="7.5" r="1.7" fill="#1b2028" />
+                <circle cx="16.5" cy="7.5" r="1.7" fill="#1b2028" />
+                <circle cx="12" cy="12" r="1.9" fill="#b83238" />
+                <circle cx="7.5" cy="16.5" r="1.7" fill="#1b2028" />
+                <circle cx="16.5" cy="16.5" r="1.7" fill="#1b2028" />
+              </svg>
+            ) : (
+              cue.icon
+            )}
           </div>
           <div className="kt-coach-text-col">
             <div className="kt-coach-title">{cue.title}</div>

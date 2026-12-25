@@ -166,7 +166,7 @@ export const LlmAiConfigModal: React.FC<LlmAiConfigModalProps> = ({
           </label>
 
           <label>
-            <span>API Key（仅存本机浏览器 localStorage，绝不上传任何中转服务器；本地 Ollama 可留空）</span>
+            <span>API Key（仅存本机安全本地存储，绝不上传任何中转服务器；本地 Ollama 可留空）</span>
             <input
               id="llm-apikey-input"
               type="password"

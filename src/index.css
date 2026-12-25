@@ -17,6 +17,10 @@
   --lime-cmd: #a5df36;
   --player-blue: #325682;
   --enemy-olive: #46593d;
+  --kt-safe-top: 0px;
+  --kt-safe-bottom: 0px;
+  --kt-capsule-pad-right: 0px;
+  --kt-capsule-bar-h: 32px;
 }
 
 * {
@@ -29,6 +33,7 @@ body,
   margin: 0;
   padding: 0;
   width: 100%;
+  min-height: 100vh;
   min-height: 100dvh;
   background-color: var(--metal-bg);
   color: #f4efe0;
@@ -57,6 +62,7 @@ button:disabled {
 
 /* ==================== SETUP SCREEN ==================== */
 .setup-outer-shell {
+  min-height: 100vh;
   min-height: 100dvh;
   max-width: 1240px;
   margin: 0 auto;
@@ -590,6 +596,7 @@ button:disabled {
 
 /* ==================== BATTLE SCREEN ==================== */
 .battle-app-shell {
+  height: 100vh;
   height: 100dvh;
   max-width: 1380px;
   margin: 0 auto;
@@ -607,11 +614,15 @@ button:disabled {
   border-bottom: 2px solid #3e4859;
 }
 
+.battle-topbar .topbar-row-1,
 .topbar-row-1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 10px;
+  padding-top: max(6px, var(--kt-safe-top, 0px));
+  padding-right: max(10px, var(--kt-capsule-pad-right, 0px));
+  padding-bottom: 5px;
+  padding-left: 10px;
   gap: 8px;
 }
 
@@ -644,6 +655,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: min(100%, calc(100vw - var(--kt-capsule-pad-right, 0px) - 16px));
 }
 
 .scoreboard-strip {
@@ -1066,7 +1078,7 @@ button:disabled {
   flex-shrink: 0;
   background: #202732;
   border-top: 3px solid #455163;
-  padding: 5px 8px 6px;
+  padding: 5px 8px max(6px, var(--kt-safe-bottom, 0px));
 }
 
 .selected-unit-bar {
@@ -1291,6 +1303,7 @@ button:disabled {
   position: relative;
   width: 100%;
   max-width: 520px;
+  max-height: 92vh;
   max-height: 92dvh;
   overflow-y: auto;
   background: var(--parchment);
@@ -2660,6 +2673,20 @@ button:disabled {
   align-items: stretch;
 }
 
+.stage-btn-pair.gameover-footer-actions {
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+}
+
+.stage-btn-pair.gameover-footer-actions > button {
+  width: 100%;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
 .cancel-half-btn {
   padding: 10px 12px;
   font-size: 13px;
@@ -2920,11 +2947,14 @@ button:disabled {
   height: 38px;
   border-radius: 7px;
   background: #222934;
+  color: #fff3c4;
   border: 2px solid #ffd54f;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 20px;
+  line-height: 1;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.15);
 }
 
@@ -3026,6 +3056,13 @@ button:disabled {
   margin-bottom: 6px;
 }
 
+.side-panel-head-flex .side-panel-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
 .wg-inline-link-btn {
   background: #2b4c6b;
   color: #d9f3ff;
@@ -3034,6 +3071,8 @@ button:disabled {
   padding: 2px 7px;
   font-size: 11px;
   font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .wg-inline-close-btn {
@@ -3146,6 +3185,7 @@ button:disabled {
   flex-direction: column;
   align-items: stretch;
   gap: 7px;
+  max-height: 44vh;
   max-height: 44dvh;
   overflow-y: auto;
   padding: 10px 12px;
@@ -6474,6 +6514,7 @@ button:disabled {
   display: block;
   outline: 2px solid #14171d;
   cursor: crosshair;
+  touch-action: none;
 }
 
 .canvas-scroll-viewport.is-zoomed,
@@ -6555,8 +6596,12 @@ button:disabled {
     border-right: none;
   }
 
+  .battle-topbar .topbar-row-1,
   .topbar-row-1 {
-    padding: 2px 10px;
+    padding-top: max(6px, var(--kt-safe-top, 0px));
+    padding-right: max(10px, var(--kt-capsule-pad-right, 0px));
+    padding-bottom: 4px;
+    padding-left: 10px;
     gap: 6px;
   }
 
@@ -6632,7 +6677,7 @@ button:disabled {
   }
 
   .battle-bottom-deck {
-    padding: 3px 8px 5px;
+    padding: 3px 8px max(5px, var(--kt-safe-bottom, 0px));
     border-top-width: 2px;
   }
 
@@ -6754,11 +6799,26 @@ button:disabled {
     min-height: 28px;
   }
 
-  .topbar-row-1, .objective-status-bar, .chess-match-strip,
+  .objective-status-bar, .chess-match-strip,
   .deployment-phase-bar, .strategy-phase-bar, .puzzle-goal-banner,
   .order-declare-bar, .battle-bottom-deck, .contextual-subtray {
     padding: 4px 6px;
     gap: 5px;
+  }
+
+  .battle-topbar .topbar-row-1,
+  .topbar-row-1 {
+    flex-wrap: wrap;
+    align-items: center;
+    padding-top: max(6px, var(--kt-safe-top, 0px));
+    padding-right: max(8px, var(--kt-capsule-pad-right, 0px));
+    padding-bottom: 5px;
+    padding-left: 8px;
+    gap: 5px;
+  }
+
+  .battle-bottom-deck {
+    padding-bottom: max(4px, var(--kt-safe-bottom, 0px));
   }
 
   .topbar-right-btns, .obj-right-btns, .obj-pills-wrap, .chess-tools-btns,
@@ -6766,11 +6826,20 @@ button:disabled {
     gap: 4px;
   }
 
-  .topbar-right-btns, .obj-right-btns {
+  .obj-right-btns {
     min-width: 0;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .topbar-right-btns {
+    min-width: 0;
+    flex-wrap: wrap;
+    max-width: 100%;
+    overflow-x: visible;
+    padding-right: 0;
     padding-bottom: 2px;
   }
 
@@ -6788,7 +6857,8 @@ button:disabled {
   }
 
   .mission-title-btn {
-    flex: 0 0 30%;
+    flex: 1 1 auto;
+    max-width: 100%;
     padding: 2px;
   }
 
@@ -6864,6 +6934,7 @@ button:disabled {
     bottom: 12px;
     transform: translateX(-50%);
     width: min(760px, calc(100vw - 16px));
+    max-height: 66vh;
     max-height: 66dvh;
     z-index: 65;
   }
@@ -6874,7 +6945,9 @@ button:disabled {
 
   .quick-chat-popover {
     position: fixed;
+    inset: 20vh 6px auto auto;
     inset: 20dvh 6px auto auto;
+    max-height: 64vh;
     max-height: 64dvh;
     overflow: auto;
   }
@@ -6909,6 +6982,7 @@ button:disabled {
   }
 
   .battle-action-panels {
+    max-height: 55vh;
     max-height: 55dvh;
   }
 
@@ -6977,10 +7051,12 @@ button:disabled {
   }
 
   .battle-status-panels {
+    max-height: 33vh;
     max-height: 33dvh;
   }
 
   .battle-action-panels {
+    max-height: 34vh;
     max-height: 34dvh;
   }
 
@@ -7058,4 +7134,223 @@ button:disabled {
   .floor-layer-toolbar .switch-floor-inplace-btn {
     grid-column: 1 / -1;
   }
+}
+
+/* ==================== COSMETIC PIXEL D6 DICE SKINS (5 SETS) ==================== */
+.px-d6-wrap.dice-skin-standard .px-d6-cube {
+  /* Classic ivory & gunmetal steel tactical dice */
+  border-color: #1a1d24;
+}
+
+.px-d6-wrap.dice-skin-plasma .px-d6-cube {
+  background: linear-gradient(180deg, #102a43 0%, #0b1b2b 100%);
+  border-color: #00e5ff;
+  box-shadow: inset 0 2px 0 rgba(132, 255, 255, 0.45),
+    0 4px 0 #072238, 0 0 12px rgba(0, 229, 255, 0.48);
+}
+
+.px-d6-wrap.dice-skin-plasma .px-pip-cell.dot {
+  background: #84ffff;
+  box-shadow: 0 0 6px rgba(0, 229, 255, 0.9);
+}
+
+.px-d6-wrap.dice-skin-plasma.variant-crit .px-d6-cube {
+  background: linear-gradient(180deg, #29b6f6 0%, #0277bd 100%);
+  border-color: #e0f7fa;
+  box-shadow: inset 0 3px 0 #b3e5fc, 0 4px 0 #013c63,
+    0 0 16px rgba(132, 255, 255, 0.85);
+}
+
+.px-d6-wrap.dice-skin-plasma.variant-crit .px-pip-cell.dot {
+  background: #ffffff;
+}
+
+.px-d6-wrap.dice-skin-ork .px-d6-cube {
+  background: linear-gradient(180deg, #8e2420 0%, #5c1411 100%);
+  border-color: #ffab40;
+  box-shadow: inset 0 2px 0 rgba(255, 215, 64, 0.35),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.4), 0 4px 0 #2e0a08;
+}
+
+.px-d6-wrap.dice-skin-ork .px-pip-cell.dot {
+  background: #ffd740;
+  box-shadow: 0 1px 0 #2e0a08;
+}
+
+.px-d6-wrap.dice-skin-ork.variant-crit .px-d6-cube {
+  background: linear-gradient(180deg, #ff7043 0%, #bf360c 100%);
+  border-color: #fff176;
+  box-shadow: inset 0 3px 0 #ffe082, 0 4px 0 #4e1204,
+    0 0 14px rgba(255, 110, 64, 0.78);
+}
+
+.px-d6-wrap.dice-skin-ork.variant-crit .px-pip-cell.dot {
+  background: #fffde7;
+}
+
+.px-d6-wrap.dice-skin-gold .px-d6-cube {
+  background: linear-gradient(180deg, #ffe082 0%, #d4a017 100%);
+  border-color: #5d3a00;
+  box-shadow: inset 0 3px 0 #fff8e1, inset 0 -3px 0 rgba(93, 58, 0, 0.35),
+    0 4px 0 #3d2500, 0 0 10px rgba(245, 197, 66, 0.55);
+}
+
+.px-d6-wrap.dice-skin-gold .px-pip-cell.dot {
+  background: #1b1200;
+  box-shadow: 0 1px 0 rgba(255, 248, 225, 0.5);
+}
+
+.px-d6-wrap.dice-skin-gold.variant-crit .px-d6-cube {
+  background: linear-gradient(180deg, #fff59d 0%, #ffb300 100%);
+  border-color: #8e1515;
+  box-shadow: inset 0 3px 0 #ffffff, 0 4px 0 #5c0c0c,
+    0 0 16px rgba(255, 213, 79, 0.85);
+}
+
+.px-d6-wrap.dice-skin-bone .px-d6-cube {
+  background: linear-gradient(180deg, #27232b 0%, #151218 100%);
+  border-color: #69f0ae;
+  box-shadow: inset 0 2px 0 rgba(207, 216, 220, 0.25),
+    0 4px 0 #0a080d, 0 0 12px rgba(105, 240, 174, 0.42);
+}
+
+.px-d6-wrap.dice-skin-bone .px-pip-cell.dot {
+  background: #69f0ae;
+  box-shadow: 0 0 6px rgba(105, 240, 174, 0.9);
+}
+
+.px-d6-wrap.dice-skin-bone.variant-crit .px-d6-cube {
+  background: linear-gradient(180deg, #311b92 0%, #1a0b3c 100%);
+  border-color: #b9f6ca;
+  box-shadow: inset 0 3px 0 rgba(179, 136, 255, 0.55), 0 4px 0 #0d051f,
+    0 0 16px rgba(105, 240, 174, 0.85);
+}
+
+.px-d6-wrap.dice-skin-bone.variant-crit .px-pip-cell.dot {
+  background: #b9f6ca;
+}
+
+.px-d6-wrap.dice-skin-plasma.variant-fail .px-d6-cube,
+.px-d6-wrap.dice-skin-ork.variant-fail .px-d6-cube,
+.px-d6-wrap.dice-skin-gold.variant-fail .px-d6-cube,
+.px-d6-wrap.dice-skin-bone.variant-fail .px-d6-cube,
+.px-d6-wrap.dice-skin-plasma.variant-discarded .px-d6-cube,
+.px-d6-wrap.dice-skin-ork.variant-discarded .px-d6-cube,
+.px-d6-wrap.dice-skin-gold.variant-discarded .px-d6-cube,
+.px-d6-wrap.dice-skin-bone.variant-discarded .px-d6-cube {
+  opacity: 0.62;
+  filter: saturate(0.5);
+}
+
+/* ==================== GAME OVER COMMANDER REWARD BANNER ==================== */
+.gameover-reward-banner {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #1d2633 0%, #2a3342 100%);
+  border: 2px solid #d4a017;
+  color: #f6efe0;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 179, 0.25);
+}
+
+.grb-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.grb-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #ffe082;
+}
+
+.grb-level-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(242, 200, 53, 0.16);
+  border: 1px solid #f2c835;
+  color: #fff3c4;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.grb-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.grb-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 900;
+  background: rgba(15, 20, 28, 0.72);
+  border: 1px solid #4d5d73;
+}
+
+.grb-stat-chip.gold {
+  border-color: #f5c542;
+  color: #ffe082;
+}
+
+.grb-stat-chip.xp {
+  border-color: #4fc3f7;
+  color: #b3e5fc;
+}
+
+.grb-xp-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(10, 14, 20, 0.75);
+  overflow: hidden;
+  border: 1px solid #3c4a5e;
+  margin-bottom: 6px;
+}
+
+.grb-xp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #29b6f6 0%, #ffe082 100%);
+  border-radius: 999px;
+}
+
+.grb-highlight-callout {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.grb-highlight-callout.levelup {
+  background: linear-gradient(90deg, rgba(212, 160, 23, 0.34), rgba(255, 224, 130, 0.14));
+  border: 1px solid #ffd54f;
+  color: #fff8dc;
+}
+
+.grb-highlight-callout.unlock {
+  background: linear-gradient(90deg, rgba(105, 240, 174, 0.2), rgba(79, 195, 247, 0.14));
+  border: 1px solid #69f0ae;
+  color: #dcffe8;
+}
+
+.grb-highlight-callout.chest {
+  background: rgba(79, 195, 247, 0.16);
+  border: 1px solid #4fc3f7;
+  color: #e1f5fe;
+}
+
+.grb-highlight-callout.warn {
+  background: rgba(239, 83, 80, 0.2);
+  border: 1px solid #ef5350;
+  color: #ffcdd2;
 }

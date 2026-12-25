@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
+import { platformViewport } from '../platform';
 import { boardView, type Point } from './boardViewport';
 
 function pinch(points: Map<number, Point>) {
@@ -19,7 +20,7 @@ export function useBoardViewport() {
   const didDrag = useRef(false);
   const pinchStart = useRef<(ReturnType<typeof pinch> & { view: typeof view.current }) | null>(null);
 
-  // Apply geometry in the same frame as ResizeObserver and pointer events.
+  // Apply geometry in the same frame as resize observer and pointer events.
   // Only the percentage readout needs a React update during navigation.
   const show = useCallback((next: typeof view.current) => {
     const canvas = canvasRef.current;
@@ -46,8 +47,7 @@ export function useBoardViewport() {
       show(boardView({ width, height }, view.current));
     };
     resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(vp);
+    const unobserveResize = platformViewport.observeResize(vp, resize);
     const onWheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaY) < 0.5) return;
       e.preventDefault();
@@ -59,7 +59,7 @@ export function useBoardViewport() {
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
     return () => {
-      observer.disconnect();
+      unobserveResize();
       vp.removeEventListener('wheel', onWheel);
     };
   }, [show]);
@@ -84,12 +84,7 @@ export function useBoardViewport() {
     active.set(e.pointerId, point(e));
     if (active.size === 2) pinchStart.current = { ...pinch(active), view: view.current };
     // Capture on the original target so an ordinary tap still clicks the canvas.
-    try {
-      (e.target as Element).setPointerCapture(e.pointerId);
-    } catch (error) {
-      // The pointer may already have been cancelled when the device folded.
-      if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error;
-    }
+    platformViewport.trySetPointerCapture(e.target, e.pointerId);
   };
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {

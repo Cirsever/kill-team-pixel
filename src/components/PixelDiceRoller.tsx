@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { RolledDie } from '../types/game';
+import { DEFAULT_VFX_ID, resolveDiceSkinClass } from '../data/cosmetics';
 
 // Classic D6 pip positions in a 3x3 grid (indices 0..8)
 const PIP_PATTERNS: Record<number, number[]> = {
@@ -11,7 +12,7 @@ const PIP_PATTERNS: Record<number, number[]> = {
   6: [0, 2, 3, 5, 6, 8],
 };
 
-interface PixelD6FaceProps {
+export interface PixelD6FaceProps {
   value?: number; // 1..6; if undefined, renders '?' unrolled slot
   variant:
     | 'unrolled'
@@ -26,6 +27,8 @@ interface PixelD6FaceProps {
   isTumbling?: boolean;
   label?: string;
   canReroll?: boolean;
+  diceSkinClass?: string;
+  diceSkinId?: string;
   onClick?: () => void;
 }
 
@@ -35,9 +38,12 @@ export const PixelD6Cube: React.FC<PixelD6FaceProps> = ({
   isTumbling = false,
   label,
   canReroll = false,
+  diceSkinClass,
+  diceSkinId = DEFAULT_VFX_ID,
   onClick,
 }) => {
   const [scrambleVal, setScrambleVal] = useState<number>(() => ((value ?? 3) % 6) + 1);
+  const resolvedSkinClass = resolveDiceSkinClass(diceSkinClass, diceSkinId);
 
   useEffect(() => {
     if (!isTumbling) return;
@@ -53,9 +59,9 @@ export const PixelD6Cube: React.FC<PixelD6FaceProps> = ({
   return (
     <button
       type="button"
-      className={`px-d6-wrap variant-${isTumbling ? 'tumbling' : variant} ${
-        canReroll && !isTumbling ? 'reroll-ready' : ''
-      }`}
+      className={`px-d6-wrap ${resolvedSkinClass} variant-${
+        isTumbling ? 'tumbling' : variant
+      } ${canReroll && !isTumbling ? 'reroll-ready' : ''}`}
       disabled={!canReroll || isTumbling}
       onClick={canReroll && !isTumbling ? onClick : undefined}
       title={
@@ -64,7 +70,7 @@ export const PixelD6Cube: React.FC<PixelD6FaceProps> = ({
           : undefined
       }
     >
-      <div className={`px-d6-cube ${isTumbling ? 'anim-tumble' : 'anim-land'}`}>
+      <div className={`px-d6-cube ${resolvedSkinClass} ${isTumbling ? 'anim-tumble' : 'anim-land'}`}>
         {variant === 'cover' && !isTumbling ? (
           <span className="px-d6-special-icon">🛡️</span>
         ) : variant === 'pierced' ? (
@@ -94,13 +100,15 @@ export const PixelD6Cube: React.FC<PixelD6FaceProps> = ({
   );
 };
 
-interface AnimatedDiceRowProps {
+export interface AnimatedDiceRowProps {
   dice: RolledDie[];
   expectedCount?: number;
   autoCoverCount?: number;
   piercedCount?: number;
   rollTriggerKey: string | number;
   canRerollFail?: boolean;
+  diceSkinClass?: string;
+  diceSkinId?: string;
   onRerollDie?: (dieId: string) => void;
   onAnimationComplete?: () => void;
 }
@@ -112,11 +120,14 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
   piercedCount = 0,
   rollTriggerKey,
   canRerollFail = false,
+  diceSkinClass,
+  diceSkinId = DEFAULT_VFX_ID,
   onRerollDie,
   onAnimationComplete,
 }) => {
   const [landedCount, setLandedCount] = useState<number>(0);
   const [rerollingDieId, setRerollingDieId] = useState<string | null>(null);
+  const resolvedSkinClass = resolveDiceSkinClass(diceSkinClass, diceSkinId);
 
   useEffect(() => {
     if (dice.length === 0) return;
@@ -151,7 +162,7 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
   // Unrolled Preview Slots before rolling!
   if (dice.length === 0) {
     return (
-      <div className="px-dice-tray-row">
+      <div className={`px-dice-tray-row ${resolvedSkinClass}`}>
         {Array.from({ length: expectedCount }).map((_, idx) => {
           const isLockedCover = idx < autoCoverCount;
           return (
@@ -159,6 +170,8 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
               key={`slot_${idx}`}
               variant={isLockedCover ? 'cover' : 'unrolled'}
               label={isLockedCover ? '掩体保底' : `待投 #${idx + 1}`}
+              diceSkinClass={resolvedSkinClass}
+              diceSkinId={diceSkinId}
             />
           );
         })}
@@ -167,6 +180,8 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
             key={`pierce_${idx}`}
             variant="pierced"
             label="穿甲扣除"
+            diceSkinClass={resolvedSkinClass}
+            diceSkinId={diceSkinId}
           />
         ))}
       </div>
@@ -174,7 +189,7 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
   }
 
   return (
-    <div className="px-dice-tray-row">
+    <div className={`px-dice-tray-row ${resolvedSkinClass}`}>
       {dice.map((d, idx) => {
         const isStillTumbling =
           (idx >= landedCount &&
@@ -218,6 +233,8 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
             isTumbling={isStillTumbling}
             label={caption}
             canReroll={canRerollFail && d.status === 'fail' && !isStillTumbling}
+            diceSkinClass={resolvedSkinClass}
+            diceSkinId={diceSkinId}
             onClick={() => handleSingleReroll(d.id)}
           />
         );
@@ -227,8 +244,12 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
           key={`pierce_end_${idx}`}
           variant="pierced"
           label="穿甲扣除"
+          diceSkinClass={resolvedSkinClass}
+          diceSkinId={diceSkinId}
         />
       ))}
     </div>
   );
 };
+
+export const PixelDiceTray = AnimatedDiceRow;
