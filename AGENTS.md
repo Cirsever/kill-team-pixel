@@ -23,13 +23,13 @@ This repository contains the complete, self-contained dual-platform web & WeChat
    - Shared `server/apiMiddleware.ts` providing Guest/Web Account/WeChat `wxTicket` auth (scrypt + burn-on-read 60s ticket), monotonic union cloud profile sync (`/api/profile/*`), and TTL-pruned 4-digit PVP rooms (`/api/rooms/*`).
    - Lightweight WeChat Mini-Program shell (`wechat-miniprogram/`, `~13 KB` < `120 KB` target) and WeChat Mini-Game adapter (`wechat-minigame/`).
 5. **Shift-Left Engineering Gates & Post-Build Release Verification (`scripts/lint-game-invariants.mjs`, `scripts/verify-release-system.mjs`)**:
-   - **28 Automated Shift-Left Rules (`INV-01..15` + `WX-01..13`)** enforced on every `npm run lint` and `npm run build` (stance terminology, zone token fallback, 100% HD sprite coverage, Zero-P2W isolation, pedestal `centerAlpha <= 0.22`, cross-file price/unlock parity, zero leaked internal identifiers in Chinese UI copy, tutorial overlay anti-occlusion clamping, CSS `vh` before every `dvh`, mobile `.topbar-row-1` capsule-padding preservation, `canvasFactory`, WeChat manifest/JS checks, zero Node leaks in client SDK, `wxTicket` isolation, zero `window.setTimeout/Interval`, and static-host relative `index.html` assets + local-vault auth fallback).
+   - **29 Automated Shift-Left Rules (`INV-01..15` + `WX-01..14`)** enforced on every `npm run lint` and `npm run build` (stance terminology, zone token fallback, 100% HD sprite coverage, Zero-P2W isolation, pedestal `centerAlpha <= 0.22`, cross-file price/unlock parity, zero leaked internal identifiers in Chinese UI copy, tutorial overlay anti-occlusion clamping, CSS `vh` before every `dvh`, mobile `.topbar-row-1` capsule-padding preservation, mobile `.battle-status-panels`/`.battle-action-panels` safe-area `max-height`, `canvasFactory`, WeChat manifest/JS checks, zero Node leaks in client SDK, `wxTicket` isolation, zero `window.setTimeout/Interval`, and static-host relative `index.html` assets + local-vault auth fallback).
    - **Post-Build System Verifier (`scripts/verify-release-system.mjs`)** validates `dist/` hashed assets & v2 markers, `wechat-miniprogram/` & `wechat-minigame/` integrity, and standalone HTML offline closure (`< 2.2 MB`).
 
 ## Build, Test & Static Site Deployment Commands
 ```bash
 npm install
-npm run lint                 # oxlint --deny-warnings + 28-rule shift-left invariant linter
+npm run lint                 # oxlint --deny-warnings + 29-rule shift-left invariant linter
 npm test -- --run            # Run full Vitest gameplay, platform SDK, progression, cosmetics & invariant suites
 npm run build                # Runs lint -> tsc -b -> vite build -> post-build verify-release-system.mjs
 npm run build:standalone     # Runs full build -> Preact single-file HTML -> standalone release verification

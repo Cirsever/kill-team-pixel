@@ -100,9 +100,28 @@ export function getApiBaseUrl(): string {
   return '';
 }
 
+export function isStaticPagesHostWithoutApi(): boolean {
+  if (getApiBaseUrl()) {
+    return false;
+  }
+  try {
+    const scope = globalThis as unknown as {
+      location?: { hostname?: string };
+      window?: { location?: { hostname?: string } };
+    };
+    const hostname = (scope.location?.hostname ?? scope.window?.location?.hostname ?? '')
+      .trim()
+      .toLowerCase();
+    return hostname.endsWith('.github.io');
+  } catch {
+    return false;
+  }
+}
+
 export const platformEnv = {
   detectPlatformKind,
   isOfflineStandalone,
+  isStaticPagesHostWithoutApi,
   getApiBaseUrl,
   getWxGlobal,
 };

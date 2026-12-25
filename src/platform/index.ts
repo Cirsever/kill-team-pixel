@@ -16,7 +16,14 @@ export type {
   WxWindowInfoLike,
 } from './types';
 
-export { detectPlatformKind, getApiBaseUrl, getWxGlobal, isOfflineStandalone, platformEnv } from './env';
+export {
+  detectPlatformKind,
+  getApiBaseUrl,
+  getWxGlobal,
+  isOfflineStandalone,
+  isStaticPagesHostWithoutApi,
+  platformEnv,
+} from './env';
 export { platformStorage } from './storage';
 export { apiClient, ExternalHttpError, getApiBearerToken, setApiBearerToken } from './apiClient';
 export { AUTH_SESSION_STORAGE_KEY, platformAuth } from './auth';

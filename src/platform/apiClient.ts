@@ -1,4 +1,10 @@
-import { detectPlatformKind, getApiBaseUrl, getWxGlobal, isOfflineStandalone } from './env';
+import {
+  detectPlatformKind,
+  getApiBaseUrl,
+  getWxGlobal,
+  isOfflineStandalone,
+  isStaticPagesHostWithoutApi,
+} from './env';
 import type {
   ApiRequestOptions,
   ApiResult,
@@ -113,6 +119,17 @@ function isStaticHostApiRejection(path: string, status: number, parsed: unknown)
 async function request<T>(path: string, init?: ApiRequestOptions): Promise<ApiResult<T>> {
   const baseUrl = getApiBaseUrl();
   const isAbsolute = /^https?:\/\//i.test(path);
+
+  if (
+    path.startsWith('/api/') &&
+    ((isOfflineStandalone() && !baseUrl) || isStaticPagesHostWithoutApi())
+  ) {
+    return {
+      ok: false,
+      offline: true,
+      error: 'Static host local mode',
+    };
+  }
 
   if (isOfflineStandalone() && !baseUrl && !isAbsolute) {
     return {

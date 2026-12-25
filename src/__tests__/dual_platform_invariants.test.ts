@@ -87,6 +87,7 @@ interface LinterModule {
   checkWx11NoWindowTimers: (files: Record<string, string>) => Violation[];
   checkWx12TopbarCapsulePadding: (files: Record<string, string>) => Violation[];
   checkWx13StaticHostPortability: (indexHtmlSrc: string, authSrc: string) => Violation[];
+  checkWx14MobilePanelSafeArea: (files: Record<string, string>) => Violation[];
 }
 
 interface ServerMergeModule {
@@ -108,14 +109,14 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 28-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 28 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 29-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 29 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(28);
+    expect(report.totalRules).toBe(29);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(28);
+    expect(report.passedCount).toBe(29);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
@@ -125,6 +126,7 @@ describe('Shift-Left 28-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
+    expect(ruleIds).toContain('WX-14');
   });
 
   it('catches synthetic INV-01..15 regressions ("watch-it-fail")', async () => {
@@ -262,7 +264,7 @@ describe('Shift-Left 28-Rule Invariant Linter — Live Repo & Negative "Watch-It
     ).toBe(0);
   });
 
-  it('catches synthetic WX-01..13 dual-platform regressions ("watch-it-fail")', async () => {
+  it('catches synthetic WX-01..14 dual-platform regressions ("watch-it-fail")', async () => {
     const linter = await loadLinter();
 
     // WX-01: raw localStorage / sessionStorage (but ignores strings & comments)
@@ -388,6 +390,34 @@ describe('Shift-Left 28-Rule Invariant Linter — Live Repo & Negative "Watch-It
         `<link rel="icon" type="image/svg+xml" href="./favicon.svg" />`,
         `const VAULT_KEY = 'kt_local_accounts_vault_v2';`
       ).length
+    ).toBe(0);
+
+    // WX-14: mobile .battle-status-panels / .battle-action-panels max-height missing safe-area vars
+    expect(
+      linter.checkWx14MobilePanelSafeArea({
+        'src/index.css': [
+          `@media (max-width: 539px), (max-width: 1059px) and (max-aspect-ratio: 4/5) {`,
+          `  .battle-status-panels { max-height: 33vh; max-height: 33dvh; }`,
+          `  .battle-action-panels { max-height: 34vh; max-height: 34dvh; }`,
+          `}`,
+        ].join('\n'),
+      }).length
+    ).toBe(2);
+    expect(
+      linter.checkWx14MobilePanelSafeArea({
+        'src/index.css': [
+          `@media (max-width: 539px), (max-width: 1059px) and (max-aspect-ratio: 4/5) {`,
+          `  .battle-status-panels {`,
+          `    max-height: calc(36vh + var(--kt-safe-top, 0px));`,
+          `    max-height: calc(36dvh + var(--kt-safe-top, 0px));`,
+          `  }`,
+          `  .battle-action-panels {`,
+          `    max-height: calc(34vh + var(--kt-safe-bottom, 0px));`,
+          `    max-height: calc(34dvh + var(--kt-safe-bottom, 0px));`,
+          `  }`,
+          `}`,
+        ].join('\n'),
+      }).length
     ).toBe(0);
   });
 });

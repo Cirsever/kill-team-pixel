@@ -2,9 +2,9 @@
 /**
  * Kill Team: Chibi Ops — Shift-Left Engineering & Dual-Platform Invariant Linter.
  *
- * Pure Node.js (zero external npm deps). Enforces 28 hard gates:
+ * Pure Node.js (zero external npm deps). Enforces 29 hard gates:
  *   - INV-01..15: Gameplay rules, visual budget, UI polish, anti-regression & cross-file parity
- *   - WX-01..13 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host portability & safety
+ *   - WX-01..14 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host portability & safety
  *
  * Exports every rule checker so Vitest can prove negative ("watch-it-fail") detection.
  */
@@ -1557,7 +1557,96 @@ export function checkWx13StaticHostPortability(indexHtmlSrc, authSrc) {
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 28 RULES) ====================
+/** WX-14: Mobile battle panels max-height must include --kt-safe-top / --kt-safe-bottom */
+export function checkWx14MobilePanelSafeArea(cssFilesMap) {
+  const violations = [];
+  let foundMobileBlock = false;
+  let hasStatusSafeTop = false;
+  let hasActionSafeBottom = false;
+
+  for (const [relPath, raw] of Object.entries(cssFilesMap)) {
+    const clean = stripCssCommentsPreservingLines(raw);
+    const mediaRe = /@media\s*([^{]+)\{/g;
+    let mm;
+    while ((mm = mediaRe.exec(clean)) !== null) {
+      const condition = mm[1];
+      if (!/max-width\s*:\s*539px/i.test(condition)) continue;
+
+      const mediaBlock = extractBraceBlock(clean, mm.index);
+      if (!mediaBlock) continue;
+      foundMobileBlock = true;
+      const mediaInner = mediaBlock.slice(1, -1);
+
+      const ruleRe = /([^{}@;]+)\{([^{}]*)\}/g;
+      let rm;
+      while ((rm = ruleRe.exec(mediaInner)) !== null) {
+        const selector = rm[1].trim();
+        const body = rm[2];
+        const line = getLineNumberFromIndex(clean, mm.index + 1 + rm.index);
+
+        const maxHeightMatches = [...body.matchAll(/max-height\s*:\s*([^;]+)/gi)];
+        if (maxHeightMatches.length === 0) continue;
+
+        if (/\.battle-status-panels\b/.test(selector)) {
+          const allIncludeSafeTop = maxHeightMatches.every((d) =>
+            /var\(\s*--kt-safe-top\b/.test(d[1])
+          );
+          if (allIncludeSafeTop) {
+            hasStatusSafeTop = true;
+          } else {
+            violations.push({
+              file: relPath,
+              line,
+              detail:
+                'Mobile .battle-status-panels max-height must incorporate var(--kt-safe-top, 0px) so WeChat safe-area never clips .deployment-phase-bar',
+            });
+          }
+        }
+
+        if (/\.battle-action-panels\b/.test(selector)) {
+          const allIncludeSafeBottom = maxHeightMatches.every((d) =>
+            /var\(\s*--kt-safe-bottom\b/.test(d[1])
+          );
+          if (allIncludeSafeBottom) {
+            hasActionSafeBottom = true;
+          } else {
+            violations.push({
+              file: relPath,
+              line,
+              detail:
+                'Mobile .battle-action-panels max-height must incorporate var(--kt-safe-bottom, 0px) so WeChat safe-area never clips .strategy-phase-bar',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (!foundMobileBlock || !hasStatusSafeTop) {
+    if (!violations.some((v) => v.detail.includes('.battle-status-panels'))) {
+      violations.push({
+        file: 'src/index.css',
+        line: 1,
+        detail:
+          'Mobile @media (max-width: 539px) must define .battle-status-panels max-height with var(--kt-safe-top, 0px)',
+      });
+    }
+  }
+  if (!foundMobileBlock || !hasActionSafeBottom) {
+    if (!violations.some((v) => v.detail.includes('.battle-action-panels'))) {
+      violations.push({
+        file: 'src/index.css',
+        line: 1,
+        detail:
+          'Mobile @media (max-width: 539px) must define .battle-action-panels max-height with var(--kt-safe-bottom, 0px)',
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 29 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
   const srcDir = path.join(repoRoot, 'src');
@@ -1791,6 +1880,11 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
       name: 'Static-host portability (relative index.html favicon & local-vault auth fallback)',
       violations: checkWx13StaticHostPortability(indexHtmlSrc, authSrc),
     },
+    {
+      id: 'WX-14',
+      name: 'Mobile .battle-status-panels/.battle-action-panels max-height includes safe-area vars',
+      violations: checkWx14MobilePanelSafeArea(cssMap),
+    },
   ];
 
   const totalViolations = results.reduce((sum, r) => sum + r.violations.length, 0);
@@ -1814,7 +1908,7 @@ const isMainModule =
 if (isMainModule) {
   const report = runAllInvariantChecks(DEFAULT_REPO_ROOT);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (28 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (29 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);

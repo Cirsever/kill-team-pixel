@@ -7051,13 +7051,13 @@ button:disabled {
   }
 
   .battle-status-panels {
-    max-height: 33vh;
-    max-height: 33dvh;
+    max-height: calc(36vh + var(--kt-safe-top, 0px));
+    max-height: calc(36dvh + var(--kt-safe-top, 0px));
   }
 
   .battle-action-panels {
-    max-height: 34vh;
-    max-height: 34dvh;
+    max-height: calc(34vh + var(--kt-safe-bottom, 0px));
+    max-height: calc(34dvh + var(--kt-safe-bottom, 0px));
   }
 
   .wr-mid, .strat-hint, .deploy-next-phase {

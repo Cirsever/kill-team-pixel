@@ -564,4 +564,53 @@ describe('platform.apiClient & platform.auth', () => {
     expect(serverErr.offline).toBeFalsy();
     expect(serverErr.error).toContain('通行口令错误');
   });
+
+  it('short-circuits /api/* requests on *.github.io with empty API base URL (0 fetch calls) and logs in via local vault', async () => {
+    setGlobal('window', {
+      location: {
+        protocol: 'https:',
+        hostname: 'cirsever.github.io',
+        search: '',
+        pathname: '/kill-team-pixel/',
+        origin: 'https://cirsever.github.io',
+        hash: '',
+      },
+    });
+    expect(platform.env.isStaticPagesHostWithoutApi()).toBe(true);
+
+    const fetchMock = vi.fn().mockRejectedValue(new Error('Should not call fetch on *.github.io'));
+    setGlobal('fetch', fetchMock);
+
+    const guestProfile = {
+      schemaVersion: 2,
+      uid: 'guest_gh_pages',
+      authMode: 'guest',
+      nickname: 'GitHubPages测试员',
+      level: 1,
+      xp: 0,
+      gold: 200,
+      unlockedRosterIds: ['aod_intercession', 'sw_wolf_scouts', 'ork_kommandos'],
+      ownedCosmeticIds: ['skin_default'],
+      updatedAt: 1000,
+    };
+
+    const loginRes = await platform.auth.loginWebAccount('PagesWolf', 'fenris2026', guestProfile);
+    expect(loginRes.ok).toBe(true);
+    expect(loginRes.offline).toBe(true);
+    expect(loginRes.data?.session.authMode).toBe('web_account');
+    expect(loginRes.data?.session.accountHandle).toBe('PagesWolf');
+    expect(loginRes.data?.session.uid).toMatch(/^acc_local_/);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // Direct /api/* call also short-circuits cleanly without calling fetch
+    const roomRes = await platform.apiClient.createRoom({ rosterId: 'sw_wolf_scouts' });
+    expect(roomRes.ok).toBe(false);
+    expect(roomRes.offline).toBe(true);
+    expect(roomRes.error).toBe('Static host local mode');
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // When explicit API base URL is configured, isStaticPagesHostWithoutApi() returns false
+    setGlobal('__KT_API_BASE_URL__', 'https://api.example.com');
+    expect(platform.env.isStaticPagesHostWithoutApi()).toBe(false);
+  });
 });
