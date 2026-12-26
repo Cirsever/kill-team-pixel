@@ -343,7 +343,16 @@ export function verifyReleaseSystem({
   const wechatMiniGame = checkWechatDirectory(
     repoRoot,
     'wechat-minigame',
-    [{ rel: 'game.json' }, { rel: 'project.config.json' }],
+    [
+      {
+        rel: 'game.json',
+        assertFn: (j) =>
+          j?.deviceOrientation !== 'portrait' && j?.deviceOrientation !== 'landscape'
+            ? 'deviceOrientation must be "portrait" or "landscape"'
+            : null,
+      },
+      { rel: 'project.config.json' },
+    ],
     null
   );
   const standalone = checkStandaloneHtml(repoRoot, requireStandalone);
@@ -358,6 +367,16 @@ export function verifyReleaseSystem({
   };
 }
 
+export function runReleaseVerification({
+  rootDir = DEFAULT_REPO_ROOT,
+  checkStandalone = false,
+} = {}) {
+  return verifyReleaseSystem({
+    repoRoot: rootDir,
+    requireStandalone: checkStandalone,
+  });
+}
+
 // ==================== CLI ENTRYPOINT ====================
 
 const isMainModule =
@@ -365,8 +384,15 @@ const isMainModule =
 
 if (isMainModule) {
   const requireStandalone = process.argv.includes('--standalone');
+  const rootArgIdx = process.argv.indexOf('--root');
+  const cliRoot =
+    rootArgIdx !== -1 && process.argv[rootArgIdx + 1]
+      ? path.resolve(process.argv[rootArgIdx + 1])
+      : process.env.KT_REPO_ROOT
+      ? path.resolve(process.env.KT_REPO_ROOT)
+      : DEFAULT_REPO_ROOT;
   const report = verifyReleaseSystem({
-    repoRoot: DEFAULT_REPO_ROOT,
+    repoRoot: cliRoot,
     requireStandalone,
   });
 

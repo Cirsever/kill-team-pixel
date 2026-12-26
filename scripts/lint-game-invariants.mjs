@@ -25,94 +25,53 @@ export const DEFAULT_REPO_ROOT = path.resolve(__dirname, '..');
  * and preserving string / template literal contents intact.
  */
 export function stripJsCommentsPreservingLines(source) {
-  let out = '';
-  let i = 0;
   const len = source.length;
-  let state = 'code'; // 'code' | 'single' | 'double' | 'template' | 'line_comment' | 'block_comment'
+  const parts = [];
+  let i = 0;
+  let segStart = 0;
 
   while (i < len) {
     const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : '';
-
-    if (state === 'code') {
-      if (ch === '/' && next === '/') {
-        state = 'line_comment';
-        out += '  ';
-        i += 2;
+    if (ch === '/' && i + 1 < len) {
+      const next = source[i + 1];
+      if (next === '/') {
+        if (i > segStart) parts.push(source.slice(segStart, i));
+        const nl = source.indexOf('\n', i + 2);
+        const end = nl === -1 ? len : nl;
+        parts.push(' '.repeat(end - i));
+        i = end;
+        segStart = i;
         continue;
       }
-      if (ch === '/' && next === '*') {
-        state = 'block_comment';
-        out += '  ';
-        i += 2;
+      if (next === '*') {
+        if (i > segStart) parts.push(source.slice(segStart, i));
+        const close = source.indexOf('*/', i + 2);
+        const end = close === -1 ? len : close + 2;
+        parts.push(source.slice(i, end).replace(/[^\n]/g, ' '));
+        i = end;
+        segStart = i;
         continue;
       }
-      if (ch === "'") {
-        state = 'single';
-        out += ch;
-        i += 1;
-        continue;
-      }
-      if (ch === '"') {
-        state = 'double';
-        out += ch;
-        i += 1;
-        continue;
-      }
-      if (ch === '`') {
-        state = 'template';
-        out += ch;
-        i += 1;
-        continue;
-      }
-      out += ch;
+    } else if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
       i += 1;
-    } else if (state === 'line_comment') {
-      if (ch === '\n') {
-        state = 'code';
-        out += '\n';
-      } else {
-        out += ' ';
-      }
-      i += 1;
-    } else if (state === 'block_comment') {
-      if (ch === '*' && next === '/') {
-        state = 'code';
-        out += '  ';
-        i += 2;
-      } else if (ch === '\n') {
-        out += '\n';
+      while (i < len) {
+        const c = source[i];
+        if (c === '\\') {
+          i += 2;
+          continue;
+        }
         i += 1;
-      } else {
-        out += ' ';
-        i += 1;
+        if (c === quote) break;
       }
-    } else if (state === 'single' || state === 'double') {
-      const quote = state === 'single' ? "'" : '"';
-      if (ch === '\\' && i + 1 < len) {
-        out += ch + next;
-        i += 2;
-        continue;
-      }
-      if (ch === quote) {
-        state = 'code';
-      }
-      out += ch;
-      i += 1;
-    } else if (state === 'template') {
-      if (ch === '\\' && i + 1 < len) {
-        out += ch + next;
-        i += 2;
-        continue;
-      }
-      if (ch === '`') {
-        state = 'code';
-      }
-      out += ch;
-      i += 1;
+      continue;
     }
+    i += 1;
   }
-  return out;
+
+  if (segStart === 0) return source;
+  if (segStart < len) parts.push(source.slice(segStart));
+  return parts.join('');
 }
 
 /**
@@ -120,118 +79,119 @@ export function stripJsCommentsPreservingLines(source) {
  * while preserving exact line numbers and template `${...}` expressions.
  */
 export function stripJsCommentsAndStringsPreservingLines(source) {
-  let out = '';
-  let i = 0;
   const len = source.length;
-  let state = 'code';
+  const parts = [];
+  let i = 0;
+  let segStart = 0;
   let templateExprDepth = 0;
 
   while (i < len) {
     const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : '';
-
-    if (state === 'code') {
-      if (ch === '/' && next === '/') {
-        state = 'line_comment';
-        out += '  ';
-        i += 2;
+    if (ch === '/' && i + 1 < len) {
+      const next = source[i + 1];
+      if (next === '/') {
+        if (i > segStart) parts.push(source.slice(segStart, i));
+        const nl = source.indexOf('\n', i + 2);
+        const end = nl === -1 ? len : nl;
+        parts.push(' '.repeat(end - i));
+        i = end;
+        segStart = i;
         continue;
       }
-      if (ch === '/' && next === '*') {
-        state = 'block_comment';
-        out += '  ';
-        i += 2;
+      if (next === '*') {
+        if (i > segStart) parts.push(source.slice(segStart, i));
+        const close = source.indexOf('*/', i + 2);
+        const end = close === -1 ? len : close + 2;
+        parts.push(source.slice(i, end).replace(/[^\n]/g, ' '));
+        i = end;
+        segStart = i;
         continue;
       }
-      if (ch === "'") {
-        state = 'single';
-        out += "'";
+    } else if (ch === "'" || ch === '"') {
+      const quote = ch;
+      // Keep opening quote verbatim
+      parts.push(source.slice(segStart, i + 1));
+      const innerStart = i + 1;
+      i = innerStart;
+      while (i < len) {
+        const c = source[i];
+        if (c === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (c === quote || c === '\n') {
+          break;
+        }
         i += 1;
-        continue;
       }
-      if (ch === '"') {
-        state = 'double';
-        out += '"';
+      const inner = source.slice(innerStart, i);
+      if (inner.length > 0) {
+        parts.push(inner.includes('\n') ? inner.replace(/[^\n]/g, ' ') : ' '.repeat(inner.length));
+      }
+      if (i < len) {
+        // Keep closing quote or newline verbatim
+        parts.push(source[i]);
         i += 1;
-        continue;
       }
-      if (ch === '`') {
-        state = 'template';
-        out += '`';
-        i += 1;
-        continue;
-      }
-      if (templateExprDepth > 0 && ch === '}') {
+      segStart = i;
+      continue;
+    } else if (ch === '`' || (templateExprDepth > 0 && ch === '}')) {
+      if (ch === '}') {
         templateExprDepth -= 1;
-        state = 'template';
-        out += '}';
+      }
+      parts.push(source.slice(segStart, i + 1));
+      let innerStart = i + 1;
+      i = innerStart;
+      while (i < len) {
+        const c = source[i];
+        if (c === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (c === '$' && i + 1 < len && source[i + 1] === '{') {
+          const inner = source.slice(innerStart, i);
+          if (inner.length > 0) {
+            parts.push(
+              inner.includes('\n') ? inner.replace(/[^\n]/g, ' ') : ' '.repeat(inner.length)
+            );
+          }
+          parts.push('${');
+          templateExprDepth += 1;
+          i += 2;
+          segStart = i;
+          break;
+        }
+        if (c === '`') {
+          const inner = source.slice(innerStart, i);
+          if (inner.length > 0) {
+            parts.push(
+              inner.includes('\n') ? inner.replace(/[^\n]/g, ' ') : ' '.repeat(inner.length)
+            );
+          }
+          parts.push('`');
+          i += 1;
+          segStart = i;
+          break;
+        }
         i += 1;
-        continue;
       }
-      out += ch;
-      i += 1;
-    } else if (state === 'line_comment') {
-      if (ch === '\n') {
-        state = 'code';
-        out += '\n';
-      } else {
-        out += ' ';
+      if (i >= len && innerStart <= len) {
+        const inner = source.slice(innerStart, len);
+        if (inner.length > 0) {
+          parts.push(
+            inner.includes('\n') ? inner.replace(/[^\n]/g, ' ') : ' '.repeat(inner.length)
+          );
+        }
+        segStart = len;
       }
-      i += 1;
-    } else if (state === 'block_comment') {
-      if (ch === '*' && next === '/') {
-        state = 'code';
-        out += '  ';
-        i += 2;
-      } else if (ch === '\n') {
-        out += '\n';
-        i += 1;
-      } else {
-        out += ' ';
-        i += 1;
-      }
-    } else if (state === 'single' || state === 'double') {
-      const quote = state === 'single' ? "'" : '"';
-      if (ch === '\\' && i + 1 < len) {
-        out += next === '\n' ? ' \n' : '  ';
-        i += 2;
-        continue;
-      }
-      if (ch === quote) {
-        state = 'code';
-        out += quote;
-      } else if (ch === '\n') {
-        state = 'code';
-        out += '\n';
-      } else {
-        out += ' ';
-      }
-      i += 1;
-    } else if (state === 'template') {
-      if (ch === '\\' && i + 1 < len) {
-        out += next === '\n' ? ' \n' : '  ';
-        i += 2;
-        continue;
-      }
-      if (ch === '$' && next === '{') {
-        templateExprDepth += 1;
-        state = 'code';
-        out += '${';
-        i += 2;
-        continue;
-      }
-      if (ch === '`') {
-        state = 'code';
-        out += '`';
-      } else if (ch === '\n') {
-        out += '\n';
-      } else {
-        out += ' ';
-      }
-      i += 1;
+      continue;
     }
+    i += 1;
   }
-  return out;
+
+  if (segStart === 0) return source;
+  if (segStart < len) parts.push(source.slice(segStart));
+  return parts.join('');
 }
 
 /**
@@ -251,17 +211,44 @@ function getLineNumberFromIndex(text, index) {
   return line;
 }
 
+const LARGE_STRIP_CACHE_COMMENTS = new Map();
+const LARGE_STRIP_CACHE_ALL = new Map();
+const LARGE_STRIP_CACHE_CSS = new Map();
+const MAX_LARGE_STRIP_CACHE = 64;
+
+function getCachedStripped(raw, stripMode) {
+  const cache =
+    stripMode === 'css'
+      ? LARGE_STRIP_CACHE_CSS
+      : stripMode === 'comments_and_strings'
+      ? LARGE_STRIP_CACHE_ALL
+      : LARGE_STRIP_CACHE_COMMENTS;
+  if (raw.length >= 16_384) {
+    const hit = cache.get(raw);
+    if (hit !== undefined) return hit;
+  }
+  const cleaned =
+    stripMode === 'css'
+      ? stripCssCommentsPreservingLines(raw)
+      : stripMode === 'comments_and_strings'
+      ? stripJsCommentsAndStringsPreservingLines(raw)
+      : stripJsCommentsPreservingLines(raw);
+  if (raw.length >= 16_384) {
+    if (cache.size >= MAX_LARGE_STRIP_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+    cache.set(raw, cleaned);
+  }
+  return cleaned;
+}
+
 function findPatternViolations(filesMap, regex, { stripMode = 'comments', message }) {
   const violations = [];
   const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`;
 
   for (const [relPath, raw] of Object.entries(filesMap)) {
-    const cleaned =
-      stripMode === 'comments_and_strings'
-        ? stripJsCommentsAndStringsPreservingLines(raw)
-        : stripMode === 'css'
-        ? stripCssCommentsPreservingLines(raw)
-        : stripJsCommentsPreservingLines(raw);
+    const cleaned = getCachedStripped(raw, stripMode);
 
     const re = new RegExp(regex.source, flags);
     let m;
@@ -295,19 +282,29 @@ function walkFiles(dirPath, filterFn, acc = []) {
   return acc;
 }
 
-function loadFilesMap(repoRoot, absPaths) {
+function readAbsCached(abs, readCache) {
+  if (readCache) {
+    if (readCache.has(abs)) return readCache.get(abs);
+    const val = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null;
+    readCache.set(abs, val);
+    return val;
+  }
+  return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : null;
+}
+
+function loadFilesMap(repoRoot, absPaths, readCache = null) {
   const map = {};
   for (const abs of absPaths) {
     const rel = path.relative(repoRoot, abs).split(path.sep).join('/');
-    map[rel] = fs.readFileSync(abs, 'utf8');
+    const content = readAbsCached(abs, readCache);
+    if (content !== null) map[rel] = content;
   }
   return map;
 }
 
-function readRelFile(repoRoot, relPath) {
+function readRelFile(repoRoot, relPath, readCache = null) {
   const abs = path.join(repoRoot, relPath);
-  if (!fs.existsSync(abs)) return null;
-  return fs.readFileSync(abs, 'utf8');
+  return readAbsCached(abs, readCache);
 }
 
 function extractBraceBlock(source, startIndex) {
@@ -864,7 +861,7 @@ export function checkInv11PedestalTransparency(cosmeticsSrc, canvasSrc, particle
 export function checkInv12MapThemeCacheKey(canvasSrc) {
   const violations = [];
   const clean = stripJsCommentsPreservingLines(canvasSrc);
-  const keyMatch = /const\s+staticCacheKey\s*=\s*([^\n;]+)/.exec(clean);
+  const keyMatch = /const\s+staticCacheKey\s*=\s*([^;]+)/.exec(clean);
   if (!keyMatch) {
     return [
       {
@@ -1202,7 +1199,8 @@ export function validateWechatManifests(manifestsMap) {
 }
 
 /** WX-07: WeChat Mini-Program (< 1.9 MB) & Mini-Game shell JSON + JS syntax checks */
-export function checkWx07WechatShells(repoRoot) {
+export function checkWx07WechatShells(repoRoot, options = {}) {
+  const { skipJsSyntaxCheck = false } = options;
   const violations = [];
   const mpDir = path.join(repoRoot, 'wechat-miniprogram');
   const mgDir = path.join(repoRoot, 'wechat-minigame');
@@ -1253,16 +1251,18 @@ export function checkWx07WechatShells(repoRoot) {
       detail: 'No .js files found under wechat-miniprogram/ or wechat-minigame/',
     });
   }
-  for (const abs of jsFiles) {
-    const rel = path.relative(repoRoot, abs).split(path.sep).join('/');
-    try {
-      execFileSync(process.execPath, ['--check', abs], { stdio: 'pipe' });
-    } catch (err) {
-      violations.push({
-        file: rel,
-        line: 1,
-        detail: `Syntax check failed (node --check): ${err instanceof Error ? err.message : String(err)}`,
-      });
+  if (!skipJsSyntaxCheck) {
+    for (const abs of jsFiles) {
+      const rel = path.relative(repoRoot, abs).split(path.sep).join('/');
+      try {
+        execFileSync(process.execPath, ['--check', abs], { stdio: 'pipe' });
+      } catch (err) {
+        violations.push({
+          file: rel,
+          line: 1,
+          detail: `Syntax check failed (node --check): ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
     }
   }
 
@@ -2168,7 +2168,9 @@ export function checkInv19ProgressionEconomySafety(progressionSrc, matchmakingSr
 
 // ==================== MASTER RUNNER (ALL 35 RULES) ====================
 
-export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
+export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
+  const { skipWechatJsSyntaxCheck = false } = options;
+  const readCache = new Map();
   const srcDir = path.join(repoRoot, 'src');
   const allSrcTs = walkFiles(
     srcDir,
@@ -2187,37 +2189,36 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
   ];
   const allCss = walkFiles(srcDir, (f) => f.endsWith('.css'));
 
-  const allSrcMap = loadFilesMap(repoRoot, allSrcTs);
-  const nonPlatformMap = loadFilesMap(repoRoot, nonPlatformTs);
-  const componentsMap = loadFilesMap(repoRoot, componentTs);
-  const componentsTsxMap = loadFilesMap(repoRoot, componentTsx);
-  const componentsAndAppMap = loadFilesMap(repoRoot, componentAndAppTs);
-  const cssMap = loadFilesMap(repoRoot, allCss);
+  const allSrcMap = loadFilesMap(repoRoot, allSrcTs, readCache);
+  const nonPlatformMap = loadFilesMap(repoRoot, nonPlatformTs, readCache);
+  const componentsTsxMap = loadFilesMap(repoRoot, componentTsx, readCache);
+  const componentsAndAppMap = loadFilesMap(repoRoot, componentAndAppTs, readCache);
+  const cssMap = loadFilesMap(repoRoot, allCss, readCache);
 
-  const equipmentSrc = readRelFile(repoRoot, 'src/data/equipment.ts') ?? '';
-  const canvasSrc = readRelFile(repoRoot, 'src/components/BattlefieldCanvas.tsx') ?? '';
-  const typesSrc = readRelFile(repoRoot, 'src/types/game.ts') ?? '';
-  const spritesSrc = readRelFile(repoRoot, 'src/assets/hdPixelSprites.ts') ?? '';
-  const indexCssSrc = readRelFile(repoRoot, 'src/index.css') ?? '';
-  const combatModalsSrc = readRelFile(repoRoot, 'src/components/CombatModals.tsx') ?? '';
-  const loadoutsSrc = readRelFile(repoRoot, 'src/data/loadouts.ts') ?? '';
-  const cosmeticsSrc = readRelFile(repoRoot, 'src/data/cosmetics.ts') ?? '';
-  const progressionSrc = readRelFile(repoRoot, 'src/data/commanderProgression.ts') ?? '';
-  const matchmakingSrc = readRelFile(repoRoot, 'src/data/matchmaking.ts') ?? '';
-  const particleVfxSrc = readRelFile(repoRoot, 'src/renderer/particleVfx.ts') ?? '';
-  const canvasFactorySrc = readRelFile(repoRoot, 'src/renderer/canvasFactory.ts') ?? '';
-  const authSrc = readRelFile(repoRoot, 'src/platform/auth.ts') ?? '';
-  const envSrc = readRelFile(repoRoot, 'src/platform/env.ts') ?? '';
-  const apiClientSrc = readRelFile(repoRoot, 'src/platform/apiClient.ts') ?? '';
-  const viewportSrc = readRelFile(repoRoot, 'src/platform/viewport.ts') ?? '';
+  const equipmentSrc = readRelFile(repoRoot, 'src/data/equipment.ts', readCache) ?? '';
+  const canvasSrc = readRelFile(repoRoot, 'src/components/BattlefieldCanvas.tsx', readCache) ?? '';
+  const typesSrc = readRelFile(repoRoot, 'src/types/game.ts', readCache) ?? '';
+  const spritesSrc = readRelFile(repoRoot, 'src/assets/hdPixelSprites.ts', readCache) ?? '';
+  const indexCssSrc = readRelFile(repoRoot, 'src/index.css', readCache) ?? '';
+  const combatModalsSrc = readRelFile(repoRoot, 'src/components/CombatModals.tsx', readCache) ?? '';
+  const loadoutsSrc = readRelFile(repoRoot, 'src/data/loadouts.ts', readCache) ?? '';
+  const cosmeticsSrc = readRelFile(repoRoot, 'src/data/cosmetics.ts', readCache) ?? '';
+  const progressionSrc = readRelFile(repoRoot, 'src/data/commanderProgression.ts', readCache) ?? '';
+  const matchmakingSrc = readRelFile(repoRoot, 'src/data/matchmaking.ts', readCache) ?? '';
+  const particleVfxSrc = readRelFile(repoRoot, 'src/renderer/particleVfx.ts', readCache) ?? '';
+  const canvasFactorySrc = readRelFile(repoRoot, 'src/renderer/canvasFactory.ts', readCache) ?? '';
+  const authSrc = readRelFile(repoRoot, 'src/platform/auth.ts', readCache) ?? '';
+  const envSrc = readRelFile(repoRoot, 'src/platform/env.ts', readCache) ?? '';
+  const apiClientSrc = readRelFile(repoRoot, 'src/platform/apiClient.ts', readCache) ?? '';
+  const viewportSrc = readRelFile(repoRoot, 'src/platform/viewport.ts', readCache) ?? '';
   const tutorialOverlaySrc =
-    readRelFile(repoRoot, 'src/components/GuidedTutorialOverlay.tsx') ?? '';
-  const appSrc = readRelFile(repoRoot, 'src/App.tsx') ?? '';
-  const gameLogicSrc = readRelFile(repoRoot, 'src/engine/gameLogic.ts') ?? '';
-  const geometrySrc = readRelFile(repoRoot, 'src/engine/geometry.ts') ?? '';
-  const combatSrc = readRelFile(repoRoot, 'src/engine/combat.ts') ?? '';
-  const indexHtmlSrc = readRelFile(repoRoot, 'index.html') ?? '';
-  const bundleSingleSrc = readRelFile(repoRoot, 'scripts/bundle-single.mjs') ?? '';
+    readRelFile(repoRoot, 'src/components/GuidedTutorialOverlay.tsx', readCache) ?? '';
+  const appSrc = readRelFile(repoRoot, 'src/App.tsx', readCache) ?? '';
+  const gameLogicSrc = readRelFile(repoRoot, 'src/engine/gameLogic.ts', readCache) ?? '';
+  const geometrySrc = readRelFile(repoRoot, 'src/engine/geometry.ts', readCache) ?? '';
+  const combatSrc = readRelFile(repoRoot, 'src/engine/combat.ts', readCache) ?? '';
+  const indexHtmlSrc = readRelFile(repoRoot, 'index.html', readCache) ?? '';
+  const bundleSingleSrc = readRelFile(repoRoot, 'scripts/bundle-single.mjs', readCache) ?? '';
 
   const coreEngineFilesMap = loadFilesMap(
     repoRoot,
@@ -2226,9 +2227,11 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
       'src/engine/geometry.ts',
       'src/engine/gameLogic.ts',
       'src/engine/headlessSim.ts',
+      'src/engine/chessClock.ts',
     ]
       .map((r) => path.join(repoRoot, r))
-      .filter((p) => fs.existsSync(p))
+      .filter((p) => fs.existsSync(p)),
+    readCache
   );
 
   const rendererAndCanvasMap = loadFilesMap(
@@ -2239,7 +2242,8 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
         (f) => (f.endsWith('.ts') || f.endsWith('.tsx')) && path.basename(f) !== 'canvasFactory.ts'
       ),
       path.join(srcDir, 'components', 'BattlefieldCanvas.tsx'),
-    ].filter((p) => fs.existsSync(p))
+    ].filter((p) => fs.existsSync(p)),
+    readCache
   );
 
   const pureEngineAndDataFiles = [
@@ -2248,27 +2252,32 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
       'src/engine/geometry.ts',
       'src/engine/gameLogic.ts',
       'src/engine/headlessSim.ts',
+      'src/engine/chessClock.ts',
       'src/engine/llmAi.ts',
       'src/engine/sfx.ts',
     ].map((r) => path.join(repoRoot, r)),
     ...walkFiles(path.join(srcDir, 'data'), (f) => f.endsWith('.ts')),
   ].filter((p) => fs.existsSync(p));
-  const pureEngineAndDataMap = loadFilesMap(repoRoot, pureEngineAndDataFiles);
+  const pureEngineAndDataMap = loadFilesMap(repoRoot, pureEngineAndDataFiles, readCache);
 
   const clientPlatformAndDataMap = loadFilesMap(
     repoRoot,
     [
       ...walkFiles(path.join(srcDir, 'platform'), (f) => f.endsWith('.ts') || f.endsWith('.tsx')),
       ...walkFiles(path.join(srcDir, 'data'), (f) => f.endsWith('.ts') || f.endsWith('.tsx')),
-    ]
+    ],
+    readCache
   );
 
   const nonAuthSrcMap = loadFilesMap(
     repoRoot,
-    allSrcTs.filter((f) => !f.endsWith(`${path.sep}platform${path.sep}auth.ts`))
+    allSrcTs.filter((f) => !f.endsWith(`${path.sep}platform${path.sep}auth.ts`)),
+    readCache
   );
 
-  const wx07Res = checkWx07WechatShells(repoRoot);
+  const wx07Res = checkWx07WechatShells(repoRoot, {
+    skipJsSyntaxCheck: skipWechatJsSyntaxCheck,
+  });
   const wx07Violations = Array.isArray(wx07Res) ? wx07Res : wx07Res.violations;
   const wx07Meta = Array.isArray(wx07Res)
     ? ''
@@ -2293,7 +2302,7 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
     {
       id: 'INV-04',
       name: 'No stale v1 map/faction/roster count strings',
-      violations: checkInv04NoStaleCounts(componentsMap),
+      violations: checkInv04NoStaleCounts(componentsAndAppMap),
     },
     {
       id: 'INV-05',
@@ -2465,13 +2474,27 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
   };
 }
 
+export function runInvariantLinter({
+  rootDir = DEFAULT_REPO_ROOT,
+  skipWechatJsSyntaxCheck = false,
+} = {}) {
+  return runAllInvariantChecks(rootDir, { skipWechatJsSyntaxCheck });
+}
+
 // ==================== CLI ENTRYPOINT ====================
 
 const isMainModule =
   process.argv[1] && path.resolve(process.argv[1]) === __filename;
 
 if (isMainModule) {
-  const report = runAllInvariantChecks(DEFAULT_REPO_ROOT);
+  const rootArgIdx = process.argv.indexOf('--root');
+  const cliRoot =
+    rootArgIdx !== -1 && process.argv[rootArgIdx + 1]
+      ? path.resolve(process.argv[rootArgIdx + 1])
+      : process.env.KT_REPO_ROOT
+      ? path.resolve(process.env.KT_REPO_ROOT)
+      : DEFAULT_REPO_ROOT;
+  const report = runAllInvariantChecks(cliRoot);
 
   console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (35 Rules) ===');
   for (const r of report.results) {

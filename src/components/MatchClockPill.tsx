@@ -1,4 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {
+  advanceChessClockOneSecond,
+  createTurnClockState,
+  type ChessClockEvent,
+} from '../engine/chessClock';
 
 function formatClockMmSs(totalSeconds: number): string {
   const clean = Math.max(0, Math.floor(totalSeconds));
@@ -14,7 +19,7 @@ export interface MatchClockPillProps {
   blitzSeconds: number;
   activeReserveSeconds: number;
   clockTurnKey: string;
-  onClockTickEvent: (action: 'burn_reserve' | 'enter_blitz' | 'blitz_timeout') => void;
+  onClockTickEvent: (action: Exclude<ChessClockEvent, 'none'>) => void;
 }
 
 export const MatchClockPill = React.memo(function MatchClockPill({
@@ -26,7 +31,13 @@ export const MatchClockPill = React.memo(function MatchClockPill({
   clockTurnKey,
   onClockTickEvent,
 }: MatchClockPillProps) {
-  const initialStep = activeReserveSeconds > 0 ? stepSeconds : blitzSeconds;
+  const clockConfig = {
+    enabled,
+    stepSeconds,
+    reserveSeconds: activeReserveSeconds,
+    blitzSeconds,
+  };
+  const initialStep = createTurnClockState(clockConfig, activeReserveSeconds).stepLeft;
 
   const [tickState, setTickState] = useState<{ turnKey: string; stepLeft: number }>(() => ({
     turnKey: clockTurnKey,
@@ -48,55 +59,49 @@ export const MatchClockPill = React.memo(function MatchClockPill({
 
   useEffect(() => {
     prevTurnKeyRef.current = clockTurnKey;
-    stepRef.current = activeReserveRef.current > 0 ? stepSeconds : blitzSeconds;
-  }, [clockTurnKey, stepSeconds, blitzSeconds]);
+    stepRef.current = createTurnClockState(
+      { enabled, stepSeconds, reserveSeconds: activeReserveRef.current, blitzSeconds },
+      activeReserveRef.current
+    ).stepLeft;
+  }, [clockTurnKey, enabled, stepSeconds, blitzSeconds]);
 
   useEffect(() => {
     if (!enabled || !active || stepSeconds <= 0) return;
 
-    const timer = setInterval(() => {
+    const timer = globalThis.setInterval(() => {
+      const cfg = {
+        enabled,
+        stepSeconds,
+        reserveSeconds: activeReserveRef.current,
+        blitzSeconds,
+      };
       if (prevTurnKeyRef.current !== clockTurnKey) {
         prevTurnKeyRef.current = clockTurnKey;
-        stepRef.current = activeReserveRef.current > 0 ? stepSeconds : blitzSeconds;
-      }
-
-      if (stepRef.current > 1) {
-        const next = stepRef.current - 1;
-        stepRef.current = next;
-        setTickState({ turnKey: clockTurnKey, stepLeft: next });
-        return;
+        stepRef.current = createTurnClockState(cfg, activeReserveRef.current).stepLeft;
       }
 
       const curReserve = activeReserveRef.current;
-
-      // Case A: Step clock hit 0 while Reserve > 0 -> transition smoothly to Reserve countdown
-      if (stepRef.current === 1 && curReserve > 0) {
-        stepRef.current = 0;
-        setTickState({ turnKey: clockTurnKey, stepLeft: 0 });
-        return;
+      const currentState = {
+        stepLeft: stepRef.current,
+        reserveLeft: curReserve,
+        phase:
+          curReserve <= 0
+            ? ('blitz' as const)
+            : stepRef.current === 0
+            ? ('reserve' as const)
+            : ('step' as const),
+      };
+      const { next, event } = advanceChessClockOneSecond(currentState, cfg);
+      if (next.stepLeft !== stepRef.current) {
+        stepRef.current = next.stepLeft;
+        setTickState({ turnKey: clockTurnKey, stepLeft: next.stepLeft });
       }
-
-      // Case B: Already burning Reserve Time
-      if (curReserve > 1) {
-        onTickEventRef.current('burn_reserve');
-        return;
+      if (event !== 'none') {
+        onTickEventRef.current(event);
       }
-
-      // Case C: Reserve exhausted -> enter 10s Blitz countdown
-      if (curReserve === 1) {
-        stepRef.current = blitzSeconds;
-        setTickState({ turnKey: clockTurnKey, stepLeft: blitzSeconds });
-        onTickEventRef.current('enter_blitz');
-        return;
-      }
-
-      // Case D: Reserve is 0 and Blitz hit 0 -> auto-pass current operative
-      stepRef.current = blitzSeconds;
-      setTickState({ turnKey: clockTurnKey, stepLeft: blitzSeconds });
-      onTickEventRef.current('blitz_timeout');
     }, 1000);
 
-    return () => clearInterval(timer);
+    return () => globalThis.clearInterval(timer);
   }, [enabled, active, stepSeconds, blitzSeconds, clockTurnKey]);
 
   if (!enabled || stepSeconds <= 0) {

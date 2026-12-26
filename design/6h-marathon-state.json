@@ -3,8 +3,9 @@
   "project": "kill-team-pixel",
   "baselineCommit": "fc18b4d",
   "startUTC": "2026-12-25T20:00:41Z",
-  "targetEndUTC": "2026-12-26T02:15:00Z",
-  "currentWave": "wave9",
+  "marathonWindowUTC": "2026-12-26T03:37:34Z -> 2026-12-26T09:37:34Z",
+  "targetEndUTC": "2026-12-26T09:37:34Z",
+  "currentWave": "wave12",
   "waves": {
     "wave1": {
       "name": "9x9 Roster Matchup x 9 Killzone Deterministic Battle Soak & Fuzz Harness",
@@ -260,7 +261,7 @@
     },
     "wave9": {
       "name": "Wave 9 100-Player 30-Day Career Monte Carlo Economy, Progression, ELO & Anti-Farm Simulation + Rule #35 (INV-19) + Local Git Checkpoint #1",
-      "status": "awaiting_verification",
+      "status": "verified",
       "owner": "author-w9",
       "verifier": "verifier-w9",
       "completedByAuthorUTC": "2026-12-26T06:38:00Z",
@@ -307,16 +308,122 @@
       }
     },
     "wave10": {
-      "name": "Wave 10",
-      "status": "pending"
+      "name": "Wave 10 Live Browser E2E (Hotseat, Undo, Chess Clock) & 4x8m Headless Battle Soak",
+      "status": "verified",
+      "metrics": {
+        "wave10SoakBatches": 4,
+        "wave10SoakMatches": 15422,
+        "wave10SoakFailures": 0,
+        "cumulativeSoakMatches": 47965,
+        "issuesIdentified": [
+          "BUG-W10-01: Clicking ↩️ 悔棋 restored operative position, AP, and unlocked ▼ 隐蔽 order cleanly but left the active 🥾 移动 highlight / 5\" green preview ring open until the next interaction (scheduled & resolved in Wave 11)"
+        ]
+      }
     },
     "wave11": {
-      "name": "Wave 11",
-      "status": "pending"
+      "name": "Wave 11 Full 35-Rule Shift-Left Linter & Release Verifier Mutation Suite + BUG-W10-01 Undo Move-Ring Polish + 3-Stage 10s Byo-Yomi Chess Clock & Hotseat Unit Coverage",
+      "status": "verified",
+      "owner": "author-w11",
+      "verifier": "verifier-w11",
+      "completedByAuthorUTC": "2026-12-26T08:13:00Z",
+      "verifiedByVerifierUTC": "2026-12-26T08:19:00Z",
+      "deliverables": [
+        "src/engine/chessClock.ts",
+        "src/components/MatchClockPill.tsx",
+        "src/components/BattlefieldCanvas.tsx",
+        "src/App.tsx",
+        "src/__tests__/clock_hotseat_undo.test.ts",
+        "scripts/lint-game-invariants.mjs",
+        "scripts/verify-release-system.mjs",
+        "server/__tests__/shiftLeftMutationSuite.test.ts",
+        "release/kill-team-pixel-standalone.html",
+        "design/6h-marathon-state.json"
+      ],
+      "metrics": {
+        "shiftLeftMutationRulesTested": 35,
+        "shiftLeftMutationKillRate": "35/35 (100%)",
+        "shiftLeftMutationRuntimeMs": 4923,
+        "releaseVerifierCorruptionsTested": 5,
+        "releaseVerifierKillRate": "5/5 (100%)",
+        "clockHotseatUndoUnitTests": 6,
+        "lintRulesPassed": "35/35",
+        "oxlintWarningsAndErrors": "0 warnings / 0 errors (86 files)",
+        "vitestPassed": "171/171 (20 files)",
+        "distTotalBytesKb": 2095.8,
+        "wechatMiniProgramBytesKb": 12.9,
+        "wechatMiniGameBytesKb": 7.7,
+        "standaloneHtmlBytesKb": 1883.6,
+        "standaloneVerifierPassed": true,
+        "bugsFixed": [
+          "BUG-W10-01: Extracted pure restoreUndoSnapshot() in src/engine/chessClock.ts and wired pushUndoSnapshot/handleUndoMove in src/App.tsx plus idle movePreviewCacheRef invalidation in src/components/BattlefieldCanvas.tsx to immediately clear actionMode ('idle'), selectedUniqueActionId, modals, pendingShootingQueue, aiBanner, and lastMoveTrace on Undo so stale 5\" green move rings vanish immediately",
+          "Extracted pure 3-stage Chess/Go Clock state machine (CHESS_CLOCK_PRESETS, createTurnClockState, advanceChessClockOneSecond, applyClockEventToGameState) into src/engine/chessClock.ts, wired MatchClockPill.tsx (using globalThis timers) & App.tsx, and added 6 unit tests in src/__tests__/clock_hotseat_undo.test.ts covering 60s->0s step countdown, reserve bank spillover, mandatory 10s Blitz (快棋读秒) handover & timeout, ♾️ 休闲无限时 no-op, Casual 2P Hotseat / unranked Draw/Win/Loss ELO isolation, and BUG-W10-01 Undo cleanup",
+          "Tightened verify-release-system.mjs to validate wechat-minigame/game.json deviceOrientation ('portrait' | 'landscape'), widened INV-04 to componentsAndAppMap, wired src/engine/chessClock.ts into INV-10 & WX-08, made INV-12 staticCacheKey regex multi-line safe, optimized JS/CSS comment stripping + read caching (~3x faster cold / ~132ms warm), exported runInvariantLinter & runReleaseVerification (+ --root / KT_REPO_ROOT CLI overrides), and built server/__tests__/shiftLeftMutationSuite.test.ts achieving 35/35 rule mutation kills (< 5s) + 5/5 release artifact corruption kills (hardened with 30s/15s explicit timeouts after SWAP parallel CPU load review)"
+        ]
+      }
     },
     "wave12": {
-      "name": "Wave 12",
-      "status": "pending"
+      "name": "Final Full Regression Gate, GitHub Pages Production Deploy & 6-Hour Acceptance Sign-Off",
+      "status": "awaiting_verification",
+      "owner": "author-w12",
+      "verifier": "verifier-w12",
+      "completedByAuthorUTC": "2026-12-26T09:27:00Z",
+      "deliverables": [
+        "design/6h-marathon-state.json",
+        "design/6h-acceptance-report.md",
+        "release/kill-team-pixel-standalone.html"
+      ],
+      "grandTotals": {
+        "totalMatches": 75036,
+        "wave1Matches": 90,
+        "cliSoakMatches": 74946,
+        "cliSoakRunCount": 22,
+        "failures": 0,
+        "totalRuntimeMs": 9182912,
+        "averageMatchesPerSec": 8.17,
+        "interactiveModalMatches": 23885,
+        "fuzzedLoadoutMatches": 37169,
+        "mixedStanceMatches": 36290,
+        "steps": 3048402,
+        "activations": 2561021,
+        "turns": 260720,
+        "shotsFired": 1116890,
+        "meleesFought": 212484,
+        "ploysCast": 515923,
+        "counteracts": 151609,
+        "reserveMaterialisations": 44679,
+        "objectiveActions": 95855,
+        "outcomes": {
+          "scope": "cliSoakMatches (74,946 matches; Wave 1 90-match Vitest matrix did not persist per-side win/loss/draw tallies)",
+          "win": 38528,
+          "loss": 34021,
+          "draw": 2397
+        },
+        "reasons": {
+          "scope": "cliSoakMatches (74,946 matches)",
+          "wipeout_enemy": 27865,
+          "turns_completed": 24790,
+          "wipeout_player": 22284,
+          "mutual_wipeout": 7
+        },
+        "coverage": {
+          "rosters": 9,
+          "killzones": 9,
+          "critOps": 6,
+          "equipment": 6
+        }
+      },
+      "metrics": {
+        "lintRulesPassed": "35/35",
+        "shiftLeftMutationKillRate": "35/35 (100%)",
+        "releaseVerifierKillRate": "5/5 (100%)",
+        "oxlintWarningsAndErrors": "0 warnings / 0 errors (86 files)",
+        "vitestPassed": "171/171 (20 files)",
+        "distTotalBytesKb": 2095.8,
+        "wechatMiniProgramBytesKb": 12.9,
+        "wechatMiniGameBytesKb": 7.7,
+        "standaloneHtmlBytesKb": 1883.6,
+        "standaloneVerifierPassed": true
+      }
     }
   },
   "soakRuns": [
@@ -610,7 +717,657 @@
         "meleesFought": 11098,
         "objectiveActions": 4991
       }
+    },
+    {
+      "timestampUTC": "2026-12-26T06:53:04.376Z",
+      "label": "wave9-soak-8m-1",
+      "seedBase": 20260901,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3972,
+      "batchesCompleted": 3972,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480038,
+      "matchesPerSec": 8.27,
+      "interactiveModalMatches": 972,
+      "fuzzedLoadoutMatches": 1986,
+      "mixedStanceMatches": 1941,
+      "outcomes": {
+        "win": 2031,
+        "loss": 1809,
+        "draw": 132
+      },
+      "reasons": {
+        "turns_completed": 1312,
+        "wipeout_enemy": 1504,
+        "wipeout_player": 1154,
+        "mutual_wipeout": 2
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 158423,
+        "activations": 132593,
+        "turns": 13789,
+        "counteracts": 8069,
+        "reserveMaterialisations": 2418,
+        "ploysCast": 27357,
+        "shotsFired": 55906,
+        "meleesFought": 10555,
+        "objectiveActions": 4932
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T07:01:21.366Z",
+      "label": "wave9-soak-8m-2",
+      "seedBase": 20260902,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 4092,
+      "batchesCompleted": 4092,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480040,
+      "matchesPerSec": 8.52,
+      "interactiveModalMatches": 1025,
+      "fuzzedLoadoutMatches": 2046,
+      "mixedStanceMatches": 2002,
+      "outcomes": {
+        "win": 2133,
+        "loss": 1829,
+        "draw": 130
+      },
+      "reasons": {
+        "wipeout_enemy": 1527,
+        "wipeout_player": 1230,
+        "turns_completed": 1335
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 162756,
+        "activations": 136391,
+        "turns": 14191,
+        "counteracts": 8082,
+        "reserveMaterialisations": 2438,
+        "ploysCast": 28055,
+        "shotsFired": 57015,
+        "meleesFought": 11127,
+        "objectiveActions": 5263
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T07:09:38.776Z",
+      "label": "wave9-soak-8m-3",
+      "seedBase": 20260903,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3886,
+      "batchesCompleted": 3886,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480008,
+      "matchesPerSec": 8.1,
+      "interactiveModalMatches": 1153,
+      "fuzzedLoadoutMatches": 1943,
+      "mixedStanceMatches": 1901,
+      "outcomes": {
+        "win": 2022,
+        "loss": 1745,
+        "draw": 119
+      },
+      "reasons": {
+        "turns_completed": 1261,
+        "wipeout_player": 1159,
+        "wipeout_enemy": 1466
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 156598,
+        "activations": 131414,
+        "turns": 13443,
+        "counteracts": 7855,
+        "reserveMaterialisations": 2363,
+        "ploysCast": 26666,
+        "shotsFired": 57205,
+        "meleesFought": 10611,
+        "objectiveActions": 4908
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T07:17:56.496Z",
+      "label": "wave9-soak-8m-4",
+      "seedBase": 20260904,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3935,
+      "batchesCompleted": 3935,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480076,
+      "matchesPerSec": 8.2,
+      "interactiveModalMatches": 1149,
+      "fuzzedLoadoutMatches": 1967,
+      "mixedStanceMatches": 1914,
+      "outcomes": {
+        "win": 2008,
+        "loss": 1796,
+        "draw": 131
+      },
+      "reasons": {
+        "wipeout_enemy": 1474,
+        "turns_completed": 1268,
+        "wipeout_player": 1192,
+        "mutual_wipeout": 1
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 159129,
+        "activations": 133432,
+        "turns": 13675,
+        "counteracts": 8087,
+        "reserveMaterialisations": 2302,
+        "ploysCast": 27075,
+        "shotsFired": 57273,
+        "meleesFought": 10970,
+        "objectiveActions": 5119
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T07:31:44.173Z",
+      "label": "wave10-soak-8m-1",
+      "seedBase": 20261001,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3726,
+      "batchesCompleted": 3726,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480055,
+      "matchesPerSec": 7.76,
+      "interactiveModalMatches": 1083,
+      "fuzzedLoadoutMatches": 1863,
+      "mixedStanceMatches": 1825,
+      "outcomes": {
+        "win": 1934,
+        "loss": 1678,
+        "draw": 114
+      },
+      "reasons": {
+        "wipeout_enemy": 1421,
+        "turns_completed": 1190,
+        "wipeout_player": 1115
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 150119,
+        "activations": 125927,
+        "turns": 12966,
+        "counteracts": 7500,
+        "reserveMaterialisations": 2205,
+        "ploysCast": 25649,
+        "shotsFired": 54304,
+        "meleesFought": 10442,
+        "objectiveActions": 4641
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T07:40:00.707Z",
+      "label": "wave10-soak-8m-2",
+      "seedBase": 20261002,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3837,
+      "batchesCompleted": 3837,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480080,
+      "matchesPerSec": 7.99,
+      "interactiveModalMatches": 1151,
+      "fuzzedLoadoutMatches": 1918,
+      "mixedStanceMatches": 1872,
+      "outcomes": {
+        "win": 2006,
+        "loss": 1699,
+        "draw": 132
+      },
+      "reasons": {
+        "turns_completed": 1273,
+        "wipeout_player": 1129,
+        "wipeout_enemy": 1435
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 155362,
+        "activations": 130294,
+        "turns": 13354,
+        "counteracts": 7877,
+        "reserveMaterialisations": 2412,
+        "ploysCast": 26411,
+        "shotsFired": 56928,
+        "meleesFought": 10819,
+        "objectiveActions": 4942
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T07:48:17.839Z",
+      "label": "wave10-soak-8m-3",
+      "seedBase": 20261003,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 4029,
+      "batchesCompleted": 4029,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480060,
+      "matchesPerSec": 8.39,
+      "interactiveModalMatches": 1409,
+      "fuzzedLoadoutMatches": 2014,
+      "mixedStanceMatches": 1963,
+      "outcomes": {
+        "win": 2037,
+        "loss": 1845,
+        "draw": 147
+      },
+      "reasons": {
+        "turns_completed": 1314,
+        "wipeout_player": 1221,
+        "wipeout_enemy": 1492,
+        "mutual_wipeout": 2
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 164509,
+        "activations": 138422,
+        "turns": 13988,
+        "counteracts": 8070,
+        "reserveMaterialisations": 2264,
+        "ploysCast": 27709,
+        "shotsFired": 61323,
+        "meleesFought": 11617,
+        "objectiveActions": 5124
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T07:56:37.101Z",
+      "label": "wave10-soak-8m-4",
+      "seedBase": 20261004,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3830,
+      "batchesCompleted": 3830,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480066,
+      "matchesPerSec": 7.98,
+      "interactiveModalMatches": 1353,
+      "fuzzedLoadoutMatches": 1915,
+      "mixedStanceMatches": 1883,
+      "outcomes": {
+        "win": 1957,
+        "loss": 1752,
+        "draw": 121
+      },
+      "reasons": {
+        "turns_completed": 1249,
+        "wipeout_player": 1165,
+        "wipeout_enemy": 1415,
+        "mutual_wipeout": 1
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 157040,
+        "activations": 132200,
+        "turns": 13258,
+        "counteracts": 7752,
+        "reserveMaterialisations": 2354,
+        "ploysCast": 26164,
+        "shotsFired": 58688,
+        "meleesFought": 11284,
+        "objectiveActions": 4816
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T08:28:13.905Z",
+      "label": "wave11-soak-8m-1",
+      "seedBase": 20261101,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 4028,
+      "batchesCompleted": 4028,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480217,
+      "matchesPerSec": 8.39,
+      "interactiveModalMatches": 1423,
+      "fuzzedLoadoutMatches": 2014,
+      "mixedStanceMatches": 1966,
+      "outcomes": {
+        "win": 2047,
+        "loss": 1854,
+        "draw": 127
+      },
+      "reasons": {
+        "wipeout_enemy": 1453,
+        "turns_completed": 1383,
+        "wipeout_player": 1191,
+        "mutual_wipeout": 1
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 165061,
+        "activations": 139033,
+        "turns": 13967,
+        "counteracts": 8033,
+        "reserveMaterialisations": 2220,
+        "ploysCast": 27586,
+        "shotsFired": 62159,
+        "meleesFought": 11586,
+        "objectiveActions": 5244
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T08:36:32.561Z",
+      "label": "wave11-soak-8m-2",
+      "seedBase": 20261102,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 4010,
+      "batchesCompleted": 4010,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480229,
+      "matchesPerSec": 8.35,
+      "interactiveModalMatches": 1407,
+      "fuzzedLoadoutMatches": 2005,
+      "mixedStanceMatches": 1958,
+      "outcomes": {
+        "win": 2063,
+        "loss": 1828,
+        "draw": 119
+      },
+      "reasons": {
+        "turns_completed": 1399,
+        "wipeout_enemy": 1427,
+        "wipeout_player": 1184
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 164771,
+        "activations": 138708,
+        "turns": 13975,
+        "counteracts": 8078,
+        "reserveMaterialisations": 2293,
+        "ploysCast": 27649,
+        "shotsFired": 61539,
+        "meleesFought": 11609,
+        "objectiveActions": 5195
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T08:44:52.639Z",
+      "label": "wave11-soak-8m-3",
+      "seedBase": 20261103,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3988,
+      "batchesCompleted": 3988,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480056,
+      "matchesPerSec": 8.31,
+      "interactiveModalMatches": 1575,
+      "fuzzedLoadoutMatches": 1994,
+      "mixedStanceMatches": 1954,
+      "outcomes": {
+        "win": 2058,
+        "loss": 1813,
+        "draw": 117
+      },
+      "reasons": {
+        "wipeout_enemy": 1544,
+        "turns_completed": 1288,
+        "wipeout_player": 1156
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 164975,
+        "activations": 138983,
+        "turns": 13880,
+        "counteracts": 8124,
+        "reserveMaterialisations": 2410,
+        "ploysCast": 27448,
+        "shotsFired": 63018,
+        "meleesFought": 12145,
+        "objectiveActions": 5059
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T08:59:50.145Z",
+      "label": "wave11-soak-8m-4",
+      "seedBase": 20261104,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3941,
+      "batchesCompleted": 3941,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480229,
+      "matchesPerSec": 8.21,
+      "interactiveModalMatches": 1592,
+      "fuzzedLoadoutMatches": 1970,
+      "mixedStanceMatches": 1930,
+      "outcomes": {
+        "win": 2001,
+        "loss": 1820,
+        "draw": 120
+      },
+      "reasons": {
+        "wipeout_player": 1162,
+        "wipeout_enemy": 1452,
+        "turns_completed": 1327
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 163464,
+        "activations": 137905,
+        "turns": 13715,
+        "counteracts": 7903,
+        "reserveMaterialisations": 2350,
+        "ploysCast": 27089,
+        "shotsFired": 62678,
+        "meleesFought": 11744,
+        "objectiveActions": 4997
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T09:08:15.246Z",
+      "label": "wave11-soak-8m-5",
+      "seedBase": 20261105,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3804,
+      "batchesCompleted": 3804,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480045,
+      "matchesPerSec": 7.92,
+      "interactiveModalMatches": 1502,
+      "fuzzedLoadoutMatches": 1902,
+      "mixedStanceMatches": 1861,
+      "outcomes": {
+        "win": 1940,
+        "loss": 1734,
+        "draw": 130
+      },
+      "reasons": {
+        "wipeout_enemy": 1401,
+        "turns_completed": 1285,
+        "wipeout_player": 1118
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 158300,
+        "activations": 133519,
+        "turns": 13278,
+        "counteracts": 7699,
+        "reserveMaterialisations": 2224,
+        "ploysCast": 26265,
+        "shotsFired": 60414,
+        "meleesFought": 11396,
+        "objectiveActions": 4821
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T09:16:36.253Z",
+      "label": "wave11-soak-8m-6",
+      "seedBase": 20261106,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3916,
+      "batchesCompleted": 3916,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480072,
+      "matchesPerSec": 8.16,
+      "interactiveModalMatches": 1645,
+      "fuzzedLoadoutMatches": 1958,
+      "mixedStanceMatches": 1910,
+      "outcomes": {
+        "win": 2086,
+        "loss": 1728,
+        "draw": 102
+      },
+      "reasons": {
+        "wipeout_enemy": 1529,
+        "turns_completed": 1283,
+        "wipeout_player": 1104
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 162683,
+        "activations": 137275,
+        "turns": 13573,
+        "counteracts": 7919,
+        "reserveMaterialisations": 2261,
+        "ploysCast": 26873,
+        "shotsFired": 62486,
+        "meleesFought": 11747,
+        "objectiveActions": 5088
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T09:23:57.074Z",
+      "label": "wave11-soak-7m-7",
+      "seedBase": 20261107,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 420,
+      "matchesAttempted": 3384,
+      "batchesCompleted": 3384,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 420131,
+      "matchesPerSec": 8.05,
+      "interactiveModalMatches": 1357,
+      "fuzzedLoadoutMatches": 1692,
+      "mixedStanceMatches": 1651,
+      "outcomes": {
+        "win": 1745,
+        "loss": 1537,
+        "draw": 102
+      },
+      "reasons": {
+        "turns_completed": 1128,
+        "wipeout_player": 1008,
+        "wipeout_enemy": 1248
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 140690,
+        "activations": 118700,
+        "turns": 11788,
+        "counteracts": 6818,
+        "reserveMaterialisations": 1945,
+        "ploysCast": 23302,
+        "shotsFired": 52946,
+        "meleesFought": 10280,
+        "objectiveActions": 4334
+      }
     }
   ],
-  "cumulativeSoakMatches": 16658
+  "cumulativeSoakMatches": 75036
 }

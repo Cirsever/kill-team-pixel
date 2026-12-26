@@ -48,6 +48,10 @@ import {
   toggleHatchwayDoor,
 } from './engine/gameLogic';
 import {
+  applyClockEventToGameState,
+  restoreUndoSnapshot,
+} from './engine/chessClock';
+import {
   activateRiledIgnoreDamageForShooting,
   applyLuckyGrotToMelee,
   applyLuckyGrotToShooting,
@@ -357,6 +361,8 @@ export function App() {
       ...prev.slice(-5),
       {
         ...snapshot,
+        actionMode: 'idle',
+        selectedUniqueActionId: null,
         shootingModal: null,
         meleeModal: null,
       },
@@ -366,23 +372,14 @@ export function App() {
   const handleUndoMove = useCallback(() => {
     sfx.playClick();
     setShowInteractTray(false);
+    setShowQuickChat(false);
     setUndoStack((prevStack) => {
       if (prevStack.length === 0) return prevStack;
       const restored = prevStack[prevStack.length - 1];
       setUndosRemaining((rem) =>
         restored.isRankedMatch ? Math.max(0, rem - 1) : rem
       );
-      setGameState((cur) => ({
-        ...restored,
-        stateVersion: (cur?.stateVersion ?? restored.stateVersion) + 1,
-        shootingModal: null,
-        meleeModal: null,
-        aiBanner: null,
-        battleLog: [
-          ...restored.battleLog,
-          '↩️ 发动【悔棋】撤回上一手落子，重新推演战术！',
-        ].slice(-40),
-      }));
+      setGameState((cur) => restoreUndoSnapshot(restored, cur?.stateVersion));
       return prevStack.slice(0, -1);
     });
   }, []);
@@ -474,56 +471,11 @@ export function App() {
 
   const handleClockTickEvent = useCallback(
     (action: 'burn_reserve' | 'enter_blitz' | 'blitz_timeout') => {
-      setGameState((prev) => {
-        if (
-          !prev ||
-          prev.screen !== 'battle' ||
-          prev.phase !== 'firefight' ||
-          !prev.selectedOperativeId ||
-          (prev.mode === 'pve' && prev.activeTurnSide !== 'player')
-        ) {
-          return prev;
-        }
-        const resDefault = prev.clockConfig?.reserveSeconds ?? clockReserveSec;
-        const blitzDefault = prev.clockConfig?.blitzSeconds ?? clockBlitzSec;
-        const isEnemy = prev.activeTurnSide === 'enemy';
-        const curReserve = isEnemy
-          ? prev.enemyReserveSeconds ?? resDefault
-          : prev.playerReserveSeconds ?? resDefault;
-
-        if (action === 'burn_reserve') {
-          if (curReserve <= 1) return prev;
-          const nextRes = curReserve - 1;
-          return isEnemy
-            ? { ...prev, enemyReserveSeconds: nextRes }
-            : { ...prev, playerReserveSeconds: nextRes };
-        }
-
-        if (action === 'enter_blitz') {
-          return {
-            ...prev,
-            playerReserveSeconds: isEnemy ? prev.playerReserveSeconds : 0,
-            enemyReserveSeconds: isEnemy ? 0 : prev.enemyReserveSeconds,
-            battleLog: [
-              ...prev.battleLog,
-              `⚡ ${isEnemy ? '红方' : '蓝方'}备用时间已耗尽！正式进入每步 ${blitzDefault} 秒快棋读秒阶段！`,
-            ].slice(-40),
-          };
-        }
-
-        const next = advanceTurnAfterActivation(
-          prev,
-          prev.selectedOperativeId,
-          prev.isCounteractWindow
-        );
-        return {
-          ...next,
-          battleLog: [
-            ...next.battleLog,
-            `⏰ ${blitzDefault}秒快棋读秒超时，当前特工自动待命轮换下一手！`,
-          ].slice(-40),
-        };
-      });
+      setGameState((prev) =>
+        prev
+          ? applyClockEventToGameState(prev, action, clockReserveSec, clockBlitzSec)
+          : prev
+      );
     },
     [clockReserveSec, clockBlitzSec]
   );

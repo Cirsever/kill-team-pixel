@@ -306,6 +306,12 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   const viewMode: FloorViewMode = state.floorViewMode ?? 'all_25d';
   const desiredMoveFloor: FloorLevel = state.targetMoveFloor ?? 2;
 
+  useEffect(() => {
+    if (state.actionMode === 'idle') {
+      movePreviewCacheRef.current = null;
+    }
+  }, [state.actionMode, state.stateVersion]);
+
   // Preload HD WebP sprites whenever roster composition changes and trigger repaint on decode
   const rosterKey = useMemo(
     () => state.operatives.map((o) => o.template.sprite).join(','),
