@@ -86,6 +86,14 @@ interface LinterModule {
     appSrc: string,
     indexCssSrc: string
   ) => Violation[];
+  checkInv21PureGameEngineLayers: (files: Record<string, string>) => Violation[];
+  checkInv22StandaloneGameClientArchitecture: (
+    indexCssSrc: string,
+    appSrc: string,
+    setupScreenSrc: string,
+    campDioramaSrc?: string,
+    indexHtmlSrc?: string
+  ) => Violation[];
   checkWx01NoRawStorage: (files: Record<string, string>) => Violation[];
   checkWx02NoRawAudioContext: (files: Record<string, string>) => Violation[];
   checkWx03NoRawApiFetch: (files: Record<string, string>) => Violation[];
@@ -136,14 +144,14 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 36-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 36 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 38-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 38 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(36);
+    expect(report.totalRules).toBe(38);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(36);
+    expect(report.passedCount).toBe(38);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
@@ -155,6 +163,8 @@ describe('Shift-Left 36-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('INV-18');
     expect(ruleIds).toContain('INV-19');
     expect(ruleIds).toContain('INV-20');
+    expect(ruleIds).toContain('INV-21');
+    expect(ruleIds).toContain('INV-22');
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
@@ -163,7 +173,7 @@ describe('Shift-Left 36-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('WX-16');
   });
 
-  it('catches synthetic INV-01..19 regressions ("watch-it-fail")', async () => {
+  it('catches synthetic INV-01..22 regressions ("watch-it-fail")', async () => {
     const linter = await loadLinter();
 
     // INV-01: stance terminology
@@ -412,6 +422,42 @@ describe('Shift-Left 36-Rule Invariant Linter — Live Repo & Negative "Watch-It
     const goodInv20Css = `.ai-action-toast { position: absolute; } .floating-chat-bubble { position: absolute; }`;
     expect(
       linter.checkInv20SingleFloatingAiAndCompactCanvasBars(goodInv20App, goodInv20Css).length
+    ).toBe(0);
+
+    // INV-21: Pure TypeScript game engine layers (camera2d, director, spatialInput)
+    const badGameEngineFiles = {
+      'src/game/camera2d.ts': `import React from 'react'; export function focusCameraOnDuel() { return window.innerWidth; }`,
+      'src/game/director.ts': `import { TEAM_SKINS } from '../data/cosmetics'; export function stepDirector() { return localStorage.getItem('x'); }`,
+      'src/game/spatialInput.ts': `export function computeSpatialAffordances() { return document.body; }`,
+    };
+    expect(linter.checkInv21PureGameEngineLayers(badGameEngineFiles).length).toBeGreaterThanOrEqual(8);
+
+    const goodGameEngineFiles = {
+      'src/game/camera2d.ts': `// Zero window/document/react/cosmetics\nexport function focusCameraOnDuel() {}\nexport function stepCamera2D() {}`,
+      'src/game/director.ts': `export function ingestStateTransition() {}\nexport function stepDirector() {}\nexport function skipActiveDirectorClips() {}`,
+      'src/game/spatialInput.ts': `export function computeSpatialAffordances() {}\nexport function resolveSpatialBoardIntent() {}`,
+    };
+    expect(linter.checkInv21PureGameEngineLayers(goodGameEngineFiles).length).toBe(0);
+
+    // INV-22: Standalone game client architecture (locked viewport, OnBoardDuelDock + duel-dock-active bleed guard, SceneTransitionCurtain, CampDioramaCanvas palette parity, inline zero-403 favicon)
+    expect(
+      linter.checkInv22StandaloneGameClientArchitecture(
+        `html, body, #root { min-height: 100vh; }`,
+        `export function App() { return <><ShootingModal /><MeleeModal /></>; }`,
+        `export function SetupScreen() { return <div />; }`,
+        `const basePalette = isGlass ? { bg: '#dde7f2' } : { bg: '#222222' };`,
+        `<link rel="icon" type="image/svg+xml" href="./favicon.svg" />`
+      ).length
+    ).toBe(12);
+
+    expect(
+      linter.checkInv22StandaloneGameClientArchitecture(
+        `html, body, #root { height: 100vh; height: 100dvh; overflow: hidden; }\n.battle-app-shell.duel-dock-active .battle-action-panels { opacity: 0; pointer-events: none; }`,
+        `export function App() { return <div className="duel-dock-active"><OnBoardShootingDock /><OnBoardMeleeDock /><SceneTransitionCurtain /></div>; }`,
+        `export function SetupScreen() { return <CampDioramaCanvas />; }`,
+        `const isDaylight = !isGlass; const basePalette = isDaylight ? { bg: '#dde7f2' } : { bg: '#0d1422' };`,
+        `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" />`
+      ).length
     ).toBe(0);
   });
 

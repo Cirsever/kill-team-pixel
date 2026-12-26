@@ -39,3 +39,17 @@
 5. Support clicking friendly/enemy operatives in the left squad panel while targeting (`buff_ally` / `heal_ally` / `shoot` / `fight` / `scan_enemy`).
 6. Hide `▲ 2F(+1.5")` floor selector when `actionMode === 'dash'`; clarify `Brutal` parry-lock labels & Riled mutual-exclusion tooltips; filter ranged-only universal ploys (`压制火力校准`) out of `MeleeModal`; add inline ploy summary text in combat chips.
 7. Restrict Nobz Boss gear (`老大战旗`/`焊铁重甲`/`咬人史古格`/`技霸特改`) away from Grots; differentiate `nobz_waaagh_bash` Boss Kultur from `WAAAGH!` Strategy Ploy; unify `▲ 交战` copy and fix `Killa Boss` passive & `Counteract` AI log wording.
+
+## v3 Standalone Game Engine Architecture (Pure Engine Layers & Direct Spatial Client)
+- **4-Layer Engine Pipeline**: Strictly separate **`规则内核 (src/engine/*)` → `动画导演队列 (src/game/director.ts)` → `镜头与手势控制器 (src/game/camera2d.ts & src/game/spatialInput.ts)` → `场景管理器 (Locked Viewport Canvas Scenes)`**. Every module under `src/game/` MUST remain **100% pure TypeScript** with zero `window.`, `document.`, `navigator.`, `localStorage`, `cosmetics`, or React imports so the exact engine runs natively on both Web Canvas and WeChat Mini-Game.
+- **Direct 1-Thumb Spatial Manipulation (*Fire Emblem Heroes / Into the Breach* style)**:
+  - Selecting a ready operative immediately displays reachable move/dash boundaries and attackable enemy reticles directly on the board without forcing players to click bottom HTML mode buttons first.
+  - Tap/drag open ground directly to move (automatically promoting to `3"` Dash after moving if AP remains; mouse commits in 1 click, touch stages a translucent ghost + `✓ 移至此` confirm ring on 1st tap and commits on 2nd tap within `1.8"`).
+  - Tap an enemy directly to Fight (within `1"`), Shoot (auto-flipping `Conceal -> ▲ 交战` at full AP when needed), Charge, or pop a radial dual-choice ring when both Shoot and Charge are legal.
+- **On-Board Live Combat Choreography + Compact Bottom Duel Dice Dock**:
+  - Replace full-screen blocking HTML combat modals with live on-board tracers, melee slashes, knockback recoil, floating damage popups, and a compact bottom `OnBoardDuelDock`.
+  - Spring-damped `Camera2D` duel framing (`focusCameraOnDuel`) zooms smoothly (`1.16x–1.52x`) and shifts `targetY` southward (`+2.4"`) so both duelists remain clearly framed in the **open upper-72% of the viewport** above the bottom dice dock, paired with quadratic trauma screen-shake (`<= ±0.45"`) and `0.025s–0.12s` hit-stop impact freeze.
+  - `BattleDirector` diffs `prev -> next` `GameState` transitions to play smooth `0.28s–0.46s` (`<= 0.55s`) cubic-eased locomotion hops for both player and AI operatives (eliminating 0ms AI teleports) with instant `skipActiveDirectorClips()` fast-forward for zero soft-lock.
+- **Locked-Viewport Zero-Scroll Game Client**:
+  - Lock the client shell to `100vw × 100dvh` (preceded by `100vh` fallback) with `overflow: hidden` and a live 60fps Canvas Camp Diorama main menu so the experience feels like a native standalone tactical game rather than a scrollable HTML webpage.
+

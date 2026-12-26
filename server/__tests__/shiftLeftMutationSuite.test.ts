@@ -64,7 +64,7 @@ interface ReleaseVerifierModule {
   }) => ReleaseVerificationReport;
 }
 
-const ALL_36_RULE_IDS = [
+const ALL_38_RULE_IDS = [
   'INV-01',
   'INV-02',
   'INV-03',
@@ -85,6 +85,8 @@ const ALL_36_RULE_IDS = [
   'INV-18',
   'INV-19',
   'INV-20',
+  'INV-21',
+  'INV-22',
   'WX-01',
   'WX-02',
   'WX-03',
@@ -103,7 +105,7 @@ const ALL_36_RULE_IDS = [
   'WX-16',
 ] as const;
 
-type RuleId = (typeof ALL_36_RULE_IDS)[number];
+type RuleId = (typeof ALL_38_RULE_IDS)[number];
 
 function copyTree(srcDir: string, destDir: string, excludeDirNames = new Set<string>()): void {
   if (!fs.existsSync(srcDir)) return;
@@ -137,7 +139,7 @@ async function loadReleaseVerifier(): Promise<ReleaseVerifierModule> {
   return (await import(url)) as ReleaseVerifierModule;
 }
 
-describe('Shift-Left 36-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
+describe('Shift-Left 38-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
   let tmpRoot = '';
   let linter: LinterModule;
 
@@ -178,13 +180,13 @@ describe('Shift-Left 36-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     }
   }
 
-  it('passes 36/36 rules with 0 violations on unmodified temp workspace baseline', () => {
+  it('passes 38/38 rules with 0 violations on unmodified temp workspace baseline', () => {
     const report = linter.runInvariantLinter({ rootDir: tmpRoot });
     expect(report.ok).toBe(true);
-    expect(report.totalRules).toBe(36);
-    expect(report.passedCount).toBe(36);
+    expect(report.totalRules).toBe(38);
+    expect(report.passedCount).toBe(38);
     expect(report.totalViolations).toBe(0);
-    expect(report.results.map((r) => r.id)).toEqual([...ALL_36_RULE_IDS]);
+    expect(report.results.map((r) => r.id)).toEqual([...ALL_38_RULE_IDS]);
   }, 15_000);
 
   interface MutationCase {
@@ -347,6 +349,19 @@ describe('Shift-Left 36-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
         ),
     },
     {
+      ruleId: 'INV-21',
+      relPath: 'src/game/camera2d.ts',
+      description: 'leak window.* DOM reference into pure game engine module camera2d.ts',
+      mutate: (raw) => `${raw}\nexport const __mutInv21 = () => window.innerWidth;\n`,
+    },
+    {
+      ruleId: 'INV-22',
+      relPath: 'src/App.tsx',
+      description: 'reintroduce legacy full-screen <ShootingModal /> JSX inside App.tsx',
+      mutate: (raw) =>
+        raw.replace('<OnBoardShootingDock', '<ShootingModal'),
+    },
+    {
       ruleId: 'WX-01',
       relPath: 'src/App.tsx',
       description: 'access raw localStorage outside src/platform/**',
@@ -423,8 +438,12 @@ describe('Shift-Left 36-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     {
       ruleId: 'WX-13',
       relPath: 'index.html',
-      description: 'replace relative ./favicon.svg with root-absolute /favicon.svg',
-      mutate: (raw) => raw.replace('href="./favicon.svg"', 'href="/favicon.svg"'),
+      description: 'replace inline/relative favicon with root-absolute /favicon.svg',
+      mutate: (raw) =>
+        raw.replace(
+          /(<link\b[^>]*rel=["']icon["'][^>]*href=["'])[^"']+(["'][^>]*>)/i,
+          '$1/favicon.svg$2'
+        ),
     },
     {
       ruleId: 'WX-14',
@@ -447,8 +466,8 @@ describe('Shift-Left 36-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     },
   ];
 
-  it('covers every single one of the 36 rule IDs with 100% mutation kill rate', () => {
-    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_36_RULE_IDS]);
+  it('covers every single one of the 38 rule IDs with 100% mutation kill rate', () => {
+    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_38_RULE_IDS]);
 
     let killedCount = 0;
     for (const mc of mutationCases) {
@@ -471,7 +490,7 @@ describe('Shift-Left 36-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
       });
     }
 
-    expect(killedCount).toBe(36);
+    expect(killedCount).toBe(38);
   }, 30_000);
 });
 

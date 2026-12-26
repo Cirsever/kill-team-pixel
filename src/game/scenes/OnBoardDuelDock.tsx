@@ -1,0 +1,1871 @@
+import React, { useEffect, useState } from 'react';
+import type {
+  GameState,
+  MeleeDuelState,
+  PloyCard,
+  RolledDie,
+  ShootingResolutionState,
+} from '../../types/game';
+import { sfx } from '../../engine/sfx';
+import { getOperativeDataUrl } from '../../renderer/pixelSprites';
+import { getCombinedPloysForRoster } from '../../data/tactics';
+import { isNobzGrot, isNonGrotNob } from '../../engine/combat';
+import { AnimatedDiceRow } from '../../components/PixelDiceRoller';
+
+export interface OnBoardShootingDockProps {
+  state: GameState;
+  seq: ShootingResolutionState;
+  onCancelTargetPreview: () => void;
+  onConfirmLockTarget: () => void;
+  onRollAttackDice: () => void;
+  onRollDefenseDice: () => void;
+  onCommandRerollAttackDie: (dieId: string) => void;
+  onCommandRerollDefenseDie: (dieId: string) => void;
+  onApplyFinalDamage: () => void;
+  onToggleFastDice?: () => void;
+  onQuickActivatePloy?: (ploy: PloyCard) => void;
+  onFlipNobzEngageAndRile?: (
+    side: 'attacker' | 'defender',
+    flipToEngage: boolean,
+    gainRiled: boolean
+  ) => void;
+  onTriggerRiledIgnoreShooting?: () => void;
+  onTriggerLuckyGrotShooting?: (side: 'attacker' | 'defender') => void;
+  onVisualBurst?: (kind: 'fire' | 'impact', isCrit: boolean) => void;
+}
+
+export interface OnBoardMeleeDockProps {
+  state: GameState;
+  duel: MeleeDuelState;
+  onCancelMeleePreview: () => void;
+  onConfirmLockMelee: () => void;
+  onRollMeleeAttacker: () => void;
+  onRollMeleeDefender: () => void;
+  onPlayerChooseMeleeDie: (dieId: string, action: 'strike' | 'parry') => void;
+  onAutoFinishMelee: () => void;
+  onCloseFinishedMelee: () => void;
+  onToggleFastDice?: () => void;
+  onQuickActivatePloy?: (ploy: PloyCard) => void;
+  onFlipNobzEngageAndRileMelee?: (
+    side: 'attacker' | 'defender',
+    flipToEngage: boolean,
+    gainRiled: boolean
+  ) => void;
+  onToggleMeleeRiledEffect?: (
+    side: 'attacker' | 'defender',
+    mode: 'strike_d3' | 'ignore_1d6'
+  ) => void;
+  onTriggerLuckyGrotMelee?: (side: 'attacker' | 'defender') => void;
+  onVisualBurst?: (kind: 'strike' | 'parry', isCrit: boolean) => void;
+}
+
+/**
+ * Compact scoped CSS so pixel D6 dice inside the bottom duel dock render
+ * crisply within the 72px dice clash arena without altering global modal styles.
+ */
+const DOCK_SCOPED_CSS = `
+.onboard-duel-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(8px + var(--kt-safe-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(96vw, 720px);
+  max-height: 230px;
+  z-index: 820;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px 8px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(16, 22, 33, 0.985) 0%, rgba(11, 16, 26, 0.992) 100%);
+  border: 2px solid #d97706;
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(251, 191, 36, 0.25);
+  color: #f1f5f9;
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+[data-kt-ui="arcade"] .onboard-duel-dock,
+:root:not([data-ui-theme="glass"]) .onboard-duel-dock {
+  background: linear-gradient(180deg, rgba(22, 28, 40, 0.985) 0%, rgba(11, 16, 26, 0.992) 100%);
+  border: 2px solid #d97706;
+  box-shadow: 0 -6px 26px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(251, 191, 36, 0.3);
+}
+.onboard-duel-dock .duel-vs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 34px;
+  max-height: 36px;
+}
+.onboard-duel-dock .duel-fighter-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+.onboard-duel-dock .duel-fighter-pill.right {
+  justify-content: flex-end;
+  text-align: right;
+}
+.onboard-duel-dock .duel-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-full-label {
+  display: inline;
+}
+.onboard-duel-dock .duel-short-label {
+  display: none;
+}
+.onboard-duel-dock .duel-avatar {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  object-fit: contain;
+}
+.onboard-duel-dock .duel-fighter-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.onboard-duel-dock .duel-fighter-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.onboard-duel-dock .duel-fighter-sub {
+  font-size: 10px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.onboard-duel-dock .duel-center-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.88);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  line-height: 1.15;
+}
+.onboard-duel-dock .duel-center-title {
+  font-size: 10px;
+  font-weight: 900;
+  color: #fde68a;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.onboard-duel-dock .duel-center-dmg {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fda4af;
+  white-space: nowrap;
+}
+.onboard-duel-dock .duel-hp-track {
+  width: 68px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  overflow: hidden;
+  margin-top: 2px;
+  margin-left: auto;
+}
+.onboard-duel-dock .duel-hp-track.left {
+  margin-left: 0;
+}
+.onboard-duel-dock .duel-hp-fill {
+  height: 100%;
+  transition: width 180ms ease-out;
+}
+.onboard-duel-dock .duel-mini-icon-btn {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.onboard-duel-dock .duel-mini-icon-btn.on {
+  border-color: #f59e0b;
+  background: rgba(180, 83, 9, 0.55);
+  color: #fef3c7;
+}
+.onboard-duel-dock .duel-dice-arena {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  min-height: 70px;
+  max-height: 76px;
+}
+.onboard-duel-dock .duel-tray-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(71, 85, 105, 0.55);
+  min-width: 0;
+  overflow: hidden;
+}
+.onboard-duel-dock .duel-tray-col.active-turn {
+  border-color: #f59e0b;
+  box-shadow: inset 0 0 12px rgba(245, 158, 11, 0.16);
+}
+.onboard-duel-dock .duel-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+.onboard-duel-dock .duel-reroll-pill {
+  font-size: 9px;
+  font-weight: 800;
+  color: #fde047;
+  background: rgba(161, 98, 7, 0.48);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  border-radius: 99px;
+  padding: 0 5px;
+}
+.onboard-duel-dock .duel-dice-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+.onboard-duel-dock .duel-dice-scroll::-webkit-scrollbar {
+  display: none;
+}
+.onboard-duel-dock .px-dice-tray-row,
+.onboard-duel-dock .pixel-dice-row {
+  flex-wrap: nowrap;
+  gap: 5px;
+  padding: 1px 0;
+}
+.onboard-duel-dock .px-d6-wrap {
+  min-width: 38px;
+  gap: 2px;
+}
+.onboard-duel-dock .px-d6-cube {
+  width: 32px;
+  height: 32px;
+  border-width: 2px;
+  border-radius: 6px;
+}
+.onboard-duel-dock .px-pip-grid {
+  width: 20px;
+  height: 20px;
+}
+.onboard-duel-dock .px-d6-caption {
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.onboard-duel-dock .duel-melee-pool-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+.onboard-duel-dock .duel-melee-die-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 7px;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1.5px solid #64748b;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-melee-die-chip.crit {
+  border-color: #f59e0b;
+  background: rgba(120, 53, 15, 0.45);
+}
+.onboard-duel-dock .duel-melee-die-chip.rec {
+  box-shadow: 0 0 0 1.5px #38bdf8;
+}
+.onboard-duel-dock .duel-die-val {
+  font-size: 12px;
+  font-weight: 900;
+  color: #f8fafc;
+  min-width: 22px;
+  text-align: center;
+}
+.onboard-duel-dock .duel-die-act-btn {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.onboard-duel-dock .duel-die-act-btn.strike {
+  background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
+  border-color: #fca5a5;
+  color: #fff;
+}
+.onboard-duel-dock .duel-die-act-btn.parry {
+  background: linear-gradient(180deg, #0284c7 0%, #075985 100%);
+  border-color: #7dd3fc;
+  color: #fff;
+}
+.onboard-duel-dock .duel-die-act-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: #334155;
+  border-color: #475569;
+  color: #94a3b8;
+}
+.onboard-duel-dock .duel-tactical-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  max-height: 28px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 1px 0;
+}
+.onboard-duel-dock .duel-tactical-strip::-webkit-scrollbar {
+  display: none;
+}
+.onboard-duel-dock .duel-chip-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(251, 191, 36, 0.58);
+  background: rgba(120, 53, 15, 0.55);
+  color: #fef3c7;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-chip-btn.armed {
+  background: #b45309;
+  border-color: #fde68a;
+  color: #fff;
+}
+.onboard-duel-dock .duel-chip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.onboard-duel-dock .duel-chip-tag {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-action-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  max-height: 44px;
+}
+.onboard-duel-dock .duel-cta-primary {
+  flex: 1 1 auto;
+  height: 38px;
+  border-radius: 9px;
+  border: 2px solid #fde047;
+  background: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
+  color: #111827;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #78350f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 12px;
+}
+.onboard-duel-dock .duel-cta-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.onboard-duel-dock .duel-cta-secondary {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
+  background: rgba(30, 41, 59, 0.92);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 480px) {
+  .onboard-duel-dock {
+    width: min(97vw, 720px);
+    padding: 6px 6px 7px;
+    gap: 4px;
+  }
+  .onboard-duel-dock .duel-vs-header {
+    gap: 4px;
+  }
+  .onboard-duel-dock .duel-fighter-pill {
+    gap: 3px;
+  }
+  .onboard-duel-dock .duel-header-tools {
+    gap: 3px;
+  }
+  .onboard-duel-dock .duel-full-label {
+    display: none;
+  }
+  .onboard-duel-dock .duel-short-label {
+    display: inline;
+  }
+  .onboard-duel-dock .duel-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+  }
+  .onboard-duel-dock .duel-fighter-name {
+    font-size: 10.5px;
+  }
+  .onboard-duel-dock .duel-fighter-sub {
+    font-size: 9px;
+  }
+  .onboard-duel-dock .duel-hp-track {
+    width: 50px;
+    height: 3.5px;
+  }
+  .onboard-duel-dock .duel-center-badge {
+    padding: 2px 5px;
+    border-radius: 6px;
+  }
+  .onboard-duel-dock .duel-center-title {
+    font-size: 9.5px;
+  }
+  .onboard-duel-dock .duel-center-dmg {
+    font-size: 9px;
+  }
+  .onboard-duel-dock .duel-mini-icon-btn {
+    height: 22px;
+    padding: 0 4px;
+    font-size: 9.5px;
+    min-width: 22px;
+  }
+  .onboard-duel-dock .duel-dice-arena {
+    gap: 4px;
+    min-height: 64px;
+    max-height: 70px;
+  }
+  .onboard-duel-dock .duel-tray-col {
+    padding: 3px 4px;
+    gap: 2px;
+  }
+  .onboard-duel-dock .duel-tray-head {
+    font-size: 9.5px;
+  }
+  .onboard-duel-dock .duel-dice-scroll {
+    min-height: 42px;
+  }
+  .onboard-duel-dock .px-dice-tray-row,
+  .onboard-duel-dock .pixel-dice-row {
+    gap: 2.5px;
+    padding: 0;
+  }
+  .onboard-duel-dock .px-d6-wrap {
+    min-width: 31px;
+    gap: 1.5px;
+  }
+  .onboard-duel-dock .px-d6-cube {
+    width: 27px;
+    height: 27px;
+    border-width: 1.5px;
+    border-radius: 5px;
+  }
+  .onboard-duel-dock .px-pip-grid {
+    width: 17px;
+    height: 17px;
+  }
+  .onboard-duel-dock .px-d6-caption {
+    font-size: 8px;
+    letter-spacing: -0.02em;
+  }
+}
+`;
+
+export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
+  state,
+  seq,
+  onCancelTargetPreview,
+  onConfirmLockTarget,
+  onRollAttackDice,
+  onRollDefenseDice,
+  onCommandRerollAttackDie,
+  onCommandRerollDefenseDie,
+  onApplyFinalDamage,
+  onToggleFastDice,
+  onQuickActivatePloy,
+  onFlipNobzEngageAndRile,
+  onTriggerRiledIgnoreShooting,
+  onTriggerLuckyGrotShooting,
+  onVisualBurst,
+}) => {
+  const atkRollKey = `atk_${seq.attackDice.length}_${seq.attackerId}_${seq.defenderId}_${seq.weapon.id}`;
+  const defRollKey = `def_${seq.defenseDice.length}_${seq.defenderId}_${seq.attackerId}_${seq.weapon.id}`;
+  const [atkDoneKey, setAtkDoneKey] = useState<string | null>(null);
+  const [defDoneKey, setDefDoneKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (seq.attackDice.length > 0 && seq.stage === 'roll_defense') {
+      sfx.playDiceClatter(seq.attackDice.length);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seq.attackerId, seq.defenderId, seq.weapon.id]);
+
+  const attacker = state.operatives.find((o) => o.uid === seq.attackerId);
+  const defender = state.operatives.find((o) => o.uid === seq.defenderId);
+  if (!attacker || !defender) return null;
+
+  const atkTeam = attacker.side === 'player' ? state.player : state.enemy;
+  const defTeam = defender.side === 'player' ? state.player : state.enemy;
+  const humanSide =
+    state.mode === 'pvp'
+      ? state.activeTurnSide
+      : state.mode === 'online_pvp'
+      ? state.onlineRole
+      : 'player';
+  const humanTeam = humanSide === 'enemy' ? state.enemy : state.player;
+  const humanAllPloys = getCombinedPloysForRoster(humanTeam.roster.ploys);
+  const humanFirefightPloys = humanAllPloys.filter((p) => p.type === 'firefight');
+  const humanActiveAllPloys = humanAllPloys.filter((p) =>
+    humanTeam.activePloys.includes(p.id)
+  );
+
+  const canHumanControlAtk =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === attacker.side
+      : attacker.side === 'player' || state.mode !== 'pve';
+  const canHumanControlDef =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === defender.side
+      : defender.side === 'player' || state.mode !== 'pve';
+
+  const atkReady = atkDoneKey === atkRollKey || seq.attackDice.length === 0;
+  const defReady = defDoneKey === defRollKey || seq.defenseDice.length === 0;
+
+  const canHumanRerollAtk =
+    atkReady &&
+    (seq.stage === 'roll_defense' || seq.stage === 'settled') &&
+    canHumanControlAtk &&
+    !seq.attackerRerolled &&
+    (atkTeam.cp >= 1 || atkTeam.freeRerollAvailable);
+
+  const canHumanRerollDef =
+    defReady &&
+    seq.stage === 'settled' &&
+    canHumanControlDef &&
+    !seq.defenderRerolled &&
+    (defTeam.cp >= 1 || defTeam.freeRerollAvailable);
+
+  const atkHitsCount = seq.attackDice.filter(
+    (d) => d.status === 'crit' || d.status === 'normal'
+  ).length;
+  const atkCritsCount = seq.attackDice.filter((d) => d.status === 'crit').length;
+
+  const netDamageAfterDr = Math.max(
+    0,
+    seq.totalDamage - seq.drSavedDamage - (seq.riledIgnoredDamage ?? 0)
+  );
+
+  const showDefMightBar =
+    Boolean(onFlipNobzEngageAndRile) &&
+    canHumanControlDef &&
+    isNonGrotNob(defender) &&
+    (seq.stage === 'roll_defense' || seq.stage === 'confirm_target') &&
+    (defender.order === 'conceal' || (defender.riledTokens ?? 0) < 1);
+
+  const showAtkMightBar =
+    Boolean(onFlipNobzEngageAndRile) &&
+    canHumanControlAtk &&
+    isNonGrotNob(attacker) &&
+    (seq.stage === 'confirm_target' || seq.stage === 'roll_attack') &&
+    (attacker.order === 'conceal' || (attacker.riledTokens ?? 0) < 1);
+
+  const luckyGrotAtkReady =
+    Boolean(onTriggerLuckyGrotShooting) &&
+    canHumanControlAtk &&
+    isNobzGrot(attacker) &&
+    seq.stage === 'roll_defense' &&
+    atkReady &&
+    !seq.luckyGrotUsedAtk &&
+    !seq.attackerRerolled &&
+    seq.attackDice.some((d) => d.status === 'fail');
+
+  const luckyGrotDefReady =
+    Boolean(onTriggerLuckyGrotShooting) &&
+    canHumanControlDef &&
+    isNobzGrot(defender) &&
+    seq.stage === 'settled' &&
+    defReady &&
+    !seq.luckyGrotUsedDef &&
+    !seq.defenderRerolled &&
+    seq.defenseDice.some((d) => d.status === 'fail');
+
+  const eligibleRiledNormal = Math.max(
+    0,
+    Math.min(
+      seq.totalDamage - seq.drSavedDamage,
+      seq.riledEligibleNormalDamage ?? 0
+    )
+  );
+  const canUseRiledIgnore =
+    Boolean(onTriggerRiledIgnoreShooting) &&
+    seq.stage === 'settled' &&
+    defReady &&
+    canHumanControlDef &&
+    isNonGrotNob(defender) &&
+    defender.order === 'engage' &&
+    ((defender.riledTokens ?? 0) > 0 || Boolean(seq.riledAvailableAtStart)) &&
+    !seq.riledSpentInAction &&
+    !seq.riledGainedInAction &&
+    seq.totalDamage - seq.drSavedDamage > 0 &&
+    eligibleRiledNormal > 0;
+
+  const castablePloys =
+    onQuickActivatePloy &&
+    (seq.stage === 'confirm_target' ||
+      seq.stage === 'roll_defense' ||
+      seq.stage === 'settled')
+      ? humanFirefightPloys.filter((fp) => {
+          if (humanTeam.activePloys.includes(fp.id)) return false;
+          if (fp.id === 'ploy_nobz_duff_up' || fp.id === 'ploy_nobz_ere_we_go') {
+            return false;
+          }
+          if (fp.id === 'ploy_nobz_lucky_grot') {
+            return luckyGrotAtkReady || luckyGrotDefReady;
+          }
+          if (fp.id === 'ploy_nobz_up_for_a_scrap') {
+            return (
+              seq.stage === 'settled' &&
+              defReady &&
+              !seq.upForAScrapUsed &&
+              canHumanControlDef &&
+              isNonGrotNob(defender) &&
+              defender.order === 'engage' &&
+              defender.hp - netDamageAfterDr > 0 &&
+              netDamageAfterDr > 0 &&
+              seq.targeting.distanceInches <= 2.05
+            );
+          }
+          return true;
+        })
+      : [];
+
+  const hasLuckyGrotInPloys = castablePloys.some(
+    (p) => p.id === 'ploy_nobz_lucky_grot'
+  );
+  const showDirectLuckyGrotChip =
+    !hasLuckyGrotInPloys && (luckyGrotAtkReady || luckyGrotDefReady);
+
+  const hasAnyTacticalChip =
+    showAtkMightBar ||
+    showDefMightBar ||
+    canUseRiledIgnore ||
+    showDirectLuckyGrotChip ||
+    castablePloys.length > 0 ||
+    (onQuickActivatePloy && humanActiveAllPloys.length > 0) ||
+    Boolean(seq.riledSpentInAction && seq.riledIgnoreRoll !== undefined) ||
+    Boolean(seq.drRolls && seq.drRolls.length > 0) ||
+    seq.ironHaloSaved > 0;
+
+  const atkSkinId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const defSkinId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const atkVfxId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+  const defVfxId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+
+  const previewHp =
+    seq.stage === 'settled' && defReady
+      ? Math.max(0, defender.hp - netDamageAfterDr)
+      : defender.hp;
+  const hpPct = Math.max(0, Math.min(100, (previewHp / Math.max(1, defender.maxHp)) * 100));
+
+  const notesTooltip = (
+    seq.stage === 'confirm_target' ? seq.previewModifiers : seq.summaryLines
+  ).join(' | ');
+
+  const centerSubText =
+    seq.stage === 'settled' && defReady
+      ? netDamageAfterDr > 0
+        ? `💥 实伤 -${netDamageAfterDr} HP`
+        : '🛡️ 0 伤害'
+      : seq.attackDice.length > 0 && atkReady
+      ? `🎯 ${atkHitsCount}中${atkCritsCount > 0 ? `(${atkCritsCount}暴)` : ''}`
+      : `💥 伤${seq.weapon.dmgNormal}/${seq.weapon.dmgCrit} · ${seq.targeting.distanceInches}"`;
+
+  return (
+    <div
+      className="combat-modal onboard-duel-dock"
+      role="dialog"
+      aria-label="远程射击交锋控制台"
+    >
+      <style>{DOCK_SCOPED_CSS}</style>
+
+      {/* 1. VS Fighter Header Strip (34px) */}
+      <div className="duel-vs-header">
+        <div className="duel-fighter-pill">
+          <img
+            src={getOperativeDataUrl(attacker.template, true, atkSkinId)}
+            alt={attacker.template.shortName}
+            className="kt-pixel-img duel-avatar"
+          />
+          <div className="duel-fighter-meta">
+            <span className="duel-fighter-name">{attacker.template.shortName}</span>
+            <span className="duel-fighter-sub">
+              {seq.weapon.name} ({seq.expectedAttackDice}骰 {seq.expectedHit}+ 伤
+              {seq.weapon.dmgNormal}/{seq.weapon.dmgCrit})
+            </span>
+          </div>
+        </div>
+
+        <div className="duel-center-badge" title={notesTooltip || undefined}>
+          <span className="duel-center-title">
+            <span className="duel-full-label">⚡ 射击交锋</span>
+            <span className="duel-short-label">🎯 射击</span>
+          </span>
+          <span className="duel-center-dmg">{centerSubText}</span>
+        </div>
+
+        <div className="duel-fighter-pill right">
+          <div className="duel-fighter-meta">
+            <span className="duel-fighter-name">{defender.template.shortName}</span>
+            <span className="duel-fighter-sub">
+              HP {previewHp}/{defender.maxHp} · 甲{seq.expectedSave}+
+              {seq.targeting.inCover ? ' · 🛡️' : ''}
+            </span>
+            <div className="duel-hp-track">
+              <div
+                className="duel-hp-fill"
+                style={{
+                  width: `${hpPct}%`,
+                  background: hpPct > 45 ? '#22c55e' : hpPct > 20 ? '#f59e0b' : '#ef4444',
+                }}
+              />
+            </div>
+          </div>
+          <img
+            src={getOperativeDataUrl(defender.template, true, defSkinId)}
+            alt={defender.template.shortName}
+            className="kt-pixel-img duel-avatar"
+          />
+        </div>
+
+        {(onToggleFastDice || seq.stage === 'confirm_target') && (
+          <div className="duel-header-tools">
+            {onToggleFastDice && (
+              <button
+                type="button"
+                className={`duel-mini-icon-btn ${state.fastDiceMode ? 'on' : ''}`}
+                onClick={onToggleFastDice}
+                title="切换极速快骰模式（锁定目标即一步同投攻防双骰）"
+              >
+                <span className="duel-full-label">⚡快骰</span>
+                <span className="duel-short-label">⚡快</span>
+              </button>
+            )}
+            {seq.stage === 'confirm_target' && (
+              <button
+                type="button"
+                className="duel-mini-icon-btn"
+                onClick={onCancelTargetPreview}
+                aria-label="取消目标锁定"
+                title="取消目标预览"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 2. Side-by-Side Live Dice Clash Arena (72px) */}
+      <div className="duel-dice-arena dice-tray-row">
+        <div
+          className={`duel-tray-col ${seq.stage === 'roll_attack' ? 'active-turn' : ''}`}
+        >
+          <div className="duel-tray-head">
+            <span>
+              ⚔️ 攻方骰池 ({seq.expectedAttackDice}骰 {seq.expectedHit}+)
+            </span>
+            {canHumanRerollAtk && seq.attackDice.some((d) => d.status === 'fail') && (
+              <span className="duel-reroll-pill">
+                {atkTeam.freeRerollAvailable ? '免费重投' : '1CP 重投'}
+              </span>
+            )}
+          </div>
+          <div className="duel-dice-scroll">
+            <AnimatedDiceRow
+              dice={seq.attackDice}
+              expectedCount={seq.expectedAttackDice}
+              rollTriggerKey={atkRollKey}
+              canRerollFail={canHumanRerollAtk}
+              diceSkinId={atkVfxId}
+              onRerollDie={onCommandRerollAttackDie}
+              onAnimationComplete={() => {
+                setAtkDoneKey(atkRollKey);
+                if (seq.attackDice.some((d) => d.status === 'crit')) {
+                  sfx.playCritChime();
+                }
+              }}
+            />
+          </div>
+        </div>
+
+        <div
+          className={`duel-tray-col ${
+            seq.stage === 'roll_defense' && atkReady ? 'active-turn' : ''
+          }`}
+        >
+          <div className="duel-tray-head">
+            <span>
+              🛡️ 守方护甲骰 ({seq.expectedDefenseDice}骰 {seq.expectedSave}+)
+            </span>
+            {canHumanRerollDef && seq.defenseDice.some((d) => d.status === 'fail') && (
+              <span className="duel-reroll-pill">
+                {defTeam.freeRerollAvailable ? '免费重投' : '1CP 重投'}
+              </span>
+            )}
+          </div>
+          <div className="duel-dice-scroll">
+            <AnimatedDiceRow
+              dice={seq.defenseDice}
+              expectedCount={seq.expectedDefenseDice}
+              autoCoverCount={seq.expectedAutoCover}
+              piercedCount={seq.piercingApplied}
+              rollTriggerKey={defRollKey}
+              canRerollFail={canHumanRerollDef}
+              diceSkinId={defVfxId}
+              onRerollDie={onCommandRerollDefenseDie}
+              onAnimationComplete={() => setDefDoneKey(defRollKey)}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Contextual Tactical Chips Strip (28px, rendered ONLY when >= 1 trigger exists) */}
+      {hasAnyTacticalChip && (
+        <div className="duel-tactical-strip">
+          {showAtkMightBar && (
+            <button
+              type="button"
+              className="duel-chip-btn"
+              onClick={() =>
+                onFlipNobzEngageAndRile!(
+                  'attacker',
+                  attacker.order === 'conceal',
+                  (attacker.riledTokens ?? 0) < 1
+                )
+              }
+            >
+              {attacker.order === 'conceal' ? '▲ 交战' : ''}
+              {(attacker.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+            </button>
+          )}
+          {showDefMightBar && (
+            <button
+              type="button"
+              className="duel-chip-btn"
+              onClick={() =>
+                onFlipNobzEngageAndRile!(
+                  'defender',
+                  defender.order === 'conceal',
+                  (defender.riledTokens ?? 0) < 1
+                )
+              }
+            >
+              {defender.order === 'conceal' ? '▲ 交战' : ''}
+              {(defender.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+            </button>
+          )}
+          {canUseRiledIgnore && (
+            <button
+              id="trigger-riled-ignore-shoot-btn"
+              type="button"
+              className="duel-chip-btn armed"
+              onClick={() => {
+                sfx.playDiceClatter(1);
+                onTriggerRiledIgnoreShooting!();
+              }}
+            >
+              😡 激怒免伤1D6 (最多抵{eligibleRiledNormal}伤)
+            </button>
+          )}
+          {showDirectLuckyGrotChip && (
+            <button
+              type="button"
+              className="duel-chip-btn"
+              disabled={humanTeam.cp < 1}
+              onClick={() => {
+                sfx.playStormOrBuff();
+                onTriggerLuckyGrotShooting!(
+                  luckyGrotDefReady ? 'defender' : 'attacker'
+                );
+              }}
+            >
+              🍀 走运屁精 (1CP)
+            </button>
+          )}
+          {castablePloys.map((fp) => {
+            const isLuckyGrot = fp.id === 'ploy_nobz_lucky_grot';
+            const shortTag =
+              fp.id === 'ploy_univ_suppress' || fp.id === 'ploy_univ_suppress_fire'
+                ? '重投未中'
+                : fp.id === 'ploy_univ_go_to_ground'
+                ? '隐蔽+遮蔽'
+                : fp.id === 'ploy_nobz_up_for_a_scrap'
+                ? '2"反击'
+                : fp.id === 'ploy_nobz_lucky_grot'
+                ? '改最高骰'
+                : '';
+            return (
+              <button
+                key={fp.id}
+                type="button"
+                className="duel-chip-btn"
+                disabled={humanTeam.cp < fp.cpCost}
+                title={fp.description}
+                onClick={() => {
+                  sfx.playStormOrBuff();
+                  if (isLuckyGrot && onTriggerLuckyGrotShooting) {
+                    onTriggerLuckyGrotShooting(
+                      luckyGrotDefReady ? 'defender' : 'attacker'
+                    );
+                  } else {
+                    onQuickActivatePloy!(fp);
+                  }
+                }}
+              >
+                +{fp.name}
+                {shortTag ? `(${shortTag})` : ''}·{fp.cpCost}CP
+              </button>
+            );
+          })}
+          {onQuickActivatePloy &&
+            humanActiveAllPloys.map((ap) => (
+              <span key={ap.id} className="duel-chip-tag" title={ap.description}>
+                ✅ {ap.name}
+              </span>
+            ))}
+          {seq.riledSpentInAction && seq.riledIgnoreRoll !== undefined && (
+            <span className="duel-chip-tag">
+              😡 激怒[{seq.riledIgnoreRoll}] 免伤 {seq.riledIgnoredDamage ?? 0}
+            </span>
+          )}
+          {seq.drRolls && seq.drRolls.length > 0 && (
+            <span className="duel-chip-tag">
+              ☣️ 顽强抵消 {seq.drSavedDamage} 伤
+            </span>
+          )}
+          {seq.ironHaloSaved > 0 && (
+            <span className="duel-chip-tag">🛡️ 力场减免 {seq.ironHaloSaved} 伤</span>
+          )}
+        </div>
+      )}
+
+      {/* 4. Primary Tactile Progression Button Row (44px) */}
+      <div className="duel-action-footer">
+        {seq.stage === 'confirm_target' && (
+          <>
+            <button
+              id="cancel-shoot-preview-btn"
+              type="button"
+              className="duel-cta-secondary"
+              onClick={onCancelTargetPreview}
+            >
+              ↩ 取消
+            </button>
+            <button
+              id="confirm-lock-shoot-btn"
+              type="button"
+              className="duel-cta-primary"
+              onClick={() => {
+                sfx.playClick();
+                onVisualBurst?.('fire', false);
+                onConfirmLockTarget();
+              }}
+            >
+              🎯 锁定开火 (-{seq.apCost}AP)
+            </button>
+          </>
+        )}
+
+        {seq.stage === 'roll_attack' && (
+          <button
+            id="roll-attack-dice-btn"
+            type="button"
+            className="duel-cta-primary"
+            onClick={() => {
+              setAtkDoneKey(null);
+              sfx.playDiceClatter(seq.expectedAttackDice);
+              onVisualBurst?.('fire', false);
+              onRollAttackDice();
+            }}
+          >
+            🎲 投掷攻击骰 ({seq.expectedAttackDice} 颗)
+          </button>
+        )}
+
+        {seq.stage === 'roll_defense' && (
+          <button
+            id="roll-defense-dice-btn"
+            type="button"
+            className="duel-cta-primary"
+            disabled={!atkReady}
+            onClick={() => {
+              setDefDoneKey(null);
+              sfx.playDiceClatter(Math.max(1, seq.expectedDefenseDice));
+              onRollDefenseDice();
+            }}
+          >
+            {!atkReady
+              ? '🎲 攻击骰翻滚结算中...'
+              : `🛡️ 投掷护甲骰 (${seq.expectedDefenseDice} 颗)`}
+          </button>
+        )}
+
+        {seq.stage === 'settled' && (
+          <button
+            id="confirm-shooting-btn"
+            type="button"
+            className="duel-cta-primary"
+            disabled={!defReady}
+            onClick={() => {
+              sfx.playShoot(Boolean(seq.weapon.isPlasma));
+              onVisualBurst?.('impact', seq.finalCritHits > 0);
+              onApplyFinalDamage();
+            }}
+          >
+            {!defReady
+              ? '🎲 护甲骰翻滚结算中...'
+              : netDamageAfterDr > 0
+              ? `💥 结算伤害 (-${netDamageAfterDr} HP)`
+              : '💥 结算交火 (0 伤)'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
+  state,
+  duel,
+  onCancelMeleePreview,
+  onConfirmLockMelee,
+  onRollMeleeAttacker,
+  onRollMeleeDefender,
+  onPlayerChooseMeleeDie,
+  onAutoFinishMelee,
+  onCloseFinishedMelee,
+  onToggleFastDice,
+  onQuickActivatePloy,
+  onFlipNobzEngageAndRileMelee,
+  onToggleMeleeRiledEffect,
+  onTriggerLuckyGrotMelee,
+  onVisualBurst,
+}) => {
+  const matkRollKey = `matk_${duel.attackerRawRolls.length}_${duel.attackerId}_${duel.defenderId}_${duel.attackerWeapon.id}`;
+  const mdefRollKey = `mdef_${duel.defenderRawRolls.length}_${duel.defenderId}_${duel.attackerId}_${duel.defenderWeapon.id}`;
+  const [atkDoneKey, setAtkDoneKey] = useState<string | null>(null);
+  const [defDoneKey, setDefDoneKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (duel.attackerRawRolls.length > 0 && duel.stage === 'roll_defender') {
+      sfx.playDiceClatter(duel.attackerRawRolls.length);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duel.attackerId, duel.defenderId, duel.attackerWeapon.id]);
+
+  const attacker = state.operatives.find((o) => o.uid === duel.attackerId);
+  const defender = state.operatives.find((o) => o.uid === duel.defenderId);
+
+  const atkReady = atkDoneKey === matkRollKey || duel.attackerRawRolls.length === 0;
+  const defReady = defDoneKey === mdefRollKey || duel.defenderRawRolls.length === 0;
+
+  const activeOp = duel.activeTurn === 'attacker' ? attacker : defender;
+  const isAiStep =
+    duel.stage === 'duel' &&
+    defReady &&
+    !duel.finished &&
+    state.mode === 'pve' &&
+    activeOp?.side === 'enemy';
+
+  // AI step auto-resolution guarded with globalThis.setTimeout / clearTimeout (WX-11)
+  useEffect(() => {
+    if (!isAiStep || !duel.coachRecommendation) return;
+    const timer = globalThis.setTimeout(() => {
+      const pool =
+        duel.activeTurn === 'attacker' ? duel.attackerPool : duel.defenderPool;
+      const oppPool =
+        duel.activeTurn === 'attacker' ? duel.defenderPool : duel.attackerPool;
+      const rec = duel.coachRecommendation!;
+      const die = pool.find((d) => d.id === rec.dieId) || pool[0];
+      if (!die) return;
+      const oppWeapon =
+        duel.activeTurn === 'attacker'
+          ? duel.defenderWeapon
+          : duel.attackerWeapon;
+      let act = rec.action;
+      if (
+        act === 'parry' &&
+        (duel.duffUpActive ||
+          oppPool.length === 0 ||
+          (die.status === 'normal' &&
+            (oppWeapon.rules.includes('brutal') ||
+              !oppPool.some((od) => od.status === 'normal'))))
+      ) {
+        act = 'strike';
+      }
+      if (act === 'parry') {
+        sfx.playParry();
+      } else {
+        sfx.playSlash();
+      }
+      onVisualBurst?.(act, die.status === 'crit');
+      onPlayerChooseMeleeDie(die.id, act);
+    }, 520);
+    return () => globalThis.clearTimeout(timer);
+  }, [isAiStep, duel, onPlayerChooseMeleeDie, onVisualBurst]);
+
+  if (!attacker || !defender) return null;
+
+  const humanSide =
+    state.mode === 'pvp'
+      ? state.activeTurnSide
+      : state.mode === 'online_pvp'
+      ? state.onlineRole
+      : 'player';
+  const humanTeam = humanSide === 'enemy' ? state.enemy : state.player;
+  const humanAllPloys = getCombinedPloysForRoster(humanTeam.roster.ploys);
+  const humanFirefightPloys = humanAllPloys.filter((p) => p.type === 'firefight');
+  const humanActiveAllPloys = humanAllPloys.filter((p) =>
+    humanTeam.activePloys.includes(p.id)
+  );
+
+  const canHumanControlAtk =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === attacker.side
+      : attacker.side === 'player' || state.mode !== 'pve';
+  const canHumanControlDef =
+    state.mode === 'online_pvp'
+      ? state.onlineRole === defender.side
+      : defender.side === 'player' || state.mode !== 'pve';
+
+  const canParryWith = (die: RolledDie, isAtkSide: boolean): boolean => {
+    if (duel.duffUpActive) return false;
+    const oppPool = isAtkSide ? duel.defenderPool : duel.attackerPool;
+    const oppWeapon = isAtkSide ? duel.defenderWeapon : duel.attackerWeapon;
+    if (oppPool.length === 0) return false;
+    if (die.status === 'crit') return true;
+    if (oppWeapon.rules.includes('brutal')) return false;
+    return oppPool.some((od) => od.status === 'normal');
+  };
+
+  const luckyGrotAtkReady =
+    Boolean(onTriggerLuckyGrotMelee) &&
+    canHumanControlAtk &&
+    isNobzGrot(attacker) &&
+    duel.stage === 'roll_defender' &&
+    atkReady &&
+    !duel.luckyGrotUsedAtk &&
+    duel.attackerRawRolls.some((d) => d.status === 'fail');
+
+  const luckyGrotDefReady =
+    Boolean(onTriggerLuckyGrotMelee) &&
+    canHumanControlDef &&
+    isNobzGrot(defender) &&
+    duel.stage === 'duel' &&
+    defReady &&
+    !duel.luckyGrotUsedDef &&
+    !duel.finished &&
+    duel.defenderRawRolls.some((d) => d.status === 'fail');
+
+  const atkCanSpendRiled =
+    canHumanControlAtk &&
+    isNonGrotNob(attacker) &&
+    attacker.order === 'engage' &&
+    Boolean(duel.attackerStartedWithRiled) &&
+    !duel.attackerSpentRiled;
+
+  const defCanSpendRiled =
+    canHumanControlDef &&
+    isNonGrotNob(defender) &&
+    defender.order === 'engage' &&
+    Boolean(duel.defenderStartedWithRiled) &&
+    !duel.defenderSpentRiled;
+
+  const showAtkCollectRiled =
+    Boolean(onFlipNobzEngageAndRileMelee) &&
+    canHumanControlAtk &&
+    isNonGrotNob(attacker) &&
+    (duel.stage === 'confirm_target' || duel.stage === 'roll_attacker') &&
+    (attacker.order === 'conceal' || (attacker.riledTokens ?? 0) < 1);
+
+  const showDefCollectRiled =
+    Boolean(onFlipNobzEngageAndRileMelee) &&
+    canHumanControlDef &&
+    isNonGrotNob(defender) &&
+    duel.stage === 'roll_defender' &&
+    (defender.order === 'conceal' || (defender.riledTokens ?? 0) < 1);
+
+  // INV-06: Strictly exclude ranged-only 'ploy_univ_suppress_fire' and non-melee ploys
+  const castablePloys =
+    onQuickActivatePloy &&
+    (duel.stage === 'confirm_target' ||
+      duel.stage === 'roll_defender' ||
+      (duel.stage === 'duel' && !duel.finished))
+      ? humanFirefightPloys.filter((fp) => {
+          if (humanTeam.activePloys.includes(fp.id)) return false;
+          if (
+            fp.id === 'ploy_nobz_up_for_a_scrap' ||
+            fp.id === 'ploy_nobz_ere_we_go' ||
+            fp.id === 'ploy_univ_suppress' ||
+            fp.id === 'ploy_univ_suppress_fire'
+          ) {
+            return false;
+          }
+          if (fp.id === 'ploy_nobz_lucky_grot') {
+            return luckyGrotAtkReady || luckyGrotDefReady;
+          }
+          return true;
+        })
+      : [];
+
+  const hasLuckyGrotInPloys = castablePloys.some(
+    (p) => p.id === 'ploy_nobz_lucky_grot'
+  );
+  const showDirectLuckyGrotChip =
+    !hasLuckyGrotInPloys && (luckyGrotAtkReady || luckyGrotDefReady);
+
+  const hasAnyTacticalChip =
+    Boolean(duel.duffUpActive) ||
+    showAtkCollectRiled ||
+    showDefCollectRiled ||
+    showDirectLuckyGrotChip ||
+    (duel.stage === 'duel' &&
+      !duel.finished &&
+      Boolean(onToggleMeleeRiledEffect) &&
+      (atkCanSpendRiled || defCanSpendRiled)) ||
+    castablePloys.length > 0 ||
+    (Boolean(onQuickActivatePloy) && humanActiveAllPloys.length > 0);
+
+  const atkSkinId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const defSkinId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerSkinId
+      : state.cosmetics?.enemySkinId;
+  const atkVfxId =
+    attacker.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+  const defVfxId =
+    defender.side === 'player'
+      ? state.cosmetics?.playerVfxId
+      : state.cosmetics?.enemyVfxId;
+
+  const atkHpPct = Math.max(
+    0,
+    Math.min(100, (duel.attackerHp / Math.max(1, attacker.maxHp)) * 100)
+  );
+  const defHpPct = Math.max(
+    0,
+    Math.min(100, (duel.defenderHp / Math.max(1, defender.maxHp)) * 100)
+  );
+
+  const handleResolveDie = (die: RolledDie, action: 'strike' | 'parry') => {
+    if (action === 'parry') {
+      sfx.playParry();
+    } else {
+      sfx.playSlash();
+    }
+    onVisualBurst?.(action, die.status === 'crit');
+    onPlayerChooseMeleeDie(die.id, action);
+  };
+
+  const renderMeleeInteractivePool = (
+    pool: RolledDie[],
+    isAtkSide: boolean
+  ) => {
+    const oppPool = isAtkSide ? duel.defenderPool : duel.attackerPool;
+    const oppWeapon = isAtkSide ? duel.defenderWeapon : duel.attackerWeapon;
+    const isThisSideTurn =
+      !duel.finished &&
+      duel.activeTurn === (isAtkSide ? 'attacker' : 'defender') &&
+      !isAiStep &&
+      (isAtkSide ? canHumanControlAtk : canHumanControlDef);
+
+    if (pool.length === 0) {
+      return (
+        <span style={{ fontSize: '10px', color: '#64748b' }}>无剩余命中骰</span>
+      );
+    }
+
+    return (
+      <div className="duel-melee-pool-row">
+        {pool.map((d) => {
+          const parryOk = canParryWith(d, isAtkSide);
+          const isBrutalBlocked =
+            !duel.duffUpActive &&
+            oppPool.length > 0 &&
+            d.status !== 'crit' &&
+            oppWeapon.rules.includes('brutal');
+          const parryBlockTitle = duel.duffUpActive
+            ? '照脸猛揍生效：双方禁止格挡'
+            : oppPool.length === 0
+            ? '对手已无命中骰可格挡'
+            : isBrutalBlocked
+            ? '残暴 Brutal: 仅暴击可格挡'
+            : '对手仅剩暴击骰，需使用暴击格挡';
+          const parryShortLabel = isBrutalBlocked
+            ? '🚫残暴禁普挡'
+            : duel.duffUpActive
+            ? '💢禁格挡'
+            : '🛡️ 格挡';
+          const isRec =
+            isThisSideTurn && duel.coachRecommendation?.dieId === d.id;
+
+          return (
+            <div
+              key={d.id}
+              className={`duel-melee-die-chip ${
+                d.status === 'crit' ? 'crit' : ''
+              } ${isRec ? 'rec' : ''}`}
+            >
+              <span className="duel-die-val">
+                {d.status === 'crit' ? `💥${d.value}` : `✓${d.value}`}
+              </span>
+              {isThisSideTurn && (
+                <>
+                  <button
+                    type="button"
+                    className="duel-die-act-btn strike"
+                    onClick={() => handleResolveDie(d, 'strike')}
+                    title="消耗此骰直接斩击造成伤害"
+                  >
+                    ⚔️ 斩击
+                  </button>
+                  <button
+                    type="button"
+                    className="duel-die-act-btn parry"
+                    disabled={!parryOk}
+                    title={
+                      parryOk
+                        ? '消耗此骰挑飞对手 1 颗命中骰'
+                        : parryBlockTitle
+                    }
+                    onClick={() => handleResolveDie(d, 'parry')}
+                  >
+                    {parryOk ? '🛡️ 格挡' : parryShortLabel}
+                  </button>
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const lastLogLine = duel.log.length > 0 ? duel.log[duel.log.length - 1] : '';
+  const centerSubText = duel.finished
+    ? '🏁 拼刀结束'
+    : duel.stage === 'duel' && defReady
+    ? isAiStep
+      ? '🤖 AI 出招中...'
+      : duel.activeTurn === 'attacker'
+      ? `🗡️ ${attacker.template.shortName}出招`
+      : `🛡️ ${defender.template.shortName}出招`
+    : `伤${duel.attackerWeapon.dmgNormal}/${duel.attackerWeapon.dmgCrit} vs ${duel.defenderWeapon.dmgNormal}/${duel.defenderWeapon.dmgCrit}`;
+
+  return (
+    <div
+      className="combat-modal onboard-duel-dock"
+      role="dialog"
+      aria-label="近战拼刀交锋控制台"
+    >
+      <style>{DOCK_SCOPED_CSS}</style>
+
+      {/* 1. VS Fighter Header Strip (34px) */}
+      <div className="duel-vs-header">
+        <div className="duel-fighter-pill">
+          <img
+            src={getOperativeDataUrl(attacker.template, true, atkSkinId)}
+            alt={attacker.template.shortName}
+            className="kt-pixel-img duel-avatar"
+          />
+          <div className="duel-fighter-meta">
+            <span className="duel-fighter-name">
+              {attacker.template.shortName}
+            </span>
+            <span className="duel-fighter-sub">
+              HP {duel.attackerHp}/{attacker.maxHp} · {duel.attackerWeapon.name} ({duel.atkExpectedDice}骰 {duel.atkExpectedHit}+)
+            </span>
+            <div className="duel-hp-track left">
+              <div
+                className="duel-hp-fill"
+                style={{
+                  width: `${atkHpPct}%`,
+                  background: atkHpPct > 45 ? '#38bdf8' : atkHpPct > 20 ? '#f59e0b' : '#ef4444',
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div
+          className="duel-center-badge"
+          title={lastLogLine || duel.previewModifiers.join(' | ') || undefined}
+        >
+          <span className="duel-center-title">
+            <span className="duel-full-label">⚔️ 近战拼刀</span>
+            <span className="duel-short-label">⚔️ 拼刀</span>
+          </span>
+          <span className="duel-center-dmg">{centerSubText}</span>
+        </div>
+
+        <div className="duel-fighter-pill right">
+          <div className="duel-fighter-meta">
+            <span className="duel-fighter-name">
+              {defender.template.shortName}
+            </span>
+            <span className="duel-fighter-sub">
+              HP {duel.defenderHp}/{defender.maxHp} · {duel.defenderWeapon.name} ({duel.defExpectedDice}骰 {duel.defExpectedHit}+)
+            </span>
+            <div className="duel-hp-track">
+              <div
+                className="duel-hp-fill"
+                style={{
+                  width: `${defHpPct}%`,
+                  background: defHpPct > 45 ? '#22c55e' : defHpPct > 20 ? '#f59e0b' : '#ef4444',
+                }}
+              />
+            </div>
+          </div>
+          <img
+            src={getOperativeDataUrl(defender.template, true, defSkinId)}
+            alt={defender.template.shortName}
+            className="kt-pixel-img duel-avatar"
+          />
+        </div>
+
+        {(onToggleFastDice || duel.stage === 'confirm_target') && (
+          <div className="duel-header-tools">
+            {onToggleFastDice && (
+              <button
+                type="button"
+                className={`duel-mini-icon-btn ${state.fastDiceMode ? 'on' : ''}`}
+                onClick={onToggleFastDice}
+                title="切换极速快骰模式（锁定目标即一步同投主攻与迎战双骰池）"
+              >
+                <span className="duel-full-label">⚡快骰</span>
+                <span className="duel-short-label">⚡快</span>
+              </button>
+            )}
+            {duel.stage === 'confirm_target' && (
+              <button
+                type="button"
+                className="duel-mini-icon-btn"
+                onClick={onCancelMeleePreview}
+                aria-label="取消近战锁定"
+                title="取消近战"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 2. Side-by-Side Live Dice Clash Arena (72px) */}
+      <div className="duel-dice-arena dice-tray-row">
+        <div
+          className={`duel-tray-col ${
+            duel.stage === 'roll_attacker' ||
+            (duel.stage === 'duel' &&
+              defReady &&
+              !duel.finished &&
+              duel.activeTurn === 'attacker')
+              ? 'active-turn'
+              : ''
+          }`}
+        >
+          <div className="duel-tray-head">
+            <span>
+              🗡️ 攻方骰池 ({duel.atkExpectedDice}骰 {duel.atkExpectedHit}+)
+            </span>
+            {duel.stage === 'duel' && defReady && !duel.finished && duel.activeTurn === 'attacker' && (
+              <span className="duel-reroll-pill">
+                {isAiStep ? 'AI出招' : '轮到出招'}
+              </span>
+            )}
+          </div>
+          <div className="duel-dice-scroll">
+            {duel.stage === 'duel' && defReady ? (
+              renderMeleeInteractivePool(duel.attackerPool, true)
+            ) : (
+              <AnimatedDiceRow
+                dice={duel.attackerRawRolls}
+                expectedCount={duel.atkExpectedDice}
+                rollTriggerKey={matkRollKey}
+                diceSkinId={atkVfxId}
+                onAnimationComplete={() => setAtkDoneKey(matkRollKey)}
+              />
+            )}
+          </div>
+        </div>
+
+        <div
+          className={`duel-tray-col ${
+            (duel.stage === 'roll_defender' && atkReady) ||
+            (duel.stage === 'duel' &&
+              defReady &&
+              !duel.finished &&
+              duel.activeTurn === 'defender')
+              ? 'active-turn'
+              : ''
+          }`}
+        >
+          <div className="duel-tray-head">
+            <span>
+              🛡️ 迎战骰池 ({duel.defExpectedDice}骰 {duel.defExpectedHit}+)
+            </span>
+            {duel.stage === 'duel' && defReady && !duel.finished && duel.activeTurn === 'defender' && (
+              <span className="duel-reroll-pill">
+                {isAiStep ? 'AI出招' : '轮到出招'}
+              </span>
+            )}
+          </div>
+          <div className="duel-dice-scroll">
+            {duel.stage === 'duel' && defReady ? (
+              renderMeleeInteractivePool(duel.defenderPool, false)
+            ) : (
+              <AnimatedDiceRow
+                dice={duel.defenderRawRolls}
+                expectedCount={duel.defExpectedDice}
+                rollTriggerKey={mdefRollKey}
+                diceSkinId={defVfxId}
+                onAnimationComplete={() => setDefDoneKey(mdefRollKey)}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Contextual Tactical Chips Strip (28px, rendered ONLY when >= 1 trigger exists) */}
+      {hasAnyTacticalChip && (
+        <div className="duel-tactical-strip">
+          {duel.duffUpActive && (
+            <span
+              className="duel-chip-tag"
+              style={{ borderColor: '#ef4444', color: '#fecaca', background: '#4a1212' }}
+            >
+              💢 照脸猛揍: 双方禁格挡
+            </span>
+          )}
+          {showAtkCollectRiled && (
+            <button
+              type="button"
+              className="duel-chip-btn"
+              onClick={() =>
+                onFlipNobzEngageAndRileMelee!(
+                  'attacker',
+                  attacker.order === 'conceal',
+                  (attacker.riledTokens ?? 0) < 1
+                )
+              }
+            >
+              {attacker.order === 'conceal' ? '▲ 交战' : ''}
+              {(attacker.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+            </button>
+          )}
+          {showDefCollectRiled && (
+            <button
+              type="button"
+              className="duel-chip-btn"
+              onClick={() =>
+                onFlipNobzEngageAndRileMelee!(
+                  'defender',
+                  defender.order === 'conceal',
+                  (defender.riledTokens ?? 0) < 1
+                )
+              }
+            >
+              {defender.order === 'conceal' ? '▲ 交战' : ''}
+              {(defender.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+            </button>
+          )}
+          {duel.stage === 'duel' &&
+            !duel.finished &&
+            onToggleMeleeRiledEffect &&
+            atkCanSpendRiled && (
+              <>
+                <button
+                  type="button"
+                  className={`duel-chip-btn ${duel.attackerRiledStrikeArmed ? 'armed' : ''}`}
+                  onClick={() => onToggleMeleeRiledEffect('attacker', 'strike_d3')}
+                >
+                  {duel.attackerRiledStrikeArmed
+                    ? '✅ 激怒+1D3重劈'
+                    : '😡 激怒+1D3重劈'}
+                </button>
+                <button
+                  type="button"
+                  className={`duel-chip-btn ${duel.attackerRiledIgnoreEnabled ? 'armed' : ''}`}
+                  onClick={() => onToggleMeleeRiledEffect('attacker', 'ignore_1d6')}
+                >
+                  {duel.attackerRiledIgnoreEnabled
+                    ? '✅ 激怒免伤1D6'
+                    : '🛡️ 激怒免伤1D6'}
+                </button>
+              </>
+            )}
+          {duel.stage === 'duel' &&
+            !duel.finished &&
+            onToggleMeleeRiledEffect &&
+            defCanSpendRiled && (
+              <>
+                <button
+                  type="button"
+                  className={`duel-chip-btn ${duel.defenderRiledStrikeArmed ? 'armed' : ''}`}
+                  onClick={() => onToggleMeleeRiledEffect('defender', 'strike_d3')}
+                >
+                  {duel.defenderRiledStrikeArmed
+                    ? '✅ 迎战+1D3重劈'
+                    : '😡 迎战+1D3重劈'}
+                </button>
+                <button
+                  type="button"
+                  className={`duel-chip-btn ${duel.defenderRiledIgnoreEnabled ? 'armed' : ''}`}
+                  onClick={() => onToggleMeleeRiledEffect('defender', 'ignore_1d6')}
+                >
+                  {duel.defenderRiledIgnoreEnabled
+                    ? '✅ 迎战免伤1D6'
+                    : '🛡️ 迎战免伤1D6'}
+                </button>
+              </>
+            )}
+          {showDirectLuckyGrotChip && (
+            <button
+              type="button"
+              className="duel-chip-btn"
+              disabled={humanTeam.cp < 1}
+              onClick={() => {
+                sfx.playStormOrBuff();
+                onTriggerLuckyGrotMelee!(
+                  luckyGrotDefReady ? 'defender' : 'attacker'
+                );
+              }}
+            >
+              🍀 走运屁精 (1CP)
+            </button>
+          )}
+          {castablePloys.map((fp) => {
+            const isLuckyGrot = fp.id === 'ploy_nobz_lucky_grot';
+            const shortTag =
+              fp.id === 'ploy_nobz_duff_up'
+                ? '禁格挡'
+                : fp.id === 'ploy_nobz_lucky_grot'
+                ? '改最高骰'
+                : fp.id === 'ploy_univ_go_to_ground'
+                ? '隐蔽+遮蔽'
+                : '';
+            return (
+              <button
+                key={fp.id}
+                type="button"
+                className="duel-chip-btn"
+                disabled={humanTeam.cp < fp.cpCost}
+                title={fp.description}
+                onClick={() => {
+                  sfx.playStormOrBuff();
+                  if (isLuckyGrot && onTriggerLuckyGrotMelee) {
+                    onTriggerLuckyGrotMelee(
+                      luckyGrotDefReady ? 'defender' : 'attacker'
+                    );
+                  } else {
+                    onQuickActivatePloy!(fp);
+                  }
+                }}
+              >
+                +{fp.name}
+                {shortTag ? `(${shortTag})` : ''}·{fp.cpCost}CP
+              </button>
+            );
+          })}
+          {onQuickActivatePloy &&
+            humanActiveAllPloys.map((ap) => (
+              <span key={ap.id} className="duel-chip-tag" title={ap.description}>
+                ✅ {ap.name}
+              </span>
+            ))}
+        </div>
+      )}
+
+      {/* 4. Primary Tactile Progression Button Row (44px) */}
+      <div className="duel-action-footer">
+        {duel.stage === 'confirm_target' && (
+          <>
+            <button
+              id="cancel-melee-preview-btn"
+              type="button"
+              className="duel-cta-secondary"
+              onClick={onCancelMeleePreview}
+            >
+              ↩ 取消
+            </button>
+            <button
+              id="confirm-lock-melee-btn"
+              type="button"
+              className="duel-cta-primary"
+              onClick={() => {
+                sfx.playClick();
+                onConfirmLockMelee();
+              }}
+            >
+              ⚔️ 拔刃接战 (-1AP)
+            </button>
+          </>
+        )}
+
+        {duel.stage === 'roll_attacker' && (
+          <button
+            id="roll-melee-attacker-btn"
+            type="button"
+            className="duel-cta-primary"
+            onClick={() => {
+              setAtkDoneKey(null);
+              sfx.playDiceClatter(duel.atkExpectedDice);
+              onRollMeleeAttacker();
+            }}
+          >
+            🎲 投攻方骰 ({duel.atkExpectedDice} 颗)
+          </button>
+        )}
+
+        {duel.stage === 'roll_defender' && (
+          <button
+            id="roll-melee-defender-btn"
+            type="button"
+            className="duel-cta-primary"
+            disabled={!atkReady}
+            onClick={() => {
+              setDefDoneKey(null);
+              sfx.playDiceClatter(duel.defExpectedDice);
+              onRollMeleeDefender();
+            }}
+          >
+            {!atkReady
+              ? '🎲 攻方骰翻滚中...'
+              : `🎲 投迎战骰 (${duel.defExpectedDice} 颗)`}
+          </button>
+        )}
+
+        {duel.stage === 'duel' && !defReady && (
+          <button type="button" className="duel-cta-primary" disabled>
+            🎲 迎战骰翻滚中...
+          </button>
+        )}
+
+        {duel.stage === 'duel' && defReady && !duel.finished && (
+          <button
+            id="auto-finish-melee-btn"
+            type="button"
+            className="duel-cta-secondary"
+            style={{ width: '100%', borderColor: '#f59e0b', color: '#fde68a' }}
+            title={
+              state.coachMode && duel.coachRecommendation
+                ? duel.coachRecommendation.reason
+                : undefined
+            }
+            onClick={() => {
+              sfx.playSlash();
+              onVisualBurst?.('strike', false);
+              onAutoFinishMelee();
+            }}
+          >
+            ⚡ 自动打完剩余拼刀
+            {state.coachMode && duel.coachRecommendation
+              ? ` · 教练建议: ${
+                  duel.coachRecommendation.action === 'parry' ? '格挡' : '斩击'
+                }`
+              : ''}
+          </button>
+        )}
+
+        {duel.stage === 'duel' && defReady && duel.finished && (
+          <button
+            id="finish-melee-btn"
+            type="button"
+            className="duel-cta-primary"
+            onClick={() => {
+              sfx.playClick();
+              onCloseFinishedMelee();
+            }}
+          >
+            💥 结束拼刀结算
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

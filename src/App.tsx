@@ -87,9 +87,16 @@ import {
 } from './engine/geometry';
 import { sfx } from './engine/sfx';
 import { SetupScreen } from './components/SetupScreen';
-import { BattlefieldCanvas } from './components/BattlefieldCanvas';
+import {
+  BattlefieldCanvas,
+  type CombatVisualBurstSignal,
+} from './components/BattlefieldCanvas';
 import { OperativeDetailModal } from './components/OperativeDetailModal';
-import { MeleeModal, ShootingModal } from './components/CombatModals';
+import {
+  OnBoardMeleeDock,
+  OnBoardShootingDock,
+} from './game/scenes/OnBoardDuelDock';
+import { SceneTransitionCurtain } from './game/scenes/SceneTransitionCurtain';
 import { InitiativeModal } from './components/InitiativeModal';
 import { GuidedTutorialOverlay } from './components/GuidedTutorialOverlay';
 import { WargearGuideModal } from './components/WargearGuideModal';
@@ -244,6 +251,16 @@ export function App() {
   const [showRightIntel, setShowRightIntel] = useState(true);
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
+  const [combatBurstSignal, setCombatBurstSignal] =
+    useState<CombatVisualBurstSignal | null>(null);
+  const [sceneCurtain, setSceneCurtain] = useState<{
+    active: boolean;
+    mode: 'enter_battle' | 'return_camp' | 'switch_scene';
+    playerTeamName?: string;
+    enemyTeamName?: string;
+    killzoneName?: string;
+  }>({ active: false, mode: 'enter_battle' });
+  const burstSeqRef = useRef<number>(1);
 
   // Sync Dual UI Style (Version A: arcade | Version B: glass) across Lobby & Battle
   useEffect(() => {
@@ -429,6 +446,13 @@ export function App() {
     setShowBattleMenu(false);
     setShowPuzzleHint(false);
     setMinimizeGameOverModal(false);
+    setSceneCurtain({
+      active: true,
+      mode: 'enter_battle',
+      playerTeamName: prepared.player.roster.name.split(' · ')[0],
+      enemyTeamName: prepared.enemy.roster.name.split(' · ')[0],
+      killzoneName: prepared.killzone.name,
+    });
     setGameState(prepared);
   }, []);
 
@@ -767,7 +791,7 @@ export function App() {
         }
         return next;
       });
-    }, 760);
+    }, 520);
 
     return () => {
       cancelled = true;
@@ -949,16 +973,19 @@ export function App() {
     handleDeclareOrder(op.uid, nextOrder);
   };
 
-  const handleCommitMove = (preview: MovePreview) => {
+  const commitMoveWithMode = (
+    preview: MovePreview,
+    explicitMode?: 'move' | 'dash' | 'fall_back' | 'charge'
+  ) => {
     if (!preview.valid) return;
-    pushUndoSnapshot(gameState);
+    pushUndoSnapshot(latestGameStateRef.current);
     sfx.playMove();
     setGameState((prev) => {
       if (!prev || !prev.selectedOperativeId) return prev;
       const op = prev.operatives.find((o) => o.uid === prev.selectedOperativeId);
       if (!op) return prev;
 
-      const mode = prev.actionMode;
+      const mode = explicitMode ?? prev.actionMode;
       const apCost = mode === 'fall_back' ? 2 : 1;
       if (op.ap < apCost) return prev;
 
@@ -1058,6 +1085,259 @@ export function App() {
       return withBootcampCheck(resolvePostActionLifecycle(nextState, op.uid));
     });
   };
+
+  const handleCommitMove = (preview: MovePreview) => {
+    commitMoveWithMode(preview);
+  };
+
+  const handleDirectCommitSpatialMove = (
+    actionKind: 'move' | 'dash' | 'fall_back',
+    preview: MovePreview
+  ) => {
+    commitMoveWithMode(preview, actionKind);
+  };
+
+  const handleDirectShootEnemy = (
+    targetUid: string,
+    weaponId: string,
+    preview: TargetingPreview,
+    flipToEngage: boolean
+  ) => {
+    sfx.playClick();
+    setGameState((prev) => {
+      if (!prev || !prev.selectedOperativeId) return prev;
+      let working = prev;
+      let shooter = working.operatives.find(
+        (o) => o.uid === working.selectedOperativeId
+      );
+      if (!shooter || shooter.hp <= 0) return prev;
+
+      if (flipToEngage && shooter.order === 'conceal') {
+        working = declareOperativeOrder(
+          markTutorialStep(working, 2),
+          shooter.uid,
+          'engage'
+        );
+        shooter = working.operatives.find((o) => o.uid === shooter!.uid);
+      }
+
+      const defender = working.operatives.find((o) => o.uid === targetUid);
+      if (!shooter || !defender || shooter.ap < 1) return prev;
+
+      const weapon =
+        shooter.template.weapons.find((w) => w.id === weaponId) ||
+        shooter.template.weapons.find((w) => w.type === 'ranged');
+      if (!weapon) return prev;
+
+      if (shooter.order === 'conceal' && !weapon.rules.includes('silent')) {
+        return prev;
+      }
+
+      const extraPlasmaAp =
+        weapon.isPlasma && shooter.shootCountThisActivation >= 1 ? 1 : 0;
+      const apCost = 1 + extraPlasmaAp;
+      if (shooter.ap < apCost) return prev;
+
+      const atkTeam = shooter.side === 'player' ? working.player : working.enemy;
+      const defTeam = defender.side === 'player' ? working.player : working.enemy;
+
+      const seq = createShootingPreview(
+        shooter,
+        defender,
+        weapon,
+        preview,
+        apCost,
+        atkTeam,
+        defTeam,
+        working.operatives,
+        working.zoneTokens
+      );
+
+      return {
+        ...working,
+        stateVersion: working.stateVersion + 1,
+        selectedWeaponId: weapon.id,
+        shootingModal: seq,
+      };
+    });
+  };
+
+  const handleDirectChargeEnemy = (
+    targetUid: string,
+    landingPreview: MovePreview,
+    flipToEngage: boolean
+  ) => {
+    if (!landingPreview.valid) return;
+    pushUndoSnapshot(latestGameStateRef.current);
+    sfx.playMove();
+    setGameState((prev) => {
+      if (!prev || !prev.selectedOperativeId) return prev;
+      let working = prev;
+      let op = working.operatives.find(
+        (o) => o.uid === working.selectedOperativeId
+      );
+      if (!op || op.hp <= 0 || op.ap < 1) return prev;
+
+      if (flipToEngage && op.order === 'conceal') {
+        working = declareOperativeOrder(
+          markTutorialStep(working, 2),
+          op.uid,
+          'engage'
+        );
+        op = working.operatives.find((o) => o.uid === op!.uid);
+        if (!op) return prev;
+      }
+
+      const facing = landingPreview.destX >= op.x ? 'right' : 'left';
+      const fromFloor = getOperativeFloor(op, working.killzone);
+      const floorLogNote = landingPreview.isTwoStoryBuildingAtDest
+        ? landingPreview.destElevation === 2
+          ? ' (攀上▲2F二层高台)'
+          : ' (进入🏠1F一层室内)'
+        : '';
+
+      let nextState: GameState = markTutorialStep(working, 1);
+      nextState = {
+        ...nextState,
+        stateVersion: nextState.stateVersion + 1,
+        actionMode: 'fight',
+        lastMoveTrace: {
+          side: op.side,
+          opUid: op.uid,
+          opName: op.template.shortName,
+          fromX: op.x,
+          fromY: op.y,
+          toX: landingPreview.destX,
+          toY: landingPreview.destY,
+          fromFloor,
+          toFloor: landingPreview.destElevation,
+          actionLabel: '冲锋',
+          movedAt: Date.now(),
+        },
+        operatives: nextState.operatives.map((o) =>
+          o.uid === op!.uid
+            ? {
+                ...o,
+                x: landingPreview.destX,
+                y: landingPreview.destY,
+                elevation: landingPreview.destElevation,
+                ap: o.ap - 1,
+                onGuard: false,
+                facing,
+                orderDeclaredThisActivation: true,
+                hasChargedThisTurn: true,
+                actionsPerformedThisTurn: recordOperativeTurnAction(o, 'charge'),
+                chargeRemainingInches: Math.max(
+                  0,
+                  Math.round(
+                    (o.template.move +
+                      2 +
+                      ((o.side === 'player'
+                        ? nextState.player
+                        : nextState.enemy
+                      ).activePloys.includes('ploy_savage_fury')
+                        ? 1
+                        : 0) -
+                      landingPreview.totalInches) *
+                      10
+                  ) / 10
+                ),
+              }
+            : o
+        ),
+        battleLog: [
+          ...nextState.battleLog,
+          `⚡【${op.template.shortName}】冲锋 ${landingPreview.totalInches}"${floorLogNote}，切入敌军 1" 控制范围！`,
+        ],
+      };
+
+      nextState = checkTriggersAfterMoveOrDoor(nextState, op.uid);
+
+      // If charger survived triggers, has AP >= 1, and can Fight target immediately, pop open OnBoardMeleeDock preview!
+      const chargerNow = nextState.operatives.find((o) => o.uid === op!.uid);
+      const targetNow = nextState.operatives.find((o) => o.uid === targetUid);
+      if (
+        chargerNow &&
+        targetNow &&
+        chargerNow.hp > 0 &&
+        targetNow.hp > 0 &&
+        chargerNow.ap >= 1 &&
+        chargerNow.fightCountThisActivation < getEffectiveMaxFights(chargerNow) &&
+        canPerformActionInCounteract(chargerNow, 'fight') &&
+        getOperativeFloor(chargerNow, nextState.killzone) ===
+          getOperativeFloor(targetNow, nextState.killzone) &&
+        edgeDistance(chargerNow, targetNow) <= 1.05
+      ) {
+        const meleeWep = getBestMeleeWeapon(chargerNow);
+        if (meleeWep) {
+          const atkTeam =
+            chargerNow.side === 'player' ? nextState.player : nextState.enemy;
+          const defTeam =
+            targetNow.side === 'player' ? nextState.player : nextState.enemy;
+          const duel = createMeleePreview(
+            chargerNow,
+            targetNow,
+            meleeWep,
+            atkTeam,
+            defTeam,
+            nextState.operatives,
+            nextState.zoneTokens
+          );
+          return withBootcampCheck({
+            ...nextState,
+            meleeModal: duel,
+          });
+        }
+      }
+
+      return withBootcampCheck(resolvePostActionLifecycle(nextState, op.uid));
+    });
+  };
+
+  const handleShootingVisualBurst = useCallback(
+    (kind: 'fire' | 'impact', isCrit: boolean) => {
+      const st = latestGameStateRef.current;
+      const sm = st?.shootingModal;
+      if (!sm) return;
+      const netDmg = Math.max(
+        0,
+        sm.totalDamage - sm.drSavedDamage - (sm.riledIgnoredDamage ?? 0)
+      );
+      burstSeqRef.current += 1;
+      setCombatBurstSignal({
+        seq: burstSeqRef.current,
+        attackerUid: sm.attackerId,
+        defenderUid: sm.defenderId,
+        weaponName: sm.weapon.name,
+        isPlasma: Boolean(sm.weapon.isPlasma),
+        isMelee: false,
+        isCrit,
+        damageText:
+          kind === 'impact' ? (netDmg > 0 ? `-${netDmg}` : '🛡️ 0') : undefined,
+      });
+    },
+    []
+  );
+
+  const handleMeleeVisualBurst = useCallback(
+    (kind: 'strike' | 'parry', isCrit: boolean) => {
+      const st = latestGameStateRef.current;
+      const mm = st?.meleeModal;
+      if (!mm) return;
+      const isDefActing = mm.activeTurn === 'defender';
+      burstSeqRef.current += 1;
+      setCombatBurstSignal({
+        seq: burstSeqRef.current,
+        attackerUid: isDefActing ? mm.defenderId : mm.attackerId,
+        defenderUid: isDefActing ? mm.attackerId : mm.defenderId,
+        isMelee: true,
+        isCrit,
+        damageText:
+          kind === 'parry' ? '🛡️ 招架!' : isCrit ? '💥 暴击!' : undefined,
+      });
+    },
+    []
+  );
 
   // ==================== 4-STEP SHOOTING HANDLERS ====================
   const handleSelectShootTarget = (targetUid: string, preview: TargetingPreview) => {
@@ -2339,13 +2619,29 @@ export function App() {
     );
   }, [pushUndoSnapshot]);
 
+  const sceneTransitionCurtainNode = (
+    <SceneTransitionCurtain
+      active={sceneCurtain.active}
+      mode={sceneCurtain.mode}
+      playerTeamName={sceneCurtain.playerTeamName}
+      enemyTeamName={sceneCurtain.enemyTeamName}
+      killzoneName={sceneCurtain.killzoneName}
+      onComplete={() =>
+        setSceneCurtain((prev) => (prev.active ? { ...prev, active: false } : prev))
+      }
+    />
+  );
+
   if (!gameState || gameState.screen === 'setup') {
     return (
-      <SetupScreen
-        onStartBattleState={handleStartBattle}
-        accountProfile={accountProfile}
-        onAccountProfileChange={handleAccountProfileChange}
-      />
+      <>
+        <SetupScreen
+          onStartBattleState={handleStartBattle}
+          accountProfile={accountProfile}
+          onAccountProfileChange={handleAccountProfileChange}
+        />
+        {sceneTransitionCurtainNode}
+      </>
     );
   }
 
@@ -2551,7 +2847,13 @@ export function App() {
   const matchAdv = memoMatchAdv!;
 
   return (
-    <div className="battle-app-shell" data-phase={gameState.phase}>
+    <>
+    <div
+      className={`battle-app-shell${
+        gameState.shootingModal || gameState.meleeModal ? ' duel-dock-active' : ''
+      }`}
+      data-phase={gameState.phase}
+    >
       <div className="battle-status-panels">
       {/* COMPACT SINGLE-ROW BATTLE HEADER (~48px in Firefight for 78%+ Playfield Screen Ratio) */}
       <header className="battle-topbar">
@@ -3426,9 +3728,13 @@ export function App() {
           <BattlefieldCanvas
             state={gameState}
             canControlActiveSide={canControlActiveSide}
+            combatBurstSignal={combatBurstSignal}
             onSelectOperative={handleSelectOperative}
             onInspectOperative={handleInspectOperative}
             onCommitMove={handleCommitMove}
+            onDirectCommitSpatialMove={handleDirectCommitSpatialMove}
+            onDirectShootEnemy={handleDirectShootEnemy}
+            onDirectChargeEnemy={handleDirectChargeEnemy}
             onSelectShootTarget={handleSelectShootTarget}
             onSelectFightTarget={handleSelectFightTarget}
             onRepositionDeploymentAt={handleRepositionDeploymentAt}
@@ -4990,7 +5296,7 @@ export function App() {
       )}
 
       {gameState.shootingModal && (
-        <ShootingModal
+        <OnBoardShootingDock
           state={gameState}
           seq={gameState.shootingModal}
           onCancelTargetPreview={handleCancelShootPreview}
@@ -5010,11 +5316,12 @@ export function App() {
           onFlipNobzEngageAndRile={handleFlipNobzEngageAndRileShooting}
           onTriggerRiledIgnoreShooting={handleTriggerRiledIgnoreShooting}
           onTriggerLuckyGrotShooting={handleTriggerLuckyGrotShooting}
+          onVisualBurst={handleShootingVisualBurst}
         />
       )}
 
       {gameState.meleeModal && (
-        <MeleeModal
+        <OnBoardMeleeDock
           state={gameState}
           duel={gameState.meleeModal}
           onCancelMeleePreview={handleCancelMeleePreview}
@@ -5034,6 +5341,7 @@ export function App() {
           onFlipNobzEngageAndRileMelee={handleFlipNobzEngageAndRileMelee}
           onToggleMeleeRiledEffect={handleToggleMeleeRiledEffect}
           onTriggerLuckyGrotMelee={handleTriggerLuckyGrotMelee}
+          onVisualBurst={handleMeleeVisualBurst}
         />
       )}
 
@@ -5533,6 +5841,8 @@ export function App() {
           />
         )}
     </div>
+    {sceneTransitionCurtainNode}
+    </>
   );
 }
 

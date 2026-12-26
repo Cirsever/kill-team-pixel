@@ -2249,7 +2249,213 @@ export function checkInv20SingleFloatingAiAndCompactCanvasBars(appSrc, indexCssS
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 36 RULES) ====================
+/** INV-21: Pure TypeScript Game Engine layers (camera2d, director, spatialInput) — required exports & zero DOM/React/Storage/Cosmetics */
+export function checkInv21PureGameEngineLayers(gameEngineFilesMap) {
+  const violations = [];
+  const requiredSpecs = [
+    {
+      relPath: 'src/game/camera2d.ts',
+      exports: ['focusCameraOnDuel', 'stepCamera2D'],
+    },
+    {
+      relPath: 'src/game/director.ts',
+      exports: ['ingestStateTransition', 'stepDirector', 'skipActiveDirectorClips'],
+    },
+    {
+      relPath: 'src/game/spatialInput.ts',
+      exports: ['computeSpatialAffordances', 'resolveSpatialBoardIntent'],
+    },
+  ];
+
+  const forbiddenRe =
+    /\b(?:window|document|navigator)\.|(?:\b(?:localStorage|sessionStorage|cosmetics)\b)|from\s+['"]react['"]/g;
+
+  for (const spec of requiredSpecs) {
+    const raw = gameEngineFilesMap?.[spec.relPath];
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      violations.push({
+        file: spec.relPath,
+        line: 1,
+        detail: `Missing required pure game engine module ${spec.relPath} (INV-21)`,
+      });
+      continue;
+    }
+
+    const clean = stripJsCommentsPreservingLines(raw);
+    for (const fnName of spec.exports) {
+      const exportRe = new RegExp(`export\\s+(?:function|const)\\s+${fnName}\\b`);
+      if (!exportRe.test(clean)) {
+        violations.push({
+          file: spec.relPath,
+          line: 1,
+          detail: `${spec.relPath} must export ${fnName}() (INV-21)`,
+        });
+      }
+    }
+
+    const re = new RegExp(forbiddenRe.source, 'g');
+    let m;
+    while ((m = re.exec(clean)) !== null) {
+      violations.push({
+        file: spec.relPath,
+        line: getLineNumberFromIndex(clean, m.index),
+        detail: `Pure game engine module ${spec.relPath} must not reference "${m[0]}" (zero DOM/React/Storage/Cosmetics, INV-21)`,
+      });
+    }
+  }
+
+  return violations;
+}
+
+/** INV-22: Standalone Game Client Architecture — locked root viewport, OnBoardDuelDock + duel-dock-active bleed guard, SceneTransitionCurtain, CampDioramaCanvas palette parity, and inline zero-403 favicon */
+export function checkInv22StandaloneGameClientArchitecture(
+  indexCssSrc,
+  appSrc,
+  setupScreenSrc,
+  campDioramaSrc,
+  indexHtmlSrc
+) {
+  const violations = [];
+  const cssClean = stripCssCommentsPreservingLines(indexCssSrc ?? '');
+  const appClean = stripJsCommentsPreservingLines(appSrc ?? '');
+  const setupClean = stripJsCommentsPreservingLines(setupScreenSrc ?? '');
+
+  // 1. src/index.css must lock root game client viewport (`overflow: hidden` on `#root` / `body`)
+  //    AND hide `.battle-action-panels` when `.duel-dock-active` is present (zero HUD bleed-through)
+  let hasRootOverflowHidden = false;
+  let hasDuelDockBleedGuardCss = false;
+  const ruleRe = /([^{}@;]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = ruleRe.exec(cssClean)) !== null) {
+    const sel = m[1].trim();
+    const body = m[2];
+    if (/(?:#root\b|\bbody\b)/.test(sel) && /overflow\s*:\s*hidden\b/.test(body)) {
+      hasRootOverflowHidden = true;
+    }
+    if (
+      /\.duel-dock-active\b[\s\S]*\.battle-action-panels\b/.test(sel) &&
+      /(?:opacity\s*:\s*0(?:\D|$)|display\s*:\s*none\b|visibility\s*:\s*hidden\b)/.test(body)
+    ) {
+      hasDuelDockBleedGuardCss = true;
+    }
+  }
+  if (!hasRootOverflowHidden) {
+    violations.push({
+      file: 'src/index.css',
+      line: 1,
+      detail:
+        'src/index.css must lock the root game client viewport with overflow: hidden on #root / body (INV-22)',
+    });
+  }
+  if (!hasDuelDockBleedGuardCss) {
+    violations.push({
+      file: 'src/index.css',
+      line: 1,
+      detail:
+        'src/index.css must hide .battle-action-panels when .duel-dock-active is active so battle HUD text never bleeds behind OnBoardDuelDock (INV-22)',
+    });
+  }
+
+  // 2. src/App.tsx must mount OnBoardShootingDock, OnBoardMeleeDock, SceneTransitionCurtain,
+  //    toggle `duel-dock-active` while combat docks are open, and NOT mount full-screen <ShootingModal / <MeleeModal
+  if (!/<OnBoardShootingDock\b/.test(appClean)) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail: 'src/App.tsx must mount <OnBoardShootingDock /> for live on-board shooting duels (INV-22)',
+    });
+  }
+  if (!/<OnBoardMeleeDock\b/.test(appClean)) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail: 'src/App.tsx must mount <OnBoardMeleeDock /> for live on-board melee duels (INV-22)',
+    });
+  }
+  if (!/<SceneTransitionCurtain\b/.test(appClean)) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail: 'src/App.tsx must mount <SceneTransitionCurtain /> for armored scene transitions (INV-22)',
+    });
+  }
+  if (!/\bduel-dock-active\b/.test(appClean)) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        'src/App.tsx must apply the duel-dock-active modifier class when shooting/melee OnBoardDuelDock is open (INV-22)',
+    });
+  }
+  const legacyShootingMatch = /<ShootingModal\b/.exec(appClean);
+  if (legacyShootingMatch) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: getLineNumberFromIndex(appClean, legacyShootingMatch.index),
+      detail: 'src/App.tsx must NOT mount legacy full-screen <ShootingModal /> (use <OnBoardShootingDock />, INV-22)',
+    });
+  }
+  const legacyMeleeMatch = /<MeleeModal\b/.exec(appClean);
+  if (legacyMeleeMatch) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: getLineNumberFromIndex(appClean, legacyMeleeMatch.index),
+      detail: 'src/App.tsx must NOT mount legacy full-screen <MeleeModal /> (use <OnBoardMeleeDock />, INV-22)',
+    });
+  }
+
+  // 3. src/components/SetupScreen.tsx must mount <CampDioramaCanvas />
+  if (!/<CampDioramaCanvas\b/.test(setupClean)) {
+    violations.push({
+      file: 'src/components/SetupScreen.tsx',
+      line: 1,
+      detail: 'src/components/SetupScreen.tsx must mount <CampDioramaCanvas /> as the live camp centerpiece (INV-22)',
+    });
+  }
+
+  // 4. src/game/scenes/CampDioramaCanvas.tsx must preserve arcade (daylight) vs glass (dark obsidian) palette parity
+  if (typeof campDioramaSrc === 'string') {
+    const dioramaClean = stripJsCommentsPreservingLines(campDioramaSrc);
+    const invertedPaletteMatch =
+      /\bisGlass\s*\?\s*\{[^}]*#dde7f2/i.exec(dioramaClean) ||
+      /\bif\s*\(\s*isGlass\s*\)\s*\{[^}]*#f4f8fc/i.exec(dioramaClean);
+    if (invertedPaletteMatch) {
+      violations.push({
+        file: 'src/game/scenes/CampDioramaCanvas.tsx',
+        line: getLineNumberFromIndex(dioramaClean, invertedPaletteMatch.index),
+        detail:
+          'CampDioramaCanvas.tsx must NOT assign bright daylight colors (#dde7f2/#f4f8fc) under isGlass (glass = dark obsidian, arcade = daylight, INV-22)',
+      });
+    }
+    if (!/#(?:0d1422|101722)\b/i.test(dioramaClean)) {
+      violations.push({
+        file: 'src/game/scenes/CampDioramaCanvas.tsx',
+        line: 1,
+        detail:
+          'CampDioramaCanvas.tsx must define the dark obsidian glass palette (#0d1422 or #101722) for glass UI theme (INV-22)',
+      });
+    }
+  }
+
+  // 5. index.html must inline a data:image/svg+xml favicon so static servers / vite preview never emit 403/404 favicon errors
+  if (typeof indexHtmlSrc === 'string') {
+    const hasInlineSvgFavicon =
+      /<link\b[^>]*rel=["']icon["'][^>]*href=["']data:image\/svg\+xml/i.test(indexHtmlSrc) ||
+      /<link\b[^>]*href=["']data:image\/svg\+xml[^>]*rel=["']icon["']/i.test(indexHtmlSrc);
+    if (!hasInlineSvgFavicon) {
+      violations.push({
+        file: 'index.html',
+        line: 1,
+        detail:
+          'index.html must inline <link rel="icon" type="image/svg+xml" href="data:image/svg+xml..." /> to prevent /favicon.svg 403/404 console errors (INV-22)',
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 38 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
   const { skipWechatJsSyntaxCheck = false } = options;
@@ -2297,11 +2503,26 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
   const tutorialOverlaySrc =
     readRelFile(repoRoot, 'src/components/GuidedTutorialOverlay.tsx', readCache) ?? '';
   const appSrc = readRelFile(repoRoot, 'src/App.tsx', readCache) ?? '';
+  const setupScreenSrc = readRelFile(repoRoot, 'src/components/SetupScreen.tsx', readCache) ?? '';
+  const campDioramaSrc =
+    readRelFile(repoRoot, 'src/game/scenes/CampDioramaCanvas.tsx', readCache) ?? '';
   const gameLogicSrc = readRelFile(repoRoot, 'src/engine/gameLogic.ts', readCache) ?? '';
   const geometrySrc = readRelFile(repoRoot, 'src/engine/geometry.ts', readCache) ?? '';
   const combatSrc = readRelFile(repoRoot, 'src/engine/combat.ts', readCache) ?? '';
   const indexHtmlSrc = readRelFile(repoRoot, 'index.html', readCache) ?? '';
   const bundleSingleSrc = readRelFile(repoRoot, 'scripts/bundle-single.mjs', readCache) ?? '';
+
+  const gameEngineFilesMap = loadFilesMap(
+    repoRoot,
+    [
+      'src/game/camera2d.ts',
+      'src/game/director.ts',
+      'src/game/spatialInput.ts',
+    ]
+      .map((r) => path.join(repoRoot, r))
+      .filter((p) => fs.existsSync(p)),
+    readCache
+  );
 
   const coreEngineFilesMap = loadFilesMap(
     repoRoot,
@@ -2468,6 +2689,22 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
       violations: checkInv20SingleFloatingAiAndCompactCanvasBars(appSrc, indexCssSrc),
     },
     {
+      id: 'INV-21',
+      name: 'Pure TypeScript Game Engine layers (camera2d, director, spatialInput — zero DOM/React/Storage/Cosmetics)',
+      violations: checkInv21PureGameEngineLayers(gameEngineFilesMap),
+    },
+    {
+      id: 'INV-22',
+      name: 'Standalone Game Client architecture (locked viewport, OnBoardDuelDock + duel-dock-active bleed guard, SceneTransitionCurtain, CampDioramaCanvas palette parity, inline zero-403 favicon)',
+      violations: checkInv22StandaloneGameClientArchitecture(
+        indexCssSrc,
+        appSrc,
+        setupScreenSrc,
+        campDioramaSrc,
+        indexHtmlSrc
+      ),
+    },
+    {
       id: 'WX-01',
       name: 'No raw localStorage/sessionStorage outside src/platform/**',
       violations: checkWx01NoRawStorage(nonPlatformMap),
@@ -2584,7 +2821,7 @@ if (isMainModule) {
       : DEFAULT_REPO_ROOT;
   const report = runAllInvariantChecks(cliRoot);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (36 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (38 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);
