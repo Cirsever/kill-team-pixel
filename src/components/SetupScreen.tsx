@@ -61,7 +61,6 @@ import {
   ROSTER_UNLOCK_CATALOG,
   getMapThemeById,
   getPedestalStyleById,
-  getTeamSkinById,
 } from '../data/cosmetics';
 import { BOOTCAMP_STAGES, buildBootcampStageState } from '../data/bootcamp';
 import { ENDGAME_PUZZLES, getRankInfoFromElo } from '../data/matchmaking';
@@ -95,6 +94,7 @@ import {
   TUTORIAL_DISMISSED_STORAGE_KEY,
 } from './BootcampAndPuzzlesPanel';
 import { CommanderCareerPanel } from './CommanderCareerPanel';
+import { UiThemeSwitcher } from './UiThemeSwitcher';
 import './hub-v2.css';
 
 export interface SetupScreenProps {
@@ -277,6 +277,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   );
   const [roomStatusMsg, setRoomStatusMsg] = useState<string | null>(null);
   const [showInlineRoomBox, setShowInlineRoomBox] = useState<boolean>(() =>
+    Boolean(platformShare.getBootRoomInviteCode())
+  );
+  const [showFriendDrawer, setShowFriendDrawer] = useState<boolean>(() =>
     Boolean(platformShare.getBootRoomInviteCode())
   );
 
@@ -492,16 +495,29 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const curActiveTacOp = isEditingEnemy ? activeEnemyTacOp : activeTacOp;
   const curPrimaryOp = isEditingEnemy ? enemyPrimaryOp : primaryOp;
 
-  // Equipped Cosmetics for Lobby Showcase
+  // Equipped Cosmetics & Faction Emblem for Lobby Showcase
   const equippedPlayerSkinId =
     profile.equippedCosmetics.teamSkinsByFaction[basePlayerRoster.factionId] ??
     DEFAULT_SKIN_ID;
-  const equippedSkinDef = getTeamSkinById(equippedPlayerSkinId);
   const equippedPedestalDef = getPedestalStyleById(
     profile.equippedCosmetics.pedestalId
   );
   const equippedMapThemeDef = getMapThemeById(
     profile.equippedCosmetics.mapThemeId
+  );
+  const activeFactionGroup = useMemo(
+    () =>
+      FACTION_GROUPS.find((g) => g.id === basePlayerRoster.factionId) ??
+      FACTION_GROUPS[0],
+    [basePlayerRoster.factionId]
+  );
+  const activeEmblemUrl = useMemo(
+    () =>
+      getFactionEmblemDataUrl(
+        activeFactionGroup.emblemType,
+        activeFactionGroup.bannerColor
+      ),
+    [activeFactionGroup]
   );
 
   const dailyChests = useMemo(() => getDailyChestStatuses(profile), [profile]);
@@ -1210,6 +1226,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         }}
       />
 
+      {/* ==================== LIVE UI VERSION SWITCHER STRIP ==================== */}
+      <div className="hub-theme-strip">
+        <UiThemeSwitcher />
+      </div>
+
       {/* ==================== 4-TAB PRIMARY NAVIGATION ==================== */}
       <nav className="hub-primary-tabs" aria-label="大厅主导航">
         <button
@@ -1221,7 +1242,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             setActiveHubTab('battle');
           }}
         >
-          <span>⚔️ 对战大厅</span>
+          <span className="hub-tab-icon" aria-hidden="true">⚔️</span>
+          <span className="hub-tab-text-short">对战</span>
+          <span className="hub-tab-text-full">对战大厅</span>
         </button>
 
         <button
@@ -1234,13 +1257,15 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             setAdvancedStep('closed');
           }}
         >
-          <span>🎓 训练营 &amp; 残局</span>
+          <span className="hub-tab-icon" aria-hidden="true">🎓</span>
+          <span className="hub-tab-text-short">训练</span>
+          <span className="hub-tab-text-full">训练营 &amp; 残局</span>
           <span
             className={`hub-tab-pip ${
               remainingBootcampGold > 0 ? 'gold' : 'graduated'
             }`}
           >
-            {remainingBootcampGold > 0 ? `${remainingBootcampGold}🪙` : '✓已毕业'}
+            {remainingBootcampGold > 0 ? `${remainingBootcampGold}🪙` : '✓'}
           </span>
         </button>
 
@@ -1254,8 +1279,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             setAdvancedStep('closed');
           }}
         >
-          <span>🛡️ 军械库与商店</span>
-          {canAffordNewRoster && <span className="hub-tab-pip">可招募</span>}
+          <span className="hub-tab-icon" aria-hidden="true">🛡️</span>
+          <span className="hub-tab-text-short">商店</span>
+          <span className="hub-tab-text-full">军械库与商店</span>
+          {canAffordNewRoster && <span className="hub-tab-pip">新</span>}
         </button>
 
         <button
@@ -1268,7 +1295,9 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             setAdvancedStep('closed');
           }}
         >
-          <span>🏅 指挥官生涯</span>
+          <span className="hub-tab-icon" aria-hidden="true">🏅</span>
+          <span className="hub-tab-text-short">生涯</span>
+          <span className="hub-tab-text-full">指挥官生涯</span>
         </button>
       </nav>
 
@@ -1291,93 +1320,41 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         {/* ==================== TAB 1: BATTLE LOBBY ==================== */}
         {activeHubTab === 'battle' && (
           <div className="hub-panel-stack">
-            {/* 1. Active Unlocked Squad Showcase + Mode Controls + Quick Play CTA */}
-            <section
-              className="hub-battle-hero"
-              style={{ background: equippedMapThemeDef.previewGradient }}
-            >
+            {/* 1. Focused Breathable Hero Squad Stage + Mode Bar + Quick Play CTA */}
+            <section className="hub-battle-hero">
+              <div
+                className="hub-hero-accent-bar"
+                style={{ background: equippedMapThemeDef.previewGradient }}
+                aria-hidden="true"
+              />
               <div className="hub-battle-hero-scrim">
+                {/* Clean Squad Title + Emblem + Single Codex Pill */}
                 <div className="hub-hero-top">
                   <div className="hub-hero-title-group">
-                    <div>
-                      <h2>
-                        {playerRoster.badgeIcon} {playerRoster.name}
-                      </h2>
-                      <div className="hub-hero-cosmetic-tags">
-                        <span className="hub-cos-chip">
-                          🎨 {equippedSkinDef.name}
-                        </span>
-                        <span className="hub-cos-chip">
-                          💎 {equippedPedestalDef.name}
-                        </span>
-                        <span className="hub-cos-chip">
-                          🗺️ {equippedMapThemeDef.name}
-                        </span>
-                      </div>
+                    <img
+                      src={activeEmblemUrl}
+                      alt={activeFactionGroup.name}
+                      className="kt-chibi-img hub-hero-emblem"
+                    />
+                    <div className="hub-hero-title-meta">
+                      <h2>{playerRoster.name}</h2>
+                      <span className="hub-hero-sub-hint">
+                        {playerRoster.operatives.length} 名特工 · 点特工查数据卡
+                      </span>
                     </div>
                   </div>
 
-                  {/* Mode & AI Difficulty Toggle */}
-                  <div className="hub-hero-mode-controls">
-                    <div className="hub-segmented" role="group" aria-label="对战模式">
-                      <button
-                        id="hub-mode-ranked-btn"
-                        type="button"
-                        className={`hub-seg-btn ${isRankedMatch ? 'active' : ''}`}
-                        onClick={() => {
-                          sfx.playClick();
-                          setMode('pve');
-                          setIsRankedMatch(true);
-                        }}
-                      >
-                        🏆 段位排位
-                      </button>
-                      <button
-                        id="hub-mode-casual-btn"
-                        type="button"
-                        className={`hub-seg-btn ${!isRankedMatch ? 'active' : ''}`}
-                        onClick={() => {
-                          sfx.playClick();
-                          setMode('pve');
-                          setIsRankedMatch(false);
-                        }}
-                      >
-                        🎯 休闲演练
-                      </button>
-                    </div>
-
-                    <div className="hub-segmented" role="group" aria-label="AI 难度">
-                      <button
-                        id="hub-ai-recruit-btn"
-                        type="button"
-                        className={`hub-seg-btn ${
-                          aiDifficulty === 'recruit' ? 'active' : ''
-                        }`}
-                        onClick={() => {
-                          sfx.playClick();
-                          setAiDifficulty('recruit');
-                        }}
-                      >
-                        新兵 AI
-                      </button>
-                      <button
-                        id="hub-ai-veteran-btn"
-                        type="button"
-                        className={`hub-seg-btn ${
-                          aiDifficulty === 'veteran' ? 'active' : ''
-                        }`}
-                        onClick={() => {
-                          sfx.playClick();
-                          setAiDifficulty('veteran');
-                        }}
-                      >
-                        老兵 AI
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    id="hub-hero-codex-btn"
+                    type="button"
+                    className="hub-hero-codex-pill"
+                    onClick={() => openLibrary('factions', basePlayerRoster.id)}
+                  >
+                    📋 小队图鉴
+                  </button>
                 </div>
 
-                {/* Live Chibi Operative Showcase with Equipped Skin & Pedestal */}
+                {/* Live Chibi Operative Showcase Stage (Visual Centerpiece) */}
                 <div className="hub-showcase-stage">
                   {playerRoster.operatives.map((op) => (
                     <button
@@ -1411,11 +1388,16 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   ))}
                 </div>
 
-                {/* Quick Unlocked Squad Switcher (Locked rosters jump to Armory) */}
-                <div className="hub-squad-switcher-bar">
+                {/* Single-Line Swipeable Squad Switcher */}
+                <div
+                  className="hub-squad-switcher-bar"
+                  role="listbox"
+                  aria-label="快速切换杀戮小队"
+                >
                   {ALL_ROSTERS.map((r) => {
                     const unlocked = isRosterUnlocked(profile, r.id);
                     const active = r.id === selectedRosterId;
+                    const shortLabel = r.name.replace('太空野狼 · ', '野狼·');
                     return (
                       <button
                         key={r.id}
@@ -1425,77 +1407,248 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                           unlocked ? '' : 'locked'
                         }`}
                         onClick={() => handleSelectPlayerRosterSafe(r.id)}
+                        title={
+                          unlocked
+                            ? `出战：${r.name}`
+                            : `${r.name}（未解锁，点击前往军械库招募）`
+                        }
                       >
-                        {unlocked ? (
-                          <>
-                            <span>{r.badgeIcon}</span>
-                            <span>{r.name.replace('太空野狼 · ', '野狼·')}</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>🔒</span>
-                            <span>{r.name.replace('太空野狼 · ', '野狼·')}</span>
-                            <small>去军械库解锁</small>
-                          </>
-                        )}
+                        <span>{unlocked ? r.badgeIcon : '🔒'}</span>
+                        <span>{shortLabel}</span>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Primary CTA Row: ⚡ 快速开战 + 🔧 进阶配装与战术整备 */}
-                <div className="hub-cta-row">
+                {/* Compact Single-Row Mode & AI Selector */}
+                <div className="hub-hero-mode-controls">
+                  <div className="hub-segmented" role="group" aria-label="对战模式">
+                    <button
+                      id="hub-mode-ranked-btn"
+                      type="button"
+                      className={`hub-seg-btn ${isRankedMatch ? 'active' : ''}`}
+                      onClick={() => {
+                        sfx.playClick();
+                        setMode('pve');
+                        setIsRankedMatch(true);
+                      }}
+                    >
+                      🏆 排位
+                    </button>
+                    <button
+                      id="hub-mode-casual-btn"
+                      type="button"
+                      className={`hub-seg-btn ${!isRankedMatch ? 'active' : ''}`}
+                      onClick={() => {
+                        sfx.playClick();
+                        setMode('pve');
+                        setIsRankedMatch(false);
+                      }}
+                    >
+                      🎯 休闲
+                    </button>
+                  </div>
+
+                  <div className="hub-segmented" role="group" aria-label="AI 难度">
+                    <button
+                      id="hub-ai-recruit-btn"
+                      type="button"
+                      className={`hub-seg-btn ${
+                        aiDifficulty === 'recruit' ? 'active' : ''
+                      }`}
+                      onClick={() => {
+                        sfx.playClick();
+                        setAiDifficulty('recruit');
+                      }}
+                    >
+                      新兵AI
+                    </button>
+                    <button
+                      id="hub-ai-veteran-btn"
+                      type="button"
+                      className={`hub-seg-btn ${
+                        aiDifficulty === 'veteran' ? 'active' : ''
+                      }`}
+                      onClick={() => {
+                        sfx.playClick();
+                        setAiDifficulty('veteran');
+                      }}
+                    >
+                      老兵AI
+                    </button>
+                  </div>
+                </div>
+
+                {/* Dominant Mobile-Game Quick Play CTA + Compact Secondary Row */}
+                <div className="hub-cta-stack">
                   <button
                     id="hub-quick-play-btn"
                     type="button"
                     className="hub-quickplay-cta"
                     onClick={handleQuickPlay}
                   >
-                    <strong>⚡ 快速开战（3 秒直入战场）</strong>
+                    <strong>⚡ 快速开战</strong>
                     <small>
-                      自动装配 4 EP 推荐军备 · {KILLZONES.length} 图公平抽签 ·{' '}
-                      {isRankedMatch ? `排位 ${rankInfo.danLabel}` : '休闲演练'} ·{' '}
-                      {aiDifficulty === 'veteran' ? '老兵 AI' : '新兵 AI'}
+                      4EP自动配装 · {KILLZONES.length}图随机匹配 ·{' '}
+                      {isRankedMatch ? rankInfo.danLabel : '休闲'} ·{' '}
+                      {aiDifficulty === 'veteran' ? '老兵AI' : '新兵AI'}
                     </small>
                   </button>
 
-                  <button
-                    id="toggle-advanced-kt3e-btn"
-                    type="button"
-                    className={`hub-advanced-toggle-btn ${
-                      advancedStep !== 'closed' ? 'open' : ''
-                    }`}
-                    onClick={() => {
-                      sfx.playClick();
-                      setMode('pve');
-                      setAdvancedStep((prev) =>
-                        prev === 'closed' ? 'squad' : 'closed'
-                      );
-                    }}
-                  >
-                    <strong>
-                      🔧 {advancedStep === 'closed' ? '进阶配装与战术整备 ▾' : '收起进阶配装面板 ▴'}
-                    </strong>
-                    <small>
-                      单兵武备圣物 · 4 EP 军备 · 双 D6 抽签 · 机密卡与棋钟
-                    </small>
-                  </button>
+                  <div className="hub-secondary-cta-row">
+                    <button
+                      id="toggle-advanced-kt3e-btn"
+                      type="button"
+                      className={`hub-advanced-toggle-btn ${
+                        advancedStep !== 'closed' ? 'open' : ''
+                      }`}
+                      aria-label="进阶配装与战术整备"
+                      title="进阶配装与战术整备（单兵武备、4EP军备、双D6抽签与棋钟）"
+                      onClick={() => {
+                        sfx.playClick();
+                        setMode('pve');
+                        setAdvancedStep((prev) =>
+                          prev === 'closed' ? 'squad' : 'closed'
+                        );
+                      }}
+                    >
+                      <span>
+                        🔧 {advancedStep === 'closed' ? '进阶配装' : '收起配装'}
+                      </span>
+                    </button>
+
+                    <button
+                      id="toggle-friend-pvp-btn"
+                      type="button"
+                      className={`hub-advanced-toggle-btn ${
+                        showFriendDrawer ? 'open' : ''
+                      }`}
+                      onClick={() => {
+                        sfx.playClick();
+                        setShowFriendDrawer((v) => !v);
+                      }}
+                    >
+                      <span>
+                        👥 {showFriendDrawer ? '收起约战' : '同屏 / 约战'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </section>
 
-            {/* 2. Daily 3-Win Supply Chests (每日三胜战备箱) */}
+            {/* 2. Collapsible Friend PvP Drawer (Hotseat 2P + 4-Digit Room Invite) */}
+            {showFriendDrawer && (
+              <section
+                id="friend-pvp-drawer"
+                className="hub-friend-drawer"
+                aria-label="好友同屏与房号约战"
+              >
+                <div className="hub-friend-drawer-head">
+                  <strong>🤝 好友对弈 · 同屏盲选 / 4 位房号联机</strong>
+                  <button
+                    type="button"
+                    className="hub-notice-close"
+                    onClick={() => setShowFriendDrawer(false)}
+                    aria-label="收起好友对弈"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="hub-friend-actions">
+                  <button
+                    id="lobby-hotseat-pvp-btn"
+                    type="button"
+                    className="hub-btn-brass"
+                    onClick={() => {
+                      sfx.playClick();
+                      setMode('pvp');
+                      setIsRankedMatch(false);
+                      setMobileStep1Tab('team');
+                      setAdvancedStep('squad');
+                    }}
+                  >
+                    ⚔️ 同屏双人盲选
+                  </button>
+
+                  <button
+                    id="lobby-room-pvp-btn"
+                    type="button"
+                    className="hub-btn-slate"
+                    onClick={() => {
+                      sfx.playClick();
+                      setMode('online_pvp');
+                      setShowInlineRoomBox((v) => !v);
+                    }}
+                  >
+                    🏠 {showInlineRoomBox ? '收起房号联机' : '4 位房号联机'}
+                  </button>
+                </div>
+
+                {showInlineRoomBox && (
+                  <div className="hub-room-inline-box">
+                    <div className="hub-room-inline-row">
+                      <button
+                        id="create-room-btn"
+                        type="button"
+                        className="hub-btn-gold"
+                        onClick={handleCreateRoom}
+                      >
+                        🏠 创建约战房
+                      </button>
+                      {roomHostCode && (
+                        <>
+                          <span className="hub-room-code-pill">
+                            房号 {roomHostCode}
+                          </span>
+                          <button
+                            id="share-room-invite-btn"
+                            type="button"
+                            className="hub-btn-wechat"
+                            onClick={handleShareRoomCode}
+                          >
+                            📤 复制 / 微信邀战
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="hub-room-inline-row">
+                      <input
+                        id="join-room-input"
+                        type="text"
+                        maxLength={4}
+                        placeholder="输入 4 位房间号"
+                        value={joinCodeInput}
+                        onChange={(e) => setJoinCodeInput(e.target.value)}
+                        className="hub-text-input"
+                      />
+                      <button
+                        id="join-room-btn"
+                        type="button"
+                        className="hub-btn-brass"
+                        onClick={handleJoinRoom}
+                      >
+                        🔗 入座对战
+                      </button>
+                    </div>
+
+                    {roomStatusMsg && (
+                      <div className="hub-room-status-text">{roomStatusMsg}</div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 3. Ultra-Compact 1-Row Daily 3-Win Supply Chest Track */}
             <section className="hub-daily-chest-card" aria-label="每日三胜战备箱">
               <div className="hub-chest-head">
-                <div>
-                  <h3>🎁 每日三胜战备箱（无倒计时锁箱 · 胜场即开）</h3>
-                  <small>
-                    今日胜场：<strong>{profile.dailyWinCount} / 3</strong>（排位、演练、联机胜利或训练营/残局首通均计入）
-                  </small>
-                </div>
-                <span className="hub-progress-badge">
-                  全领合计 +400 🪙 · +200 XP
-                </span>
+                <h3>
+                  🎁 今日三胜 <strong>{Math.min(3, profile.dailyWinCount)}/3</strong>
+                </h3>
+                <span className="hub-progress-badge">全领 +400🪙</span>
               </div>
 
               <div className="hub-chest-grid">
@@ -1506,23 +1659,18 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     type="button"
                     className={`hub-chest-node ${chest.state}`}
                     onClick={() => handleClaimDailyChest(chest.tier)}
+                    title={`${chest.winsRequired}胜 · ${chest.name}（+${chest.goldReward}🪙 +${chest.xpReward}XP）`}
                   >
-                    <div className="hub-chest-node-left">
-                      <span className="hub-chest-icon">{chest.icon}</span>
-                      <div>
-                        <strong>
-                          {chest.winsRequired} 胜 · {chest.name}
-                        </strong>
-                        <small>
-                          +{chest.goldReward} 🪙 · +{chest.xpReward} XP
-                        </small>
-                      </div>
+                    <span className="hub-chest-icon">{chest.icon}</span>
+                    <div className="hub-chest-copy">
+                      <strong>{chest.winsRequired}胜</strong>
+                      <small>+{chest.goldReward}🪙</small>
                     </div>
                     <span className="hub-chest-state-tag">
                       {chest.state === 'claimable'
-                        ? '点击领取'
+                        ? '领取'
                         : chest.state === 'claimed'
-                        ? '已领取 ✓'
+                        ? '已领'
                         : `${Math.min(profile.dailyWinCount, chest.winsRequired)}/${chest.winsRequired}`}
                     </span>
                   </button>
@@ -2850,162 +2998,67 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
               </section>
             )}
 
-            {/* 4. Bottom Dual Secondary Cards: Friend Match + Bootcamp/Puzzles Quick Entry */}
-            <section className="hub-secondary-grid">
-              {/* Friend Match Card (Hotseat 2P + 4-Digit Room PvP) */}
-              <div className="hub-secondary-card">
-                <h3>🤝 好友对弈（同屏双人盲选 / 4 位房号约战）</h3>
-                <p>
-                  支持手机同屏防偷窥三步盲选热座，或生成 4 位约战房号通过链接 / 微信小程序一键邀请好友开黑。
-                </p>
-
-                <div className="hub-friend-actions">
-                  <button
-                    id="lobby-hotseat-pvp-btn"
-                    type="button"
-                    className="hub-btn-brass"
-                    onClick={() => {
-                      sfx.playClick();
-                      setMode('pvp');
-                      setIsRankedMatch(false);
-                      setMobileStep1Tab('team');
-                      setAdvancedStep('squad');
-                    }}
-                  >
-                    ⚔️ 同屏双人盲选对弈 ▸
-                  </button>
-
-                  <button
-                    id="lobby-room-pvp-btn"
-                    type="button"
-                    className="hub-btn-slate"
-                    onClick={() => {
-                      sfx.playClick();
-                      setMode('online_pvp');
-                      setShowInlineRoomBox((v) => !v);
-                    }}
-                  >
-                    🏠 {showInlineRoomBox ? '收起 4 位房号联机' : '4 位房号联机约战 ▸'}
-                  </button>
-                </div>
-
-                {showInlineRoomBox && (
-                  <div className="hub-room-inline-box">
-                    <div className="hub-room-inline-row">
-                      <button
-                        id="create-room-btn"
-                        type="button"
-                        className="hub-btn-gold"
-                        onClick={handleCreateRoom}
-                      >
-                        🏠 创建约战房
-                      </button>
-                      {roomHostCode && (
-                        <>
-                          <span className="hub-room-code-pill">
-                            房号 {roomHostCode}
-                          </span>
-                          <button
-                            id="share-room-invite-btn"
-                            type="button"
-                            className="hub-btn-wechat"
-                            onClick={handleShareRoomCode}
-                          >
-                            📤 复制 / 微信邀战
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="hub-room-inline-row">
-                      <input
-                        id="join-room-input"
-                        type="text"
-                        maxLength={4}
-                        placeholder="输入 4 位房间号"
-                        value={joinCodeInput}
-                        onChange={(e) => setJoinCodeInput(e.target.value)}
-                        className="hub-text-input"
-                      />
-                      <button
-                        id="join-room-btn"
-                        type="button"
-                        className="hub-btn-brass"
-                        onClick={handleJoinRoom}
-                      >
-                        🔗 入座对战
-                      </button>
-                    </div>
-
-                    {roomStatusMsg && (
-                      <div className="hub-room-status-text">{roomStatusMsg}</div>
-                    )}
-                  </div>
-                )}
+            {/* 4. Ultra-Slim Quick Bootcamp & Puzzle Strip */}
+            <section className="hub-quick-strip" aria-label="快捷训练与残局入口">
+              <div className="hub-quick-strip-meta">
+                <span>🧩 训练 {profile.bootcampCompletedStages.length}/{BOOTCAMP_STAGES.length}</span>
+                <span>·</span>
+                <span>♟️ 残局 {profile.clearedPuzzles.length}/{ENDGAME_PUZZLES.length}</span>
               </div>
 
-              {/* Endgame Puzzles & Bootcamp Quick Entry Card */}
-              <div className="hub-secondary-card">
-                <h3>🧩 残局速进 &amp; 新兵训练营</h3>
-                <p>
-                  训练营进度：<strong>{profile.bootcampCompletedStages.length}/{BOOTCAMP_STAGES.length}</strong>{' '}
-                  · 实战残局：<strong>{profile.clearedPuzzles.length}/{ENDGAME_PUZZLES.length}</strong>。
-                  无需解锁对应队伍，随时体验一回合绝杀与首通金币奖励！
-                </p>
+              <div className="hub-quick-strip-actions">
+                <button
+                  id="lobby-quick-bootcamp-btn"
+                  type="button"
+                  className="hub-btn-brass hub-quick-jump-btn"
+                  title={`速进：${nextBootcampStage.title}`}
+                  onClick={() => {
+                    sfx.playStormOrBuff();
+                    const cosmetics = buildMatchCosmeticsFromProfile(
+                      profile,
+                      'space_wolves'
+                    );
+                    onStartBattleState(
+                      buildBootcampStageState(nextBootcampStage.id, cosmetics)
+                    );
+                  }}
+                >
+                  🎓 新兵训练
+                </button>
 
-                <div className="hub-friend-actions">
-                  <button
-                    id="lobby-quick-bootcamp-btn"
-                    type="button"
-                    className="hub-btn-brass hub-quick-jump-btn"
-                    title={`速进：${nextBootcampStage.title}`}
-                    onClick={() => {
-                      sfx.playStormOrBuff();
-                      const cosmetics = buildMatchCosmeticsFromProfile(
+                <button
+                  id="lobby-quick-puzzle-btn"
+                  type="button"
+                  className="hub-btn-slate"
+                  title={`挑战：${nextPuzzle.meta.title}`}
+                  onClick={() => {
+                    sfx.playStormOrBuff();
+                    const pState = nextPuzzle.buildState();
+                    onStartBattleState({
+                      ...pState,
+                      cosmetics: buildMatchCosmeticsFromProfile(
                         profile,
-                        'space_wolves'
-                      );
-                      onStartBattleState(
-                        buildBootcampStageState(nextBootcampStage.id, cosmetics)
-                      );
-                    }}
-                  >
-                    🎓 {nextBootcampStage.title} ▸
-                  </button>
+                        pState.player.roster.factionId
+                      ),
+                      clockConfig: CLOCK_PRESETS.unlimited,
+                      turnClockSeconds: 0,
+                    });
+                  }}
+                >
+                  ♟️ 残局绝杀
+                </button>
 
-                  <button
-                    id="lobby-quick-puzzle-btn"
-                    type="button"
-                    className="hub-btn-slate"
-                    onClick={() => {
-                      sfx.playStormOrBuff();
-                      const pState = nextPuzzle.buildState();
-                      onStartBattleState({
-                        ...pState,
-                        cosmetics: buildMatchCosmeticsFromProfile(
-                          profile,
-                          pState.player.roster.factionId
-                        ),
-                        clockConfig: CLOCK_PRESETS.unlimited,
-                        turnClockSeconds: 0,
-                      });
-                    }}
-                  >
-                    ♟️ 挑战：{nextPuzzle.meta.title} ▸
-                  </button>
-
-                  <button
-                    id="lobby-open-bootcamp-tab-btn"
-                    type="button"
-                    className="hub-btn-subtle"
-                    onClick={() => {
-                      sfx.playClick();
-                      setActiveHubTab('bootcamp');
-                    }}
-                  >
-                    查看全部训练营与残局 ▸
-                  </button>
-                </div>
+                <button
+                  id="lobby-open-bootcamp-tab-btn"
+                  type="button"
+                  className="hub-btn-subtle"
+                  onClick={() => {
+                    sfx.playClick();
+                    setActiveHubTab('bootcamp');
+                  }}
+                >
+                  全部 ▸
+                </button>
               </div>
             </section>
           </div>

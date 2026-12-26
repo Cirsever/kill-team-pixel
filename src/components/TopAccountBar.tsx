@@ -71,7 +71,7 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
 
   return (
     <header className="hub-top-account-bar" role="banner">
-      {/* Left Cluster: Avatar, Nickname, Auth Status & Level/XP */}
+      {/* Left Cluster: Compact Avatar + Nickname + Lv Mini Badge */}
       <div className="hub-bar-cluster hub-bar-left">
         <button
           id="top-account-auth-btn"
@@ -97,11 +97,15 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
             ) : (
               <span className="hub-avatar-fallback">⚔️</span>
             )}
+            <span
+              className={`hub-auth-dot ${authBadgeClass}`}
+              aria-hidden="true"
+            />
           </span>
           <span className="hub-identity-text">
             <span className="hub-nickname">{profile.nickname}</span>
             <span className={`hub-auth-badge ${authBadgeClass}`}>
-              {authBadgeLabel} ▾
+              {authBadgeLabel}
             </span>
           </span>
         </button>
@@ -122,7 +126,7 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
         >
           <span className="hub-level-top">
             <strong>Lv.{profile.level}</strong>
-            <small>
+            <small className="hub-level-xp-num">
               {profile.xp}/{xpReq}
             </small>
           </span>
@@ -132,8 +136,8 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
         </button>
       </div>
 
-      {/* Center Cluster: Gold Balance & Kyu/Dan ELO Rank */}
-      <div className="hub-bar-cluster hub-bar-center">
+      {/* Right Cluster: Gold Pill, Rank Badge & Compact Icon Buttons */}
+      <div className="hub-bar-cluster hub-bar-right">
         <button
           id="top-gold-shop-btn"
           type="button"
@@ -156,7 +160,6 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
           id="top-rank-badge-btn"
           type="button"
           className="hub-rank-pill"
-          style={{ borderColor: rankInfo.accentColor }}
           onClick={() => {
             sfx.playClick();
             onOpenCareerTab?.();
@@ -164,15 +167,10 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
           title={`${rankInfo.title} · 棋力积分 ${profile.stats.elo}（下一段位 ${rankInfo.nextElo}）`}
         >
           <span>{rankInfo.badgeIcon}</span>
-          <strong style={{ color: rankInfo.accentColor }}>
-            {rankInfo.danLabel}
-          </strong>
-          <small>{profile.stats.elo}</small>
+          <strong>{rankInfo.danLabel}</strong>
+          <small className="hub-rank-elo">{profile.stats.elo}</small>
         </button>
-      </div>
 
-      {/* Right Cluster: Compact Sound, Tactical Library & Settings Popover */}
-      <div className="hub-bar-cluster hub-bar-right">
         <button
           id="top-mute-btn"
           type="button"

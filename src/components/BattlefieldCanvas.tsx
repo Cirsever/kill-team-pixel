@@ -2837,31 +2837,71 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
   return (
     <div className="killzone-canvas-wrap">
-      {/* Top Multi-Layer Building View, Debugger & Zoom Controls Bar */}
+      {/* Floating Corner Multi-Layer View & Zoom Micro-Pills (0px layout height) */}
       <div className="floor-layer-toolbar">
-        <div className="floor-view-group" title="切换双层建筑视角或开启多层碰撞与坐标调试">
-          {(
-            [
-              { id: 'all_25d', label: '🏢 2.5D', short: '2.5D' },
-              { id: 'floor_1', label: '🏠 1F剖面', short: '1F' },
-              { id: 'floor_2', label: '▲ 2F高台', short: '2F' },
-              { id: 'layer_debug', label: '🔧 调试', short: '调试' },
-            ] as Array<{ id: FloorViewMode; label: string; short: string }>
-          ).map((m) => (
-            <button
-              key={m.id}
-              aria-label={m.label}
-              type="button"
-              className={`floor-view-chip ${viewMode === m.id ? 'active' : ''}`}
-              onClick={() => onToggleFloorViewMode?.(m.id)}
-            >
-              <span className="floor-full">{m.label}</span>
-              <span className="floor-short">{m.short}</span>
-            </button>
-          ))}
+        <div className="floor-toolbar-left">
+          <div className="floor-view-group" title="切换双层建筑视角或开启多层碰撞与坐标调试">
+            {(
+              [
+                { id: 'all_25d', label: '2.5D', short: '2.5D' },
+                { id: 'floor_1', label: '1F', short: '1F' },
+                { id: 'floor_2', label: '2F', short: '2F' },
+                { id: 'layer_debug', label: '🔧', short: '🔧' },
+              ] as Array<{ id: FloorViewMode; label: string; short: string }>
+            ).map((m) => (
+              <button
+                key={m.id}
+                aria-label={m.id === 'layer_debug' ? '调试网格' : `${m.label}视角`}
+                type="button"
+                className={`floor-view-chip ${viewMode === m.id ? 'active' : ''}`}
+                onClick={() => onToggleFloorViewMode?.(m.id)}
+              >
+                <span className="floor-full">{m.label}</span>
+                <span className="floor-short">{m.short}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Active Floor Target Selector when Moving / Charging into Two-Story Buildings (Dash cannot climb 2F) */}
+          {canClimbFloorAction && onChangeTargetMoveFloor && (
+            <div className="move-floor-selector" title="移动进入双层建筑时，选择进入1F室内或攀登2F高台">
+              <button
+                type="button"
+                className={`move-floor-btn ${desiredMoveFloor === 1 ? 'active f1' : ''}`}
+                onClick={() => onChangeTargetMoveFloor(1)}
+              >
+                🏠1F
+              </button>
+              <button
+                type="button"
+                className={`move-floor-btn ${desiredMoveFloor === 2 ? 'active f2' : ''}`}
+                onClick={() => onChangeTargetMoveFloor(2)}
+              >
+                ▲2F
+              </button>
+            </div>
+          )}
+
+          {/* In-Place 1F <-> 2F Stairs/Ladder Switch Button when standing inside a 2-story building */}
+          {canControlActiveSide &&
+            state.phase === 'firefight' &&
+            selectedOp &&
+            selectedOp.side === state.activeTurnSide &&
+            selectedOpInTwoStory &&
+            selectedOp.ap >= 1 &&
+            onSwitchBuildingFloorInPlace && (
+              <button
+                type="button"
+                className="switch-floor-inplace-btn"
+                onClick={onSwitchBuildingFloorInPlace}
+                title="消耗 1 AP 沿建筑内梯口在 1F 室内与 2F 二层高台之间直接上下楼"
+              >
+                🪜{selectedOpFloor === 2 ? '下1F' : '上2F'}
+              </button>
+            )}
         </div>
 
-        {/* Inline Zoom Controls (mouse wheel or buttons, Alt+drag / middle-drag to pan) */}
+        {/* Top-Right Compact Zoom Micro-Pill */}
         <div className="canvas-zoom-controls" title="双指或滚轮缩放，拖动平移，点击比例复位">
           <button
             type="button"
@@ -2889,56 +2929,20 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           >
             +
           </button>
-          <button
-            type="button"
-            className="zoom-ctrl-btn reset"
-            onClick={resetZoom}
-          >
-            适应
-          </button>
-        </div>
-
-        {/* Active Floor Target Selector when Moving / Charging into Two-Story Buildings (Dash cannot climb 2F) */}
-        {canClimbFloorAction && onChangeTargetMoveFloor && (
-          <div className="move-floor-selector" title="移动进入双层建筑时，主动选择进入1F一层室内或攀登2F二层高台">
-            <span className="move-floor-label">落脚层:</span>
+          {isCustomZoom && (
             <button
               type="button"
-              className={`move-floor-btn ${desiredMoveFloor === 1 ? 'active f1' : ''}`}
-              onClick={() => onChangeTargetMoveFloor(1)}
+              className="zoom-ctrl-btn reset"
+              onClick={resetZoom}
+              aria-label="重置缩放"
             >
-              🏠 1F(0")
-            </button>
-            <button
-              type="button"
-              className={`move-floor-btn ${desiredMoveFloor === 2 ? 'active f2' : ''}`}
-              onClick={() => onChangeTargetMoveFloor(2)}
-            >
-              ▲ 2F(+1.5")
-            </button>
-          </div>
-        )}
-
-        {/* In-Place 1F <-> 2F Stairs/Ladder Switch Button when standing inside a 2-story building */}
-        {canControlActiveSide &&
-          state.phase === 'firefight' &&
-          selectedOp &&
-          selectedOp.side === state.activeTurnSide &&
-          selectedOpInTwoStory &&
-          selectedOp.ap >= 1 &&
-          onSwitchBuildingFloorInPlace && (
-            <button
-              type="button"
-              className="switch-floor-inplace-btn"
-              onClick={onSwitchBuildingFloorInPlace}
-              title="消耗 1 AP 沿建筑内梯口在 1F 室内与 2F 二层高台之间直接上下楼"
-            >
-              🪜 原地{selectedOpFloor === 2 ? '下至1F' : '上▲2F'}(1AP)
+              ↺
             </button>
           )}
+        </div>
       </div>
 
-      {/* Pinned Zone Rule Chips (never overlap the top toolbar or canvas zoom buttons) */}
+      {/* Floating Zone Rule Chips (0px layout height) */}
       {state.zoneTokens.length > 0 && (
         <div
           className="zone-filter-strip"
@@ -3027,12 +3031,12 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         />
       </div>
 
-      {/* Bottom Under-Foot Terrain & Elevation Inspector Bar (Eliminates any ambiguity under chess pieces!) */}
+      {/* Floating Under-Foot Terrain & Elevation Micro-Pill (0px layout height; hidden when idle) */}
       {focusUnderfootOp ? (
-        <div className="underfoot-inspector-bar">
+        <div className="underfoot-inspector-bar has-focus">
           <span className="underfoot-op-tag">
-            📍 {focusUnderfootOp.side === 'player' ? '🔵' : '🔴'}【
-            {focusUnderfootOp.template.shortName}】脚下区域：
+            {focusUnderfootOp.side === 'player' ? '🔵' : '🔴'}
+            {focusUnderfootOp.template.shortName}
           </span>
           <span className="underfoot-detail-text">
             {describeUnderfootSpot(
@@ -3045,7 +3049,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           </span>
         </div>
       ) : (
-        <div className="underfoot-inspector-bar">双指或滚轮缩放 · 拖动平移 · 点击比例复位</div>
+        <div className="underfoot-inspector-bar is-idle" aria-hidden="true" />
       )}
     </div>
   );

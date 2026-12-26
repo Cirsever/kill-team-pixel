@@ -82,6 +82,10 @@ interface LinterModule {
     progressionSrc: string,
     matchmakingSrc: string
   ) => Violation[];
+  checkInv20SingleFloatingAiAndCompactCanvasBars: (
+    appSrc: string,
+    indexCssSrc: string
+  ) => Violation[];
   checkWx01NoRawStorage: (files: Record<string, string>) => Violation[];
   checkWx02NoRawAudioContext: (files: Record<string, string>) => Violation[];
   checkWx03NoRawApiFetch: (files: Record<string, string>) => Violation[];
@@ -132,14 +136,14 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 35-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 35 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 36-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 36 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(35);
+    expect(report.totalRules).toBe(36);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(35);
+    expect(report.passedCount).toBe(36);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
@@ -150,6 +154,7 @@ describe('Shift-Left 35-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('INV-17');
     expect(ruleIds).toContain('INV-18');
     expect(ruleIds).toContain('INV-19');
+    expect(ruleIds).toContain('INV-20');
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
@@ -387,6 +392,26 @@ describe('Shift-Left 35-Rule Invariant Linter — Live Repo & Negative "Watch-It
     const goodMatchSrc = `export function getRankInfoFromElo(elo) { const safeElo = Number.isFinite(elo) ? Math.max(950, Math.round(elo)) : 950; if (safeElo < 1080) return { danLabel: '9级' }; return { danLabel: '九段' }; }`;
     expect(
       linter.checkInv19ProgressionEconomySafety(goodProgSrc, goodMatchSrc).length
+    ).toBe(0);
+
+    // INV-20: Single floating AI toast (no duplicate chatBubble in llmNote) & floating transient message overlays
+    const badInv20App = [
+      `if (llmNote) { return { ...next, aiBanner: llmNote, chatBubble: { side: 'enemy', speakerName: 'AI', text: llmNote, createdAt: 1 } }; }`,
+      `{gameState.aiBanner && <div className="ai-action-toast">{gameState.aiBanner}</div>}`,
+    ].join('\n');
+    const badInv20Css = `.ai-action-toast { position: static; } .floating-chat-bubble { color: red; }`;
+    expect(
+      linter.checkInv20SingleFloatingAiAndCompactCanvasBars(badInv20App, badInv20Css).length
+    ).toBe(5);
+
+    const goodInv20App = [
+      `useEffect(() => { if (!gameState?.aiBanner) return; globalThis.setTimeout(() => setGameState((p) => p ? { ...p, aiBanner: null } : p), 3400); }, [gameState?.aiBanner]);`,
+      `if (llmNote) { return { ...next, aiBanner: llmNote, battleLog: [...next.battleLog, llmNote] }; }`,
+      `{gameState.aiBanner && !gameState.chatBubble && <div className="ai-action-toast">{gameState.aiBanner}</div>}`,
+    ].join('\n');
+    const goodInv20Css = `.ai-action-toast { position: absolute; } .floating-chat-bubble { position: absolute; }`;
+    expect(
+      linter.checkInv20SingleFloatingAiAndCompactCanvasBars(goodInv20App, goodInv20Css).length
     ).toBe(0);
   });
 

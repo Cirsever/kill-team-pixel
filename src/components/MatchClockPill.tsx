@@ -112,6 +112,13 @@ export const MatchClockPill = React.memo(function MatchClockPill({
     tickState.turnKey === clockTurnKey ? tickState.stepLeft : initialStep;
   const isBlitz = activeReserveSeconds <= 0;
   const isBurningReserve = activeReserveSeconds > 0 && displayedStepLeft === 0;
+  const stepText = formatClockMmSs(displayedStepLeft);
+  const reserveText = formatClockMmSs(activeReserveSeconds);
+  const tooltip = isBlitz
+    ? `快棋读秒 ${displayedStepLeft}s（备用时间已耗尽）· 三段式竞技棋钟：每步限时 ${blitzSeconds}s`
+    : isBurningReserve
+    ? `消耗备用时 ${reserveText}（本步 ${stepSeconds}s 已耗尽）· 备用归零后进入 ${blitzSeconds}s 快棋读秒`
+    : `步时 ${stepText} · 备用时 ${reserveText}（单步耗尽后自动扣减备用时；备用归零后强制 ${blitzSeconds}s 快棋读秒）`;
 
   return (
     <span
@@ -124,15 +131,18 @@ export const MatchClockPill = React.memo(function MatchClockPill({
           ? 'urgent'
           : ''
       }`}
-      title="三段式竞技棋钟：单步时间耗尽后自动扣减备用时间；一旦备用时间归零，后续每一步强制进入 10 秒快棋倒计时！"
+      title={tooltip}
     >
-      {isBlitz
-        ? `⚡ 快棋读秒 ${displayedStepLeft}s (备用耗尽!)`
-        : isBurningReserve
-        ? `⏳ 消耗备用时 ${formatClockMmSs(activeReserveSeconds)}`
-        : `⏱️ 步时 ${formatClockMmSs(displayedStepLeft)} · 🔋备 ${formatClockMmSs(
-            activeReserveSeconds
-          )}`}
+      {isBlitz ? (
+        `🔥${displayedStepLeft}s`
+      ) : isBurningReserve ? (
+        `⏳${reserveText}`
+      ) : (
+        <>
+          {`⏱${stepText}`}
+          <span className="clock-reserve-desktop">{` · 备${reserveText}`}</span>
+        </>
+      )}
     </span>
   );
 });

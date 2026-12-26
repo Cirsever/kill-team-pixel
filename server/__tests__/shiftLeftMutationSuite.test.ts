@@ -64,7 +64,7 @@ interface ReleaseVerifierModule {
   }) => ReleaseVerificationReport;
 }
 
-const ALL_35_RULE_IDS = [
+const ALL_36_RULE_IDS = [
   'INV-01',
   'INV-02',
   'INV-03',
@@ -84,6 +84,7 @@ const ALL_35_RULE_IDS = [
   'INV-17',
   'INV-18',
   'INV-19',
+  'INV-20',
   'WX-01',
   'WX-02',
   'WX-03',
@@ -102,7 +103,7 @@ const ALL_35_RULE_IDS = [
   'WX-16',
 ] as const;
 
-type RuleId = (typeof ALL_35_RULE_IDS)[number];
+type RuleId = (typeof ALL_36_RULE_IDS)[number];
 
 function copyTree(srcDir: string, destDir: string, excludeDirNames = new Set<string>()): void {
   if (!fs.existsSync(srcDir)) return;
@@ -136,7 +137,7 @@ async function loadReleaseVerifier(): Promise<ReleaseVerifierModule> {
   return (await import(url)) as ReleaseVerifierModule;
 }
 
-describe('Shift-Left 35-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
+describe('Shift-Left 36-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
   let tmpRoot = '';
   let linter: LinterModule;
 
@@ -177,13 +178,13 @@ describe('Shift-Left 35-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     }
   }
 
-  it('passes 35/35 rules with 0 violations on unmodified temp workspace baseline', () => {
+  it('passes 36/36 rules with 0 violations on unmodified temp workspace baseline', () => {
     const report = linter.runInvariantLinter({ rootDir: tmpRoot });
     expect(report.ok).toBe(true);
-    expect(report.totalRules).toBe(35);
-    expect(report.passedCount).toBe(35);
+    expect(report.totalRules).toBe(36);
+    expect(report.passedCount).toBe(36);
     expect(report.totalViolations).toBe(0);
-    expect(report.results.map((r) => r.id)).toEqual([...ALL_35_RULE_IDS]);
+    expect(report.results.map((r) => r.id)).toEqual([...ALL_36_RULE_IDS]);
   }, 15_000);
 
   interface MutationCase {
@@ -336,6 +337,16 @@ describe('Shift-Left 35-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
       mutate: (raw) => raw.replace(/Number\.isFinite\s*\(\s*elo\s*\)/, 'true'),
     },
     {
+      ruleId: 'INV-20',
+      relPath: 'src/App.tsx',
+      description: 'reintroduce duplicate chatBubble alongside aiBanner inside if (llmNote)',
+      mutate: (raw) =>
+        raw.replace(
+          /if\s*\(\s*llmNote\s*\)\s*\{\s*return\s*\{\s*\.\.\.next,\s*aiBanner:\s*llmNote,/,
+          "if (llmNote) { return { ...next, aiBanner: llmNote, chatBubble: { side: 'enemy', speakerName: 'AI', text: llmNote, createdAt: 0 },"
+        ),
+    },
+    {
       ruleId: 'WX-01',
       relPath: 'src/App.tsx',
       description: 'access raw localStorage outside src/platform/**',
@@ -436,8 +447,8 @@ describe('Shift-Left 35-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     },
   ];
 
-  it('covers every single one of the 35 rule IDs with 100% mutation kill rate', () => {
-    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_35_RULE_IDS]);
+  it('covers every single one of the 36 rule IDs with 100% mutation kill rate', () => {
+    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_36_RULE_IDS]);
 
     let killedCount = 0;
     for (const mc of mutationCases) {
@@ -460,7 +471,7 @@ describe('Shift-Left 35-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
       });
     }
 
-    expect(killedCount).toBe(35);
+    expect(killedCount).toBe(36);
   }, 30_000);
 });
 

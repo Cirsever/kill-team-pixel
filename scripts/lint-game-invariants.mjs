@@ -2,8 +2,8 @@
 /**
  * Kill Team: Chibi Ops — Shift-Left Engineering & Dual-Platform Invariant Linter.
  *
- * Pure Node.js (zero external npm deps). Enforces 35 hard gates:
- *   - INV-01..19: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish & cross-file parity
+ * Pure Node.js (zero external npm deps). Enforces 36 hard gates:
+ *   - INV-01..20: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast & cross-file parity
  *   - WX-01..16 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host & Standalone Zero-404 portability & safety
  *
  * Exports every rule checker so Vitest can prove negative ("watch-it-fail") detection.
@@ -2166,7 +2166,90 @@ export function checkInv19ProgressionEconomySafety(progressionSrc, matchmakingSr
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 35 RULES) ====================
+/** INV-20: Single floating AI toast (no duplicate chatBubble in llmNote) & floating position: absolute|fixed on transient battle messages */
+export function checkInv20SingleFloatingAiAndCompactCanvasBars(appSrc, indexCssSrc) {
+  const violations = [];
+  const appClean = stripJsCommentsPreservingLines(appSrc ?? '');
+  const cssClean = stripCssCommentsPreservingLines(indexCssSrc ?? '');
+
+  // 1. In src/App.tsx, if (llmNote) must NEVER set chatBubble alongside aiBanner (prevents duplicate AI toast + chat bubble)
+  const llmMatch = /if\s*\(\s*llmNote\s*\)/.exec(appClean);
+  if (!llmMatch) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail: 'Could not locate if (llmNote) branch in src/App.tsx (INV-20)',
+    });
+  } else {
+    const llmBlock = extractBraceBlock(appClean, llmMatch.index) ?? '';
+    if (/\bchatBubble\s*:/.test(llmBlock)) {
+      violations.push({
+        file: 'src/App.tsx',
+        line: getLineNumberFromIndex(appClean, llmMatch.index),
+        detail:
+          'Duplicate AI display forbidden (INV-20): if (llmNote) must set ONLY aiBanner, never chatBubble alongside aiBanner',
+      });
+    }
+  }
+
+  // 2. Auto-clear aiBanner timeout & guard .ai-action-toast against overlapping chatBubble
+  const hasAutoClearAiBanner =
+    /gameState\?\.aiBanner/.test(appClean) && /aiBanner\s*:\s*null/.test(appClean);
+  if (!hasAutoClearAiBanner) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        'src/App.tsx must auto-clear gameState?.aiBanner (aiBanner: null) so stale AI banners do not linger over the battlefield (INV-20)',
+    });
+  }
+
+  const hasNonOverlapToastGuard =
+    /gameState\.aiBanner[\s\S]{0,80}!\s*gameState\.chatBubble[\s\S]{0,120}ai-action-toast/.test(
+      appClean
+    );
+  if (!hasNonOverlapToastGuard) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        'src/App.tsx must guard .ai-action-toast with !gameState.chatBubble so AI toast and quick-chat bubble never overlap (INV-20)',
+    });
+  }
+
+  // 3. In src/index.css, both .ai-action-toast and .floating-chat-bubble must use position: absolute or fixed (never static/relative)
+  for (const selector of ['.ai-action-toast', '.floating-chat-bubble']) {
+    const ruleRe = /([^{}@;]+)\{([^{}]*)\}/g;
+    let hasFloating = false;
+    let hasNonFloating = false;
+    let badLine = 1;
+    let m;
+    while ((m = ruleRe.exec(cssClean)) !== null) {
+      const sel = m[1].trim();
+      const body = m[2];
+      const escaped = selector.replace('.', '\\.');
+      if (!new RegExp(`${escaped}(?![a-zA-Z0-9_-])`).test(sel)) continue;
+      if (/position\s*:\s*(absolute|fixed)\b/.test(body)) {
+        hasFloating = true;
+      }
+      if (/position\s*:\s*(static|relative|sticky)\b/.test(body)) {
+        hasNonFloating = true;
+        badLine = getLineNumberFromIndex(cssClean, m.index);
+      }
+    }
+    if (!hasFloating || hasNonFloating) {
+      violations.push({
+        file: 'src/index.css',
+        line: badLine,
+        detail: `${selector} must declare position: absolute or fixed (never static/relative) so transient messages float without shifting the battlefield canvas (INV-20)`,
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 36 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
   const { skipWechatJsSyntaxCheck = false } = options;
@@ -2380,6 +2463,11 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
       violations: checkInv19ProgressionEconomySafety(progressionSrc, matchmakingSrc),
     },
     {
+      id: 'INV-20',
+      name: 'Single floating AI toast (no duplicate chatBubble in llmNote) & floating transient message overlays',
+      violations: checkInv20SingleFloatingAiAndCompactCanvasBars(appSrc, indexCssSrc),
+    },
+    {
       id: 'WX-01',
       name: 'No raw localStorage/sessionStorage outside src/platform/**',
       violations: checkWx01NoRawStorage(nonPlatformMap),
@@ -2496,7 +2584,7 @@ if (isMainModule) {
       : DEFAULT_REPO_ROOT;
   const report = runAllInvariantChecks(cliRoot);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (35 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (36 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);

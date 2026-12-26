@@ -148,7 +148,45 @@ import {
   platformViewport,
 } from './platform';
 import { getOperativeDataUrl } from './renderer/pixelSprites';
+import {
+  UI_THEME_CHANGE_EVENT,
+  UI_THEME_STORAGE_KEY,
+  type UiThemeVariant,
+} from './components/UiThemeSwitcher';
 import './index.css';
+
+function syncUiThemeQueryParam(theme: UiThemeVariant): void {
+  try {
+    const loc = globalThis.location;
+    const hist = globalThis.history;
+    if (!loc?.search || typeof hist?.replaceState !== 'function') return;
+    const params = new URLSearchParams(loc.search);
+    if (!params.has('ui')) return;
+    const nextCode = theme === 'glass' ? 'b' : 'a';
+    if (params.get('ui') === nextCode) return;
+    params.set('ui', nextCode);
+    const query = params.toString();
+    const nextUrl = `${loc.pathname}${query ? `?${query}` : ''}${loc.hash ?? ''}`;
+    hist.replaceState(hist.state, '', nextUrl);
+  } catch {
+    // Ignore restricted history APIs (e.g. file://, MiniGame, sandboxed frames)
+  }
+}
+
+function resolveInitialUiTheme(): UiThemeVariant {
+  try {
+    const search = globalThis.location?.search ?? '';
+    if (search) {
+      const uiParam = new URLSearchParams(search).get('ui')?.toLowerCase();
+      if (uiParam === 'b' || uiParam === 'glass') return 'glass';
+      if (uiParam === 'a' || uiParam === 'arcade') return 'arcade';
+    }
+  } catch {
+    // Ignore restricted location access
+  }
+  const saved = platformStorage.getItem(UI_THEME_STORAGE_KEY);
+  return saved === 'glass' ? 'glass' : 'arcade';
+}
 
 function loadInitialCommanderAccount(): CommanderAccountProfile {
   const storedV2 = platformStorage.getJson<unknown>(
@@ -190,6 +228,10 @@ function withBootcampCheck(state: GameState): GameState {
 
 export function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
+  const [uiTheme, setUiTheme] = useState<UiThemeVariant>(() =>
+    resolveInitialUiTheme()
+  );
+  const [showBattleMenu, setShowBattleMenu] = useState(false);
   const [showPloys, setShowPloys] = useState(false);
   const [showMissionIntel, setShowMissionIntel] = useState(false);
   const [showWargearGuide, setShowWargearGuide] = useState(false);
@@ -202,6 +244,42 @@ export function App() {
   const [showRightIntel, setShowRightIntel] = useState(true);
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
+
+  // Sync Dual UI Style (Version A: arcade | Version B: glass) across Lobby & Battle
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-ui-theme', uiTheme);
+    }
+    platformStorage.setItem(UI_THEME_STORAGE_KEY, uiTheme);
+  }, [uiTheme]);
+
+  useEffect(() => {
+    const onThemeEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<unknown>).detail;
+      if (detail === 'arcade' || detail === 'glass') {
+        setUiTheme((prev) => (prev === detail ? prev : detail));
+      }
+    };
+    globalThis.addEventListener?.(UI_THEME_CHANGE_EVENT, onThemeEvent);
+    return () => {
+      globalThis.removeEventListener?.(UI_THEME_CHANGE_EVENT, onThemeEvent);
+    };
+  }, []);
+
+  const handleSelectUiTheme = useCallback((next: UiThemeVariant) => {
+    sfx.playClick();
+    setUiTheme(next);
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-ui-theme', next);
+    }
+    platformStorage.setItem(UI_THEME_STORAGE_KEY, next);
+    syncUiThemeQueryParam(next);
+    if (typeof CustomEvent !== 'undefined') {
+      globalThis.dispatchEvent?.(
+        new CustomEvent(UI_THEME_CHANGE_EVENT, { detail: next })
+      );
+    }
+  }, []);
 
   // Commander Account v2 Profile & Reward Settlement State
   const [accountProfile, setAccountProfile] = useState<CommanderAccountProfile>(
@@ -348,6 +426,7 @@ export function App() {
     setEloDeltaSummary(null);
     setRewardSummary(null);
     setShowQuickChat(false);
+    setShowBattleMenu(false);
     setShowPuzzleHint(false);
     setMinimizeGameOverModal(false);
     setGameState(prepared);
@@ -387,6 +466,7 @@ export function App() {
   const handleSendQuickChat = useCallback((phrase: string) => {
     sfx.playClick();
     setShowQuickChat(false);
+    setShowBattleMenu(false);
     setGameState((prev) => {
       if (!prev) return prev;
       const actingSide: TeamSide =
@@ -412,7 +492,7 @@ export function App() {
     });
 
     // Witty AI Opponent Quick-Chat Reply in PVE!
-    setTimeout(() => {
+    globalThis.setTimeout(() => {
       setGameState((prev) => {
         if (!prev || prev.mode !== 'pve' || prev.screen !== 'battle') return prev;
         const reply = pickAiReplyPhrase(phrase, prev.activeTurnSide);
@@ -432,13 +512,24 @@ export function App() {
   // Auto-hide floating quick-chat bubble after 3.8s
   useEffect(() => {
     if (!gameState?.chatBubble) return;
-    const t = setTimeout(() => {
+    const t = globalThis.setTimeout(() => {
       setGameState((prev) =>
         prev && prev.chatBubble ? { ...prev, chatBubble: null } : prev
       );
     }, 3800);
-    return () => clearTimeout(t);
+    return () => globalThis.clearTimeout(t);
   }, [gameState?.chatBubble]);
+
+  // Auto-clear floating AI turn toast after 3.4s so stale banners never linger over the map
+  useEffect(() => {
+    if (!gameState?.aiBanner) return;
+    const t = globalThis.setTimeout(() => {
+      setGameState((prev) =>
+        prev && prev.aiBanner ? { ...prev, aiBanner: null } : prev
+      );
+    }, 3400);
+    return () => globalThis.clearTimeout(t);
+  }, [gameState?.aiBanner]);
 
   // 3-Stage Chess/Go Clock Engine: Step Time (60s/90s) -> Reserve Bank (180s/300s) -> Mandatory 10s Blitz!
   const clockEnabled =
@@ -671,12 +762,6 @@ export function App() {
           return {
             ...next,
             aiBanner: llmNote,
-            chatBubble: {
-              side: 'enemy',
-              speakerName: `AI 指挥官 (${llmConfig.model})`,
-              text: llmNote.replace(/^🤖\s*\[[^\]]+\]\s*/, ''),
-              createdAt: Date.now(),
-            },
             battleLog: [...next.battleLog, llmNote].slice(-40),
           };
         }
@@ -2468,341 +2553,207 @@ export function App() {
   return (
     <div className="battle-app-shell" data-phase={gameState.phase}>
       <div className="battle-status-panels">
-      {/* TOP BAR */}
+      {/* COMPACT SINGLE-ROW BATTLE HEADER (~48px in Firefight for 78%+ Playfield Screen Ratio) */}
       <header className="battle-topbar">
         <div className="topbar-row-1">
-          <button
-            id="open-mission-intel-btn"
-            type="button"
-            className="mission-title-btn"
-            onClick={() => setShowMissionIntel(true)}
-          >
-            <span className="eagle-icon">🦅</span>
-            <div>
-              <div className="mission-name-main">
-                {gameState.puzzleMeta
-                  ? `🧩 ${gameState.puzzleMeta.title}`
-                  : gameState.killzone.name}
-                {gameState.roomCode ? ` · 房间[${gameState.roomCode}]` : ''}
-              </div>
-              <div className="mission-sub-link">
-                {gameState.critOp.name} · 地形与任务卡 ▸
-              </div>
-            </div>
-          </button>
-
-          <div className="topbar-right-btns">
-            <button
-              id="open-ploys-btn"
-              type="button"
-              className="cream-rivet-btn"
-              onClick={() => setShowPloys(true)}
-              title="打开阵营团策手牌：同回合可自由叠加发动多个不同团策！"
-            >
-              🏳️ 团策 ⚡{currentTeamForHud.cp}CP
-              {currentTeamForHud.activePloys.length > 0
-                ? ` · 已叠${currentTeamForHud.activePloys.length}`
-                : ''}
-            </button>
-            {(() => {
-              const pReserves = gameState.operatives.filter(
-                (o) => o.side === 'player' && o.hp > 0 && o.inReserve
-              );
-              const usedMat = gameState.player.materialisedThisTurn ?? 0;
-              if (
-                gameState.phase !== 'firefight' ||
-                pReserves.length === 0 ||
-                usedMat >= 2 ||
-                gameState.activeTurnSide !== 'player'
-              ) {
-                return null;
-              }
-              return (
-                <button
-                  id="materialise-reserve-btn"
-                  type="button"
-                  className="cream-rivet-btn library-accent-btn"
-                  onClick={() => {
-                    sfx.playStormOrBuff();
-                    setGameState((prev) =>
-                      prev ? materialiseReserveOperative(prev, pReserves[0].uid) : prev
-                    );
-                  }}
-                  title="应需降临：立即将 1 名预备队咒缚军团显现至信标！"
-                >
-                  🔥 显现降临 ({pReserves.length}待命·{usedMat}/2)
-                </button>
-              );
-            })()}
-            {gameState.mode === 'pve' && (
-              <button
-                id="open-llm-config-btn"
-                type="button"
-                className={`cream-rivet-btn subtle ${llmConfig.enabled ? 'tutorial-on' : ''}`}
-                onClick={() => setShowLlmConfig(true)}
-                title="接入 OpenAI 兼容低价模型 / 本地 Ollama 进行战术对弈"
-              >
-                {llmConfig.enabled ? '🤖 LLM AI:开' : '🤖 AI 模型'}
-              </button>
-            )}
-            <button
-              id="open-codex-battle-btn"
-              type="button"
-              className="cream-rivet-btn"
-              onClick={() => setShowCodex(true)}
-            >
-              📖 桌面对照
-            </button>
-            <button
-              id="toggle-guided-tutorial-btn"
-              type="button"
-              className={`cream-rivet-btn subtle ${
-                gameState.tutorial?.active ? 'tutorial-on' : ''
-              }`}
-              onClick={() => {
-                sfx.playClick();
-                setGameState((p) => {
-                  if (!p) return p;
-                  const turnOn = !p.tutorial?.active;
-                  if (turnOn) {
-                    platformStorage.removeItem('kt_tutorial_dismissed');
-                  } else {
-                    platformStorage.setItem('kt_tutorial_dismissed', '1');
-                  }
-                  return {
-                    ...p,
-                    tutorial: turnOn
-                      ? {
-                          active: true,
-                          step: 1,
-                          completedSteps:
-                            p.tutorial && p.tutorial.completedSteps.length < 3
-                              ? p.tutorial.completedSteps
-                              : [],
-                        }
-                      : {
-                          active: false,
-                          step: p.tutorial?.step ?? 4,
-                          completedSteps: p.tutorial?.completedSteps ?? [],
-                        },
-                  };
-                });
-              }}
-              title="开启或关闭跟随式蒙版教学会话"
-            >
-              🎓 引导
-            </button>
+          <div className="topbar-left-group">
             <button
               type="button"
-              className="cream-rivet-btn subtle"
-              onClick={() => {
-                sfx.muted = !soundMuted;
-                setSoundMuted(sfx.muted);
-              }}
-              title="音效开关"
-            >
-              {soundMuted ? '🔇' : '🔊'}
-            </button>
-            <button
-              id="toggle-left-roster-btn"
-              type="button"
-              className={`cream-rivet-btn subtle desktop-panel-toggle ${
-                showLeftRoster ? 'tutorial-on' : ''
-              }`}
-              onClick={() => {
-                sfx.playClick();
-                setShowLeftRoster((v) => !v);
-              }}
-              title="展开或收起左侧蓝/红小队名单抽屉（默认收起以最大化战场视野）"
-            >
-              👥 小队
-            </button>
-            <button
-              id="toggle-right-intel-btn"
-              type="button"
-              className={`cream-rivet-btn subtle desktop-panel-toggle ${
-                showRightIntel ? 'tutorial-on' : ''
-              }`}
-              onClick={() => {
-                sfx.playClick();
-                setShowRightIntel((v) => !v);
-              }}
-              title="展开或收起右侧战报与计分栏（收起可进入全宽战场模式）"
-            >
-              📜 战报
-            </button>
-            <button
-              type="button"
-              className="cream-rivet-btn subtle"
+              className="topbar-icon-btn hub-back-btn"
               onClick={() => {
                 sfx.playClick();
                 setShowLeftRoster(false);
+                setShowBattleMenu(false);
                 setGameState(null);
               }}
-              title="返回对弈大厅重选模式与编队"
+              aria-label="返回对弈大厅"
+              title="返回对弈大厅"
             >
-              🏛️ 大厅
+              🏛️
             </button>
-          </div>
-        </div>
 
-        {/* Scoreboard Row with Explicit Per-Turn CP Holdings & Gain Badges */}
-        <div className="scoreboard-strip">
-          <div className="score-team-box player-bg">
-            <div className="score-team-meta">
-              <span className="score-team-name">
-                蓝 · {gameState.player.roster.name.split(' · ')[0]}
-              </span>
-              <span
-                className="score-cp-badge"
-                title={
-                  gameState.player.lastCpGainReason ||
-                  '每转折点自动补给指挥点(CP)：首轮双方+1CP，第2~4轮先手+1CP / 后手+2CP追赶补偿'
-                }
+            <div className="hud-score-pill blue">
+              <span className="hsp-dot blue" aria-hidden="true" />
+              <strong className="hsp-vp" title={`蓝方 ${gameState.player.roster.name.split(' · ')[0]} 胜利点`}>
+                {getTotalVp(gameState.player)}
+              </strong>
+              <button
+                id="open-ploys-btn"
+                type="button"
+                className={`hsp-cp-btn blue ${
+                  currentTeamForHud.activePloys.length > 0 ? 'has-ploys' : ''
+                }`}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowPloys(true);
+                }}
+                title="点击打开团策手牌（同回合可叠加多个团策）"
               >
-                ⚡ {gameState.player.cp} CP
-                {(gameState.player.lastCpGain ?? 0) > 0 && (
-                  <em>+{gameState.player.lastCpGain}</em>
+                ⚡{gameState.player.cp}
+                {gameState.player.activePloys.length > 0 && (
+                  <em className="hsp-ploy-cnt">+{gameState.player.activePloys.length}</em>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="topbar-center-capsule">
+            <div className="topbar-turn-line">
+              <button
+                type="button"
+                className={`topbar-turn-pill ${
+                  gameState.activeTurnSide === 'player' ? 'p-turn' : 'e-turn'
+                }`}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowMissionIntel(true);
+                }}
+                title={`${gameState.killzone.name} · ${gameState.critOp.name}（点击查看任务与暗牌）`}
+              >
+                <span className="turn-label-full">
+                  {gameState.screen === 'gameover'
+                    ? '🏁 终局'
+                    : gameState.phase === 'deployment'
+                    ? '📍 部署'
+                    : gameState.phase === 'strategy'
+                    ? `R${gameState.turningPoint}/4 · 战略`
+                    : gameState.isCounteractWindow
+                    ? '⚡ 反制'
+                    : `R${gameState.turningPoint}/4 · ${
+                        gameState.activeTurnSide === 'player'
+                          ? '蓝方'
+                          : gameState.mode === 'pve'
+                          ? '敌AI'
+                          : '红方'
+                      }`}
+                </span>
+                <span className="turn-label-short">
+                  {gameState.screen === 'gameover'
+                    ? '🏁终局'
+                    : gameState.phase === 'deployment'
+                    ? '📍部署'
+                    : gameState.phase === 'strategy'
+                    ? `R${gameState.turningPoint}·战略`
+                    : gameState.isCounteractWindow
+                    ? '⚡反制'
+                    : `R${gameState.turningPoint}·${
+                        gameState.activeTurnSide === 'player'
+                          ? '蓝'
+                          : gameState.mode === 'pve'
+                          ? 'AI'
+                          : '红'
+                      }`}
+                </span>
+              </button>
+
+              {clockCfg.enabled &&
+                clockCfg.stepSeconds > 0 &&
+                gameState.phase === 'firefight' &&
+                gameState.screen === 'battle' && (
+                  <MatchClockPill
+                    enabled={clockCfg.enabled}
+                    active={clockActive}
+                    stepSeconds={clockCfg.stepSeconds}
+                    blitzSeconds={clockCfg.blitzSeconds}
+                    activeReserveSeconds={
+                      gameState.activeTurnSide === 'enemy'
+                        ? gameState.enemyReserveSeconds ?? clockCfg.reserveSeconds
+                        : gameState.playerReserveSeconds ?? clockCfg.reserveSeconds
+                    }
+                    clockTurnKey={clockTurnKey}
+                    onClockTickEvent={handleClockTickEvent}
+                  />
+                )}
+            </div>
+
+            <div className="topbar-obj-dots">
+              {gameState.killzone.objectives.map((obj) => {
+                const info = getObjectiveControlInfo(
+                  obj,
+                  gameState.operatives,
+                  gameState.critOp.id
+                );
+                return (
+                  <span
+                    key={obj.id}
+                    className={`obj-mini-dot ${
+                      info.controlledBy ? `ctrl-${info.controlledBy}` : ''
+                    }`}
+                    title={`目标点 ${obj.id}：蓝${info.playerApl} / 红${info.enemyApl}`}
+                  >
+                    {obj.id}
+                  </span>
+                );
+              })}
+
+              {(() => {
+                const pReserves = gameState.operatives.filter(
+                  (o) => o.side === 'player' && o.hp > 0 && o.inReserve
+                );
+                const usedMat = gameState.player.materialisedThisTurn ?? 0;
+                if (
+                  gameState.phase !== 'firefight' ||
+                  pReserves.length === 0 ||
+                  usedMat >= 2 ||
+                  gameState.activeTurnSide !== 'player'
+                ) {
+                  return null;
+                }
+                return (
+                  <button
+                    id="materialise-reserve-btn"
+                    type="button"
+                    className="topbar-reserve-chip"
+                    onClick={() => {
+                      sfx.playStormOrBuff();
+                      setGameState((prev) =>
+                        prev ? materialiseReserveOperative(prev, pReserves[0].uid) : prev
+                      );
+                    }}
+                    title="应需降临：立即将 1 名预备队咒缚军团显现至信标！"
+                  >
+                    🔥显现({pReserves.length})
+                  </button>
+                );
+              })()}
+            </div>
+          </div>
+
+          <div className="topbar-right-btns">
+            <div className="hud-score-pill red">
+              <span
+                className="hsp-cp-read enemy"
+                title={`红方 ${gameState.enemy.roster.name.split(' · ')[0]} 指挥点`}
+              >
+                ⚡{gameState.enemy.cp}
+                {gameState.enemy.activePloys.length > 0 && (
+                  <em className="hsp-ploy-cnt">+{gameState.enemy.activePloys.length}</em>
                 )}
               </span>
+              <strong className="hsp-vp">{getTotalVp(gameState.enemy)}</strong>
+              <span className="hsp-dot red" aria-hidden="true" />
             </div>
-            <strong className="score-vp-num">
-              {getTotalVp(gameState.player)}
-            </strong>
-          </div>
 
-          <div className="score-turn-center">
-            <div className="tp-label">
-              {gameState.screen === 'gameover'
-                ? '🏁 战役已结束'
-                : gameState.puzzleMeta
-                ? `实战残局闯关 · ${gameState.puzzleMeta.difficultyLabel}`
-                : gameState.phase === 'deployment'
-                ? '战前准备 · 开局部署'
-                : `第 ${gameState.turningPoint} / 4 轮 · ${
-                    gameState.phase === 'strategy' ? '战略阶段' : '交火阶段'
-                  }`}
-            </div>
-            <div
-              className={`turn-who ${
-                gameState.activeTurnSide === 'player' ? 'p-turn' : 'e-turn'
-              }`}
+            <button
+              id="battle-theme-toggle-btn"
+              type="button"
+              className="topbar-theme-pill"
+              onClick={() =>
+                handleSelectUiTheme(uiTheme === 'arcade' ? 'glass' : 'arcade')
+              }
+              title={
+                uiTheme === 'arcade'
+                  ? '当前：方案A 明快手游风（点击切换 方案B 极简暗夜毛玻璃）'
+                  : '当前：方案B 极简暗夜毛玻璃（点击切换 方案A 明快手游风）'
+              }
             >
-              {gameState.screen === 'gameover'
-                ? '终局结算完毕'
-                : gameState.phase === 'deployment'
-                ? (gameState.deployingSide ?? 'player') === 'player'
-                  ? '📍 蓝方自由调整站位'
-                  : '📍 红方自由调整站位'
-                : gameState.phase === 'strategy'
-                ? '战前部署多张团策与风暴'
-                : gameState.isCounteractWindow
-                ? '⚡ 反制行动窗口 (1AP)'
-                : gameState.activeTurnSide === 'player'
-                ? '蓝方落子行动'
-                : gameState.mode === 'pve'
-                ? '敌方 AI 思考落子...'
-                : '红方落子行动'}
-            </div>
-          </div>
-
-          <div className="score-team-box enemy-bg">
-            <strong className="score-vp-num">
-              {getTotalVp(gameState.enemy)}
-            </strong>
-            <div className="score-team-meta right">
-              <span className="score-team-name">
-                红 · {gameState.enemy.roster.name.split(' · ')[0]}
-              </span>
-              <span
-                className="score-cp-badge enemy"
-                title={
-                  gameState.enemy.lastCpGainReason ||
-                  '每转折点自动补给指挥点(CP)：首轮双方+1CP，第2~4轮先手+1CP / 后手+2CP追赶补偿'
-                }
-              >
-                ⚡ {gameState.enemy.cp} CP
-                {(gameState.enemy.lastCpGain ?? 0) > 0 && (
-                  <em>+{gameState.enemy.lastCpGain}</em>
-                )}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Active Stacked Ploys Bar (Shows multiple active Strategy + Firefight Ploys clearly!) */}
-        {(gameState.player.activePloys.length > 0 ||
-          gameState.enemy.activePloys.length > 0) && (
-          <div className="active-ploys-combo-strip">
-            {gameState.player.activePloys.length > 0 && (
-              <div className="ap-side-group blue">
-                <span className="ap-side-lbl">🔵 蓝方生效团策：</span>
-                {gameState.player.activePloys.map((pid) => {
-                  const pc = gameState.player.roster.ploys.find((x) => x.id === pid);
-                  return (
-                    <span key={pid} className="ap-ploy-tag blue">
-                      {pc ? pc.name : pid}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-            {gameState.enemy.activePloys.length > 0 && (
-              <div className="ap-side-group red">
-                <span className="ap-side-lbl">🔴 红方生效团策：</span>
-                {gameState.enemy.activePloys.map((pid) => {
-                  const pc = gameState.enemy.roster.ploys.find((x) => x.id === pid);
-                  return (
-                    <span key={pid} className="ap-ploy-tag red">
-                      {pc ? pc.name : pid}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Go-Style Live Win-Rate Bar + Chinese-Chess 3-Stage Clock & 4-Action Match Strip */}
-        <div className="chess-match-strip">
-          <div className="winrate-meter-wrap">
-            <div className="winrate-labels">
-              <span className="wr-blue">🔵 {matchAdv.playerWinPct}%</span>
-              <span className="wr-mid">⚖️ 形势判断：{matchAdv.statusLabel}</span>
-              <span className="wr-red">{100 - matchAdv.playerWinPct}% 🔴</span>
-            </div>
-            <div className="winrate-bar-track">
-              <div
-                className="winrate-bar-blue"
-                style={{ width: `${matchAdv.playerWinPct}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="chess-tools-btns">
-            {clockCfg.enabled &&
-              clockCfg.stepSeconds > 0 &&
-              gameState.phase === 'firefight' &&
-              gameState.screen === 'battle' && (
-                <MatchClockPill
-                  enabled={clockCfg.enabled}
-                  active={clockActive}
-                  stepSeconds={clockCfg.stepSeconds}
-                  blitzSeconds={clockCfg.blitzSeconds}
-                  activeReserveSeconds={
-                    gameState.activeTurnSide === 'enemy'
-                      ? gameState.enemyReserveSeconds ?? clockCfg.reserveSeconds
-                      : gameState.playerReserveSeconds ?? clockCfg.reserveSeconds
-                  }
-                  clockTurnKey={clockTurnKey}
-                  onClockTickEvent={handleClockTickEvent}
-                />
-              )}
+              {uiTheme === 'arcade' ? '☀️A' : '🌙B'}
+            </button>
 
             <button
               id="chess-undo-btn"
               type="button"
-              className="chess-tool-btn"
+              className="topbar-icon-btn"
               disabled={
                 gameState.screen !== 'battle' ||
                 gameState.mode === 'online_pvp' ||
@@ -2810,182 +2761,42 @@ export function App() {
                 (Boolean(gameState.isRankedMatch) && undosRemaining <= 0)
               }
               onClick={handleUndoMove}
+              aria-label="悔棋"
               title={
                 gameState.mode === 'online_pvp'
                   ? '联机房间约战不可悔棋'
                   : gameState.isRankedMatch
-                  ? `排位赛剩余悔棋次数：${undosRemaining} 次`
-                  : '撤回上一手落子重新推演'
+                  ? `悔棋（剩余 ${undosRemaining} 次）`
+                  : '撤回上一手落子'
               }
             >
-              ↩️ 悔棋
-              {gameState.isRankedMatch ? `(${undosRemaining})` : ''}
+              ↩️
             </button>
 
-            <div className="quick-chat-anchor">
-              <button
-                id="chess-chat-btn"
-                type="button"
-                className={`chess-tool-btn ${showQuickChat ? 'active' : ''}`}
-                disabled={gameState.screen !== 'battle'}
-                onClick={() => {
-                  sfx.playClick();
-                  setShowQuickChat((v) => !v);
-                }}
-              >
-                💬 喊话
-              </button>
-              {showQuickChat && (
-                <div className="quick-chat-popover">
-                  {QUICK_CHAT_PHRASES.map((ph, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      className="qc-phrase-btn"
-                      onClick={() => handleSendQuickChat(ph)}
-                    >
-                      {ph}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {!gameState.puzzleMeta && (
-              <button
-                id="chess-draw-btn"
-                type="button"
-                className="chess-tool-btn"
-                disabled={gameState.screen !== 'battle'}
-                onClick={() => {
-                  sfx.playClick();
-                  setGameState((p) =>
-                    p ? resignOrDrawMatch(p, 'agreed_draw') : p
-                  );
-                }}
-                title="双方握手言和，以协议平局结束本局"
-              >
-                🤝 议和
-              </button>
-            )}
-
             <button
-              id="chess-resign-btn"
+              id="battle-menu-toggle-btn"
               type="button"
-              className="chess-tool-btn danger"
-              disabled={gameState.screen !== 'battle'}
+              className={`topbar-icon-btn menu-btn ${showBattleMenu ? 'active' : ''}`}
               onClick={() => {
                 sfx.playClick();
-                setGameState((p) => {
-                  if (!p) return p;
-                  if (p.puzzleMeta || p.bootcampStageId) {
-                    return finalizeBattle(p, 'puzzle_failed');
-                  }
-                  const resignOutcome =
-                    p.mode === 'pvp' && p.activeTurnSide === 'enemy'
-                      ? 'resign_enemy'
-                      : 'resign_player';
-                  return resignOrDrawMatch(p, resignOutcome);
-                });
+                setShowBattleMenu((v) => !v);
               }}
-              title="投子认负，提前收官进入结算面板"
+              aria-label="战术菜单"
+              aria-expanded={showBattleMenu}
+              title="打开战术菜单（胜率/团策/装备/喊话/设置/认输）"
             >
-              🏳️ 认输
-            </button>
-          </div>
-        </div>
-
-        {/* Objective Status Strip + Tac Op Progress */}
-        <div className="objective-status-bar">
-          <div className="obj-pills-wrap">
-            {gameState.killzone.objectives.map((obj) => {
-              const info = getObjectiveControlInfo(
-                obj,
-                gameState.operatives,
-                gameState.critOp.id
-              );
-              return (
-                <div
-                  key={obj.id}
-                  className={`obj-status-item ${
-                    info.controlledBy ? `ctrl-${info.controlledBy}` : ''
-                  }`}
-                >
-                  <span className="obj-badge-letter">{obj.id}</span>
-                  <span>
-                    蓝{info.playerApl} 红{info.enemyApl}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="obj-right-btns">
-            <button
-              id="open-wargear-guide-btn"
-              type="button"
-              className="wargear-mini-bar-btn"
-              onClick={() => {
-                sfx.playClick();
-                setShowWargearGuide(true);
-              }}
-              title="查看小队携带通用装备（如烟雾手雷）与各角色专属诡雷/特技详细说明"
-            >
-              {currentTeamForHud.equipment.length === 0 ? (
-                '🎒 专属军备 ⓘ'
-              ) : (
-                <>
-                  🎒 装备：
-                  {currentTeamForHud.equipment
-                    .map((eqId) => {
-                      const m = getEquipmentRichMeta(eqId);
-                      const used = currentTeamForHud.usedEquipmentIds.includes(eqId);
-                      return `${m.card.icon}${m.card.name.slice(0, 4)}${
-                        used ? '(已用)' : ''
-                      }`;
-                    })
-                    .join(' · ')}{' '}
-                  ⓘ
-                </>
-              )}
-            </button>
-
-            <button
-              id="open-mission-intel-btn"
-              type="button"
-              className="tacop-mini-card-btn"
-              onClick={() => setShowMissionIntel(true)}
-            >
-              🃏{' '}
-              {gameState.mode === 'pvp' &&
-              !currentTeamForHud.tacOpRevealed &&
-              gameState.screen !== 'gameover'
-                ? '🔒暗牌'
-                : currentTeamForHud.tacOp.name.slice(0, 4)}{' '}
-              {currentTeamForHud.score.tacVp}/6
+              {showBattleMenu ? '✕' : '☰'}
             </button>
           </div>
         </div>
       </header>
-
-      {/* FLOATING QUICK-CHAT SPEECH BUBBLE */}
-      {gameState.chatBubble && (
-        <div
-          className={`floating-chat-bubble ${
-            gameState.chatBubble.side === 'player' ? 'blue' : 'red'
-          }`}
-        >
-          <strong>💬 {gameState.chatBubble.speakerName}：</strong>
-          <span>「{gameState.chatBubble.text}」</span>
-        </div>
-      )}
 
       {/* ENDGAME PUZZLE GOAL & HINT BANNER */}
       {gameState.puzzleMeta && gameState.screen === 'battle' && (
         <div className="puzzle-goal-banner">
           <div className="pzb-main-row">
             <div className="pzb-goal-text">
-              <span className="pzb-badge">🧩 残局目标</span>
+              <span className="pzb-badge">🧩 残局</span>
               <strong>{gameState.puzzleMeta.goalDesc}</strong>
             </div>
             <div className="strat-btns-right">
@@ -3001,7 +2812,7 @@ export function App() {
                   setShowPuzzleHint((v) => !v);
                 }}
               >
-                💡 {showPuzzleHint ? '收起锦囊' : '破局锦囊'}
+                💡 {showPuzzleHint ? '收起' : '锦囊'}
               </button>
               <button
                 id="puzzle-retry-top-btn"
@@ -3027,7 +2838,7 @@ export function App() {
                   }
                 }}
               >
-                ↺ 重新摆盘
+                ↺ 重摆
               </button>
             </div>
           </div>
@@ -3041,7 +2852,7 @@ export function App() {
       {gameState.screen === 'gameover' && minimizeGameOverModal && (
         <div className="gameover-top-banner">
           <span>
-            🏁 <strong>本场对局已结束：</strong>
+            🏁 <strong>终局：</strong>
             {gameState.gameOverSummary}
           </span>
           <div className="strat-btns-right">
@@ -3050,33 +2861,30 @@ export function App() {
               className="ploy-cast-btn"
               onClick={() => setMinimizeGameOverModal(false)}
             >
-              📊 查看终局战报详情
+              📊 战报
             </button>
             <button
               type="button"
               className="cream-rivet-btn"
               onClick={() => setGameState(null)}
             >
-              🏛️ 返回对弈大厅
+              🏛️ 大厅
             </button>
           </div>
         </div>
       )}
 
-      {/* OPENING DEPLOYMENT PHASE CONTROL STRIP */}
+      {/* OPENING DEPLOYMENT PHASE CONTROL STRIP (Compact) */}
       {gameState.phase === 'deployment' && gameState.screen === 'battle' && (
         <div className="deployment-phase-bar">
           <div className="strat-info-left">
             <strong>
-              📍 开局部署与姿态声明（
+              📍 开局部署（
               {(gameState.deployingSide ?? 'player') === 'player'
-                ? '蓝方底线 4" 掩体部署区'
-                : '红方底线 4" 掩体部署区'}
+                ? '蓝方 4" 区'
+                : '红方 4" 区'}
               ）
             </strong>
-            <span className="strat-hint">
-              默认全员【▼隐蔽】贴掩体防首轮黑枪！点选特工后点击高亮区调整站位，或逐人声明开局【▼隐蔽 / ▲交战】姿态。
-            </span>
           </div>
 
           <div className="strat-btns-right">
@@ -3096,9 +2904,8 @@ export function App() {
                     : p
                 );
               }}
-              title="将全体本方特工设为▼隐蔽状态（贴掩体免疫敌军平地远程黑枪）"
             >
-              ▼ 全员隐蔽
+              ▼全隐蔽
             </button>
 
             <button
@@ -3117,9 +2924,8 @@ export function App() {
                     : p
                 );
               }}
-              title="将全体本方特工设为▲交战状态（开局即可使用全部枪械开火）"
             >
-              ▲ 全员交战
+              ▲全交战
             </button>
 
             <button
@@ -3135,7 +2941,7 @@ export function App() {
                 );
               }}
             >
-              🔄 切换阵型
+              🔄阵型
             </button>
 
             <button
@@ -3150,40 +2956,28 @@ export function App() {
               ✅{' '}
               {gameState.mode === 'pvp' &&
               (gameState.deployingSide ?? 'player') === 'player'
-                ? <>蓝方部署完毕<span className="deploy-next-phase"> → 轮到红方</span></>
-                : <>确认部署<span className="deploy-next-phase"> · 投先攻骰开战 ▸</span></>}
+                ? '蓝方完毕 → 红方'
+                : '确认开战 ▸'}
             </button>
           </div>
         </div>
       )}
 
-      {/* STRATEGY PHASE ACTION STRIP (TP 1..4) WITH INLINE MULTI-PLOY QUICK TOGGLES */}
+      {/* STRATEGY PHASE ACTION STRIP (Compact TP 1..4) */}
       {gameState.phase === 'strategy' && gameState.screen === 'battle' && (
         <div className="strategy-phase-bar">
           <div className="strat-info-left">
             <strong>
-              🏴 第 {gameState.turningPoint} 轮【战略阶段】
+              🏴 R{gameState.turningPoint} 战略
               {gameState.strategyInfo.decided
-                ? ` · 先攻骰 蓝(${gameState.strategyInfo.playerRoll}) vs 红(${
-                    gameState.strategyInfo.enemyRoll
-                  }) → ${
-                    gameState.initiativeSide === 'player' ? '蓝方先手' : '红方先手'
-                  } · ⚡可用 ${currentTeamForHud.cp} CP（${
-                    currentTeamForHud.lastCpGainReason ||
-                    `本轮+${currentTeamForHud.lastCpGain ?? 1}CP`
-                  }）`
-                : ' · 等待投掷先攻骰领取本轮 CP 补给...'}
+                ? ` · ${
+                    gameState.initiativeSide === 'player' ? '蓝先手' : '红先手'
+                  } · ⚡${currentTeamForHud.cp}CP`
+                : ' · 投先攻骰...'}
             </strong>
-            <span className="strat-hint">
-              支持<strong>同回合多选叠加多个战略团策</strong>（再次点击可撤回返还 CP）
-              {currentTeamForHud.roster.id === 'sw_wolf_scouts'
-                ? ' · 狼群侦察兵可免费部署 6" 元素风暴！'
-                : ''}
-            </span>
           </div>
 
           <div className="strat-btns-right">
-            {/* Inline 1-Click Strategy Ploy Multi-Toggle Chips! */}
             {gameState.strategyInfo.decided &&
               currentTeamForHud.roster.ploys
                 .filter((p) => p.type === 'strategy')
@@ -3199,9 +2993,7 @@ export function App() {
                       title={`${sp.description}（点击开关切换）`}
                       onClick={() => handleActivatePloy(sp)}
                     >
-                      {isOn
-                        ? `✅ ${sp.name} (撤回)`
-                        : `+ ${sp.name} (${sp.cpCost}CP)`}
+                      {isOn ? `✅ ${sp.name}` : `+${sp.name}(${sp.cpCost})`}
                     </button>
                   );
                 })}
@@ -3228,17 +3020,9 @@ export function App() {
                   );
                 }}
               >
-                ❄️ {gameState.actionMode === 'strategy_place_storm' ? '点击地图放置风暴...' : '部署6"元素风暴'}
+                ❄️{gameState.actionMode === 'strategy_place_storm' ? '点图落风暴' : '风暴'}
               </button>
             )}
-
-            <button
-              type="button"
-              className="cream-rivet-btn"
-              onClick={() => setShowPloys(true)}
-            >
-              🏳️ 团策详情 ({currentTeamForHud.activePloys.length}已选)
-            </button>
 
             <button
               id="commit-strategy-btn"
@@ -3251,19 +3035,19 @@ export function App() {
                 );
               }}
             >
-              ⚔️ 开始交火阶段 ▸
+              ⚔️ 开火 ▸
             </button>
           </div>
         </div>
       )}
 
-      {/* COUNTERACT WINDOW BANNER */}
+      {/* COUNTERACT WINDOW BANNER (Compact 1-line) */}
       {gameState.phase === 'firefight' &&
         gameState.isCounteractWindow &&
         canControlActiveSide && (
           <div className="counteract-banner">
             <span>
-              ⚡ <strong>反制行动窗口 (Counteract)：</strong>敌方人数更多，你可任选一名可用特工免费执行 1AP 行动（移动限 2" / 射击 / 近战）！
+              ⚡ <strong>反制窗口：</strong>选 1 名特工免费 1AP 行动
             </span>
             <button
               id="pass-counteract-btn"
@@ -3273,15 +3057,10 @@ export function App() {
                 setGameState((p) => (p ? passCounteractWindow(p) : p))
               }
             >
-              ⏭️ 跳过反制
+              ⏭️ 跳过
             </button>
           </div>
         )}
-
-      {/* AI Action Notification Toast */}
-      {gameState.aiBanner && gameState.phase === 'firefight' && (
-        <div className="ai-action-toast">{gameState.aiBanner}</div>
-      )}
 
       </div>
 
@@ -3625,8 +3404,25 @@ export function App() {
           </div>
         </aside>
 
-        {/* CENTER BATTLEFIELD CANVAS */}
+        {/* CENTER BATTLEFIELD CANVAS + FLOATING TRANSIENT TOASTS (0px layout height) */}
         <main className="battle-center-stage">
+          {gameState.chatBubble && (
+            <div
+              className={`floating-chat-bubble ${
+                gameState.chatBubble.side === 'player' ? 'blue' : 'red'
+              }`}
+            >
+              <strong>💬 {gameState.chatBubble.speakerName}：</strong>
+              <span>「{gameState.chatBubble.text}」</span>
+            </div>
+          )}
+
+          {gameState.aiBanner &&
+            !gameState.chatBubble &&
+            gameState.phase === 'firefight' && (
+              <div className="ai-action-toast">{gameState.aiBanner}</div>
+            )}
+
           <BattlefieldCanvas
             state={gameState}
             canControlActiveSide={canControlActiveSide}
@@ -3898,58 +3694,6 @@ export function App() {
             </div>
           );
         })()}
-
-      {/* START-OF-ACTIVATION ORDER DECLARATION BAR (KT3E CONCEAL vs ENGAGE) */}
-      {activeOp &&
-        gameState.phase === 'firefight' &&
-        canChangeOrderNow &&
-        !activeOp.orderDeclaredThisActivation && (
-          <div id="activation-order-declare-bar" className="order-declare-bar">
-            <div className="order-declare-prompt">
-              <span className="order-declare-badge">🛡️ 激活姿态声明</span>
-              <span>
-                <strong>【{activeOp.template.shortName}】</strong>准备行动 —— 请声明本轮采取
-                <strong> ▼隐蔽 </strong>还是<strong> ▲交战 </strong>
-                （消耗行动点后本轮锁定）：
-              </span>
-            </div>
-
-            <div className="order-declare-btns">
-              <button
-                id="declare-conceal-btn"
-                type="button"
-                className={`declare-order-btn conceal ${
-                  activeOp.order === 'conceal' ? 'active' : ''
-                }`}
-                onClick={() => handleDeclareOrder(activeOp.uid, 'conceal')}
-              >
-                <span className="dob-main">
-                  {activeOp.order === 'conceal' ? '✓ ' : ''}▼ 隐蔽潜行 (Conceal)
-                </span>
-                <span className="dob-sub">
-                  贴掩体免疫平地远程射击
-                  {canConcealChargeNow ? ' · 可直接隐蔽冲锋！' : ''}
-                </span>
-              </button>
-
-              <button
-                id="declare-engage-btn"
-                type="button"
-                className={`declare-order-btn engage ${
-                  activeOp.order === 'engage' ? 'active' : ''
-                }`}
-                onClick={() => handleDeclareOrder(activeOp.uid, 'engage')}
-              >
-                <span className="dob-main">
-                  {activeOp.order === 'engage' ? '✓ ' : ''}▲ 交战状态 (Engage)
-                </span>
-                <span className="dob-sub">
-                  解锁全部远程枪械开火 & 常规冲锋肉搏
-                </span>
-              </button>
-            </div>
-          </div>
-        )}
 
       {/* 'ERE WE GO! FOLLOW-UP CHARGE BANNER (Official Nobz Mob Firefight Ploy) */}
       {activeOp &&
@@ -4282,7 +4026,7 @@ export function App() {
             }}
             title="展开或收起小队成员名单"
           >
-            👥 小队 {aliveMySquadCount}
+            👥{aliveMySquadCount}
           </button>
 
           {activeOp ? (
@@ -4312,37 +4056,20 @@ export function App() {
                     <span className="info-hint">ⓘ</span>
                   </div>
                   <div className="hud-unit-sub">
-                    移 {activeOp.template.move}" · 甲 {activeOp.template.save}+
-                    {gameState.phase === 'deployment'
-                      ? ` · 坐标(${activeOp.x.toFixed(1)}", ${activeOp.y.toFixed(1)}")`
-                      : ''}
+                    移{activeOp.template.move}" · 甲{activeOp.template.save}+
                   </div>
                 </div>
               </button>
 
               <div className="hud-hp-ap-block">
                 <div className="hud-hp-pill">
-                  HP {activeOp.hp}/{activeOp.maxHp}
+                  ❤️{activeOp.hp}/{activeOp.maxHp}
                   {(activeOp.riledTokens ?? 0) > 0 && (
-                    <span
-                      style={{
-                        marginLeft: 6,
-                        padding: '1px 5px',
-                        borderRadius: 4,
-                        background: '#991b1b',
-                        border: '1px solid #f59e0b',
-                        color: '#fde68a',
-                        fontSize: 11,
-                      }}
-                    >
-                      😡激怒
-                    </span>
+                    <span className="hud-riled-tag">😡</span>
                   )}
                 </div>
                 <div className="hud-ap-row">
-                  <span>
-                    行动点 {activeOp.ap}/{activeOp.maxAp}
-                  </span>
+                  <span className="hud-ap-num">⚡{activeOp.ap}/{activeOp.maxAp}</span>
                   <span className="hud-ap-dots">
                     {Array.from({ length: activeOp.maxAp }).map((_, i) => (
                       <i
@@ -4354,40 +4081,93 @@ export function App() {
                 </div>
               </div>
 
-              <button
-                id="toggle-order-btn"
-                type="button"
-                className={`cream-rivet-btn order-switch-btn ${
-                  activeOp.order === 'engage' ? 'eng' : 'con'
-                }`}
-                disabled={
-                  gameState.phase === 'deployment'
-                    ? activeOp.side !== (gameState.deployingSide ?? 'player') ||
-                      !canControlActiveSide
-                    : !canChangeOrderNow
-                }
-                onClick={handleToggleOrder}
-                title={
-                  gameState.phase === 'deployment' || canChangeOrderNow
-                    ? '点击声明该特工处于【▼隐蔽】或【▲交战】状态'
-                    : '桌面规则：已消耗行动点，本轮激活内姿态已锁定'
-                }
-              >
+              <div className="hud-unit-right-actions">
                 {gameState.phase === 'firefight' &&
-                canActWithSelected &&
-                !canChangeOrderNow
-                  ? '🔒 '
-                  : ''}
-                {activeOp.order === 'engage' ? '▲ 交战' : '▼ 隐蔽'}
-              </button>
+                canChangeOrderNow &&
+                !activeOp.orderDeclaredThisActivation ? (
+                  <div
+                    id="activation-order-declare-bar"
+                    className="order-declare-bar inline-stance-pill"
+                    role="group"
+                    aria-label={`姿态声明：${activeOp.template.shortName}`}
+                  >
+                    <button
+                      id="declare-conceal-btn"
+                      type="button"
+                      className={`declare-order-btn conceal ${
+                        activeOp.order === 'conceal' ? 'active' : ''
+                      }`}
+                      onClick={() => handleDeclareOrder(activeOp.uid, 'conceal')}
+                      title={`贴掩体免疫平地远程射击${
+                        canConcealChargeNow ? ' · 可隐蔽冲锋' : ''
+                      }`}
+                    >
+                      <span className="dob-main">▼隐蔽</span>
+                    </button>
+
+                    <button
+                      id="declare-engage-btn"
+                      type="button"
+                      className={`declare-order-btn engage ${
+                        activeOp.order === 'engage' ? 'active' : ''
+                      }`}
+                      onClick={() => handleDeclareOrder(activeOp.uid, 'engage')}
+                      title="解锁全部远程枪械开火与常规冲锋肉搏"
+                    >
+                      <span className="dob-main">▲交战</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    id="toggle-order-btn"
+                    type="button"
+                    className={`cream-rivet-btn order-switch-btn ${
+                      activeOp.order === 'engage' ? 'eng' : 'con'
+                    }`}
+                    disabled={
+                      gameState.phase === 'deployment'
+                        ? activeOp.side !== (gameState.deployingSide ?? 'player') ||
+                          !canControlActiveSide
+                        : !canChangeOrderNow
+                    }
+                    onClick={handleToggleOrder}
+                    title={
+                      gameState.phase === 'deployment' || canChangeOrderNow
+                        ? '点击声明该特工处于【▼隐蔽】或【▲交战】状态'
+                        : '桌面规则：已消耗行动点，本轮激活内姿态已锁定'
+                    }
+                  >
+                    {gameState.phase === 'firefight' &&
+                    canActWithSelected &&
+                    !canChangeOrderNow
+                      ? '🔒'
+                      : ''}
+                    {activeOp.order === 'engage' ? '▲交战' : '▼隐蔽'}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className={`cream-rivet-btn unit-ploy-shortcut-btn ${
+                    currentTeamForHud.activePloys.length > 0 ? 'has-ploys' : ''
+                  }`}
+                  onClick={() => {
+                    sfx.playClick();
+                    setShowPloys(true);
+                  }}
+                  title="快速打开阵营团策手牌"
+                >
+                  🏳️团策
+                </button>
+              </div>
             </>
           ) : (
             <div className="no-unit-prompt">
               {gameState.phase === 'deployment'
-                ? '请点击本方特工并在底线 4" 部署区内摆放位置'
+                ? '点击本方特工在 4" 区摆位'
                 : gameState.phase === 'strategy'
-                ? '请点击上方【⚔️ 开始交火阶段】展开行动'
-                : '请点击战场上未激活的我方特工'}
+                ? '点击上方【⚔️ 开火】进入交火'
+                : '点击未激活的我方特工'}
             </div>
           )}
         </div>
@@ -4728,7 +4508,7 @@ export function App() {
             }}
           >
             <span className="cmd-icon">⚙️</span>
-            <span className="cmd-title">交互</span>
+            <span className="cmd-title">技能</span>
             <span className="cmd-sub">
               {(() => {
                 if (!activeOp) return '专长 · 装备 · 夺点';
@@ -4800,13 +4580,367 @@ export function App() {
           >
             <span className="cmd-icon">✔</span>
             <span className="cmd-title">
-              {gameState.isCounteractWindow ? '结束反制' : '结束行动'}
+              {gameState.isCounteractWindow ? '完反制' : '结束'}
             </span>
             <span className="cmd-sub">轮换下一特工</span>
           </button>
         </div>
       </footer>
       </div>
+
+      {/* SLEEK 1-TAP TACTICAL MENU SHEET (Holds secondary bars cleanly off the battlefield!) */}
+      {showBattleMenu && (
+        <div
+          className="battle-menu-backdrop"
+          onClick={() => {
+            setShowBattleMenu(false);
+            setShowQuickChat(false);
+          }}
+        >
+          <div
+            className="battle-menu-sheet"
+            role="dialog"
+            aria-label="战术菜单"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bms-header">
+              <div className="bms-title-wrap">
+                <div className="bms-title">
+                  {gameState.puzzleMeta
+                    ? `🧩 ${gameState.puzzleMeta.title}`
+                    : `🦅 ${gameState.killzone.name}`}
+                  {gameState.roomCode ? ` · [${gameState.roomCode}]` : ''}
+                </div>
+                <div className="bms-sub">
+                  {gameState.critOp.name} · 蓝 {gameState.player.roster.name.split(' · ')[0]} vs 红{' '}
+                  {gameState.enemy.roster.name.split(' · ')[0]}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="bms-close-btn"
+                onClick={() => {
+                  setShowBattleMenu(false);
+                  setShowQuickChat(false);
+                }}
+                aria-label="关闭战术菜单"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Dual UI Style Switcher inside Battle */}
+            <div className="bms-section">
+              <div className="bms-section-label">🎨 界面风格实时切换</div>
+              <div className="bms-theme-segmented">
+                <button
+                  type="button"
+                  className={`bms-theme-opt ${uiTheme === 'arcade' ? 'active' : ''}`}
+                  onClick={() => handleSelectUiTheme('arcade')}
+                >
+                  ☀️ 方案A · 明快手游
+                </button>
+                <button
+                  type="button"
+                  className={`bms-theme-opt ${uiTheme === 'glass' ? 'active' : ''}`}
+                  onClick={() => handleSelectUiTheme('glass')}
+                >
+                  🌙 方案B · 极简悬浮
+                </button>
+              </div>
+            </div>
+
+            {/* Live Winrate Meter */}
+            <div className="bms-section">
+              <div className="winrate-meter-wrap">
+                <div className="winrate-labels">
+                  <span className="wr-blue">🔵 {matchAdv.playerWinPct}%</span>
+                  <span className="wr-mid">⚖️ {matchAdv.statusLabel}</span>
+                  <span className="wr-red">{100 - matchAdv.playerWinPct}% 🔴</span>
+                </div>
+                <div className="winrate-bar-track">
+                  <div
+                    className="winrate-bar-blue"
+                    style={{ width: `${matchAdv.playerWinPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Active Stacked Ploys */}
+            {(gameState.player.activePloys.length > 0 ||
+              gameState.enemy.activePloys.length > 0) && (
+              <div className="bms-section">
+                <div className="active-ploys-combo-strip">
+                  {gameState.player.activePloys.length > 0 && (
+                    <div className="ap-side-group blue">
+                      <span className="ap-side-lbl">🔵 蓝方团策：</span>
+                      {gameState.player.activePloys.map((pid) => {
+                        const pc = gameState.player.roster.ploys.find((x) => x.id === pid);
+                        return (
+                          <span key={pid} className="ap-ploy-tag blue">
+                            {pc ? pc.name : pid}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {gameState.enemy.activePloys.length > 0 && (
+                    <div className="ap-side-group red">
+                      <span className="ap-side-lbl">🔴 红方团策：</span>
+                      {gameState.enemy.activePloys.map((pid) => {
+                        const pc = gameState.enemy.roster.ploys.find((x) => x.id === pid);
+                        return (
+                          <span key={pid} className="ap-ploy-tag red">
+                            {pc ? pc.name : pid}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Quick Tactical Actions Grid */}
+            <div className="bms-actions-grid">
+              <button
+                type="button"
+                className="bms-action-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setShowPloys(true);
+                }}
+              >
+                🏳️ 团策手牌 (⚡{currentTeamForHud.cp}CP)
+              </button>
+
+              <button
+                id="open-wargear-guide-btn"
+                type="button"
+                className="bms-action-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setShowWargearGuide(true);
+                }}
+              >
+                🎒 小队装备 ({currentTeamForHud.equipment.length})
+              </button>
+
+              <button
+                id="open-mission-intel-btn"
+                type="button"
+                className="bms-action-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setShowMissionIntel(true);
+                }}
+              >
+                🃏 任务与暗牌 ({currentTeamForHud.score.tacVp}/6)
+              </button>
+
+              <button
+                id="chess-chat-btn"
+                type="button"
+                className={`bms-action-btn ${showQuickChat ? 'active' : ''}`}
+                disabled={gameState.screen !== 'battle'}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowQuickChat((v) => !v);
+                }}
+              >
+                💬 快捷喊话
+              </button>
+
+              {gameState.mode === 'pve' && (
+                <button
+                  id="open-llm-config-btn"
+                  type="button"
+                  className={`bms-action-btn ${llmConfig.enabled ? 'active' : ''}`}
+                  onClick={() => {
+                    sfx.playClick();
+                    setShowBattleMenu(false);
+                    setShowLlmConfig(true);
+                  }}
+                >
+                  {llmConfig.enabled ? '🤖 AI模型:开' : '🤖 AI 模型'}
+                </button>
+              )}
+
+              <button
+                id="open-codex-battle-btn"
+                type="button"
+                className="bms-action-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setShowCodex(true);
+                }}
+              >
+                📖 桌面对照
+              </button>
+
+              <button
+                id="toggle-guided-tutorial-btn"
+                type="button"
+                className={`bms-action-btn ${
+                  gameState.tutorial?.active ? 'active' : ''
+                }`}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setGameState((p) => {
+                    if (!p) return p;
+                    const turnOn = !p.tutorial?.active;
+                    if (turnOn) {
+                      platformStorage.removeItem('kt_tutorial_dismissed');
+                    } else {
+                      platformStorage.setItem('kt_tutorial_dismissed', '1');
+                    }
+                    return {
+                      ...p,
+                      tutorial: turnOn
+                        ? {
+                            active: true,
+                            step: 1,
+                            completedSteps:
+                              p.tutorial && p.tutorial.completedSteps.length < 3
+                                ? p.tutorial.completedSteps
+                                : [],
+                          }
+                        : {
+                            active: false,
+                            step: p.tutorial?.step ?? 4,
+                            completedSteps: p.tutorial?.completedSteps ?? [],
+                          },
+                    };
+                  });
+                }}
+              >
+                🎓 教学引导{gameState.tutorial?.active ? ':开' : ''}
+              </button>
+
+              <button
+                type="button"
+                className="bms-action-btn"
+                onClick={() => {
+                  sfx.muted = !soundMuted;
+                  setSoundMuted(sfx.muted);
+                }}
+              >
+                {soundMuted ? '🔇 音效:关' : '🔊 音效:开'}
+              </button>
+
+              <button
+                id="toggle-left-roster-btn"
+                type="button"
+                className={`bms-action-btn desktop-only-item ${
+                  showLeftRoster ? 'active' : ''
+                }`}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setShowLeftRoster((v) => !v);
+                }}
+              >
+                👥 左侧小队栏
+              </button>
+
+              <button
+                id="toggle-right-intel-btn"
+                type="button"
+                className={`bms-action-btn desktop-only-item ${
+                  showRightIntel ? 'active' : ''
+                }`}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setShowRightIntel((v) => !v);
+                }}
+              >
+                📜 右侧战报栏
+              </button>
+            </div>
+
+            {/* Inline Quick-Chat Phrase Picker when 💬 快捷喊话 is toggled */}
+            {showQuickChat && (
+              <div className="bms-chat-grid">
+                {QUICK_CHAT_PHRASES.map((ph, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className="qc-phrase-btn"
+                    onClick={() => handleSendQuickChat(ph)}
+                  >
+                    {ph}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Match Control Footer: Draw / Resign / Back to Hub */}
+            <div className="bms-footer-row">
+              {!gameState.puzzleMeta && (
+                <button
+                  id="chess-draw-btn"
+                  type="button"
+                  className="bms-footer-btn"
+                  disabled={gameState.screen !== 'battle'}
+                  onClick={() => {
+                    sfx.playClick();
+                    setShowBattleMenu(false);
+                    setGameState((p) =>
+                      p ? resignOrDrawMatch(p, 'agreed_draw') : p
+                    );
+                  }}
+                >
+                  🤝 议和
+                </button>
+              )}
+
+              <button
+                id="chess-resign-btn"
+                type="button"
+                className="bms-footer-btn danger"
+                disabled={gameState.screen !== 'battle'}
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setGameState((p) => {
+                    if (!p) return p;
+                    if (p.puzzleMeta || p.bootcampStageId) {
+                      return finalizeBattle(p, 'puzzle_failed');
+                    }
+                    const resignOutcome =
+                      p.mode === 'pvp' && p.activeTurnSide === 'enemy'
+                        ? 'resign_enemy'
+                        : 'resign_player';
+                    return resignOrDrawMatch(p, resignOutcome);
+                  });
+                }}
+              >
+                🏳️ 认输
+              </button>
+
+              <button
+                type="button"
+                className="bms-footer-btn"
+                onClick={() => {
+                  sfx.playClick();
+                  setShowBattleMenu(false);
+                  setShowLeftRoster(false);
+                  setGameState(null);
+                }}
+              >
+                🏛️ 返回大厅
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODALS */}
       {gameState.phase === 'strategy' &&
