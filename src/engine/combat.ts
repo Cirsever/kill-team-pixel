@@ -310,6 +310,27 @@ export function rollWeaponAttackPool(
     }
   }
 
+  const isRangedObscured = weapon.type === 'ranged' && Boolean(targeting?.obscured);
+
+  if (isRangedObscured) {
+    // KT3E Obscured: attacker cannot retain critical successes (all Crits become Normal) and discards 1 success.
+    // Because no Critical successes can be retained, Severe / Rending / Punishing cannot trigger!
+    for (const d of dice) {
+      if (d.status === 'crit') d.status = 'normal';
+    }
+    const firstNormal = dice.find((d) => d.status === 'normal');
+    if (firstNormal) {
+      firstNormal.status = 'discarded';
+    }
+    return {
+      dice,
+      notes,
+      accurateRetainedCount: exp.accurateCount,
+      rerolledAttackCount: dice.filter((d) => d.rerolled).length,
+      punishingRetainedCount: 0,
+    };
+  }
+
   const defenderArmouredUp = defender.template.passives.some(
     (p) => p.id === 'nob_armoured_up'
   );
@@ -383,16 +404,6 @@ export function rollWeaponAttackPool(
       failDie.status = 'normal';
       punishingRetainedCount = 1;
       notes.push('💢「惩罚 Punishing」触发：存在暴击，将 1 颗未命中骰保留为普通命中！');
-    }
-  }
-
-  if (weapon.type === 'ranged' && targeting?.obscured) {
-    for (const d of dice) {
-      if (d.status === 'crit') d.status = 'normal';
-    }
-    const firstNormal = dice.find((d) => d.status === 'normal');
-    if (firstNormal) {
-      firstNormal.status = 'discarded';
     }
   }
 
@@ -969,14 +980,21 @@ export function applyLuckyGrotToShooting(
   donorDieId?: string,
   targetDieId?: string
 ): ShootingResolutionState {
-  if (!isNobzGrot(actingOp)) return seq;
+  if (!isNobzGrot(actingOp) || actingOp.hp <= 0 || actingOp.inReserve) return seq;
+  const expectedUid = forSide === 'attacker' ? seq.attackerId : seq.defenderId;
+  if (actingOp.uid !== expectedUid) return seq;
 
   const allPool = [...seq.attackDice, ...seq.defenseDice].filter(
     (d) => d.status !== 'discarded'
   );
   if (allPool.length === 0) return seq;
 
-  if (forSide === 'attacker' && !seq.luckyGrotUsedAtk) {
+  if (
+    forSide === 'attacker' &&
+    !seq.luckyGrotUsedAtk &&
+    !seq.attackerRerolled &&
+    seq.stage !== 'confirm_target'
+  ) {
     const nextAtk = seq.attackDice.map((d) => ({ ...d }));
     const target =
       (targetDieId ? nextAtk.find((d) => d.id === targetDieId) : undefined) ??
@@ -989,12 +1007,14 @@ export function applyLuckyGrotToShooting(
 
     if (target && donor) {
       target.value = donor.value;
-      target.status =
+      const rawStatus: RolledDie['status'] =
         donor.value >= seq.expectedCrit
           ? 'crit'
           : donor.value >= seq.expectedHit
           ? 'normal'
           : 'fail';
+      target.status =
+        seq.targeting.obscured && rawStatus === 'crit' ? 'normal' : rawStatus;
     }
     for (const d of nextAtk) {
       if (d.status === 'fail') d.status = 'discarded';
@@ -1018,7 +1038,12 @@ export function applyLuckyGrotToShooting(
       : updated;
   }
 
-  if (forSide === 'defender' && !seq.luckyGrotUsedDef && seq.stage === 'settled') {
+  if (
+    forSide === 'defender' &&
+    !seq.luckyGrotUsedDef &&
+    !seq.defenderRerolled &&
+    seq.stage === 'settled'
+  ) {
     const nextDef = seq.defenseDice.map((d) => ({ ...d }));
     const target =
       (targetDieId
@@ -1431,6 +1456,21 @@ export function resolveMeleeStep(
   const idx = myPool.findIndex((d) => d.id === dieId);
   if (idx === -1) return duel;
 
+  const oppWeapon = isAtk ? duel.defenderWeapon : duel.attackerWeapon;
+  if (
+    choice === 'parry' &&
+    oppWeapon.rules.includes('brutal') &&
+    myPool[idx].status !== 'crit'
+  ) {
+    return {
+      ...duel,
+      log: [
+        ...duel.log,
+        `💥【${oppOp.template.shortName}】武器含「残暴 Brutal」：仅允许使用暴击骰格挡，普通骰无法格挡！`,
+      ],
+    };
+  }
+
   const chosenDie = myPool.splice(idx, 1)[0];
   let newAtkHp = duel.attackerHp;
   let newDefHp = duel.defenderHp;
@@ -1586,14 +1626,8 @@ export function resolveMeleeStep(
 
     newLog.push(strikeMsg);
   } else {
-    const oppWeapon = isAtk ? duel.defenderWeapon : duel.attackerWeapon;
-    const oppHasBrutal = oppWeapon.rules.includes('brutal');
     const hasStormShield = myOp.template.passives.some((p) => p.id === 'storm_shield');
-    if (oppHasBrutal && chosenDie.status !== 'crit') {
-      newLog.push(
-        `💥【${oppOp.template.shortName}】武器含「残暴 Brutal」：普通骰无法格挡，【${myOp.template.shortName}】该骰被强行震碎！`
-      );
-    } else if (chosenDie.status === 'crit') {
+    if (chosenDie.status === 'crit') {
       const oppCritIdx = oppPool.findIndex((d) => d.status === 'crit');
       if (oppCritIdx !== -1) {
         oppPool.splice(oppCritIdx, 1);
@@ -1693,7 +1727,10 @@ export function applyLuckyGrotToMelee(
   donorDieId?: string,
   targetDieId?: string
 ): MeleeDuelState {
-  if (!isNobzGrot(actingOp)) return duel;
+  if (!isNobzGrot(actingOp) || actingOp.hp <= 0 || actingOp.inReserve) return duel;
+  if (duel.finished || duel.stage === 'confirm_target') return duel;
+  const expectedUid = forSide === 'attacker' ? duel.attackerId : duel.defenderId;
+  if (actingOp.uid !== expectedUid) return duel;
   const allPool = [...duel.attackerRawRolls, ...duel.defenderRawRolls].filter(
     (d) => d.status !== 'discarded'
   );

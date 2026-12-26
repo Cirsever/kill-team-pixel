@@ -20,6 +20,7 @@ import type {
   TargetingPreview,
   TeamRuntimeState,
   TeamSide,
+  TurnActionKey,
   WeaponProfile,
 } from '../types/game';
 import { applySquadCustomizationsToRoster } from '../data/loadouts';
@@ -38,6 +39,7 @@ import {
   rollD6,
 } from './combat';
 import {
+  areOperativesOnSameFloor,
   computeFreeMovePreview,
   distPoints,
   edgeDistance,
@@ -45,11 +47,15 @@ import {
   getBaseRadiusInches,
   getEffectiveMoveStat,
   getEnemiesInControlRange,
+  getHeavyWeaponRuleType,
   getNearbyClosedOrOpenDoor,
   getObjectiveControlInfo,
   getOperativeFloor,
   getVantageBuildingAt,
+  isHeavyWeaponBlockedByMove,
+  isPointInStorm,
   isValidStandingSpot,
+  pointToRectDist,
 } from './geometry';
 
 let effectSeq = 1;
@@ -182,6 +188,8 @@ export function createInitialGameState(params: {
         hasDashedThisActivation: false,
         hasChargedThisTurn: false,
         hasShotHeavyThisActivation: false,
+        heavyShotRuleThisActivation: null,
+        actionsPerformedThisTurn: [],
         shootCountThisActivation: 0,
         fightCountThisActivation: 0,
         ironHaloUsed: false,
@@ -1014,7 +1022,7 @@ export function activateOrTogglePloy(
       ].slice(-40),
     };
     let finalState = afterBase;
-    if (defDmgTaken > 0 || duel.stunAppliedToDef) {
+    if (defDmgTaken > 0 || duel.stunAppliedToDef || duel.defenderSpentRiled) {
       finalState = applyDamageToOperative(
         finalState,
         enemyTarget.uid,
@@ -1024,7 +1032,7 @@ export function activateOrTogglePloy(
         { spentRiledInAction: duel.defenderSpentRiled }
       ).nextState;
     }
-    if (atkDmgTaken > 0 || duel.stunAppliedToAtk) {
+    if (atkDmgTaken > 0 || duel.stunAppliedToAtk || duel.attackerSpentRiled) {
       finalState = applyDamageToOperative(
         finalState,
         fighter.uid,
@@ -1033,6 +1041,15 @@ export function activateOrTogglePloy(
         Boolean(duel.stunAppliedToAtk),
         { spentRiledInAction: duel.attackerSpentRiled }
       ).nextState;
+    }
+    const alivePlayerAfterPloy = finalState.operatives.filter(
+      (o) => o.side === 'player' && o.hp > 0
+    ).length;
+    const aliveEnemyAfterPloy = finalState.operatives.filter(
+      (o) => o.side === 'enemy' && o.hp > 0
+    ).length;
+    if (alivePlayerAfterPloy === 0 || aliveEnemyAfterPloy === 0) {
+      return finalizeBattle(finalState);
     }
     return finalState;
   } else if (ploy.id === 'ploy_nobz_duff_up' && nextMeleeModal && !nextMeleeModal.finished) {
@@ -1161,7 +1178,8 @@ export function switchOperativeBuildingFloor(
 ): GameState {
   if (state.phase !== 'firefight') return state;
   const op = state.operatives.find((o) => o.uid === opUid);
-  if (!op || op.hp <= 0 || op.ap < 1) return state;
+  if (!op || op.hp <= 0 || op.inReserve || op.ap < 1) return state;
+  if (!canPerformActionInCounteract(op, 'move')) return state;
 
   const bld = getVantageBuildingAt(op.x, op.y, state.killzone);
   if (!bld) return state;
@@ -1193,7 +1211,9 @@ export function switchOperativeBuildingFloor(
             ...o,
             elevation: nextFloor,
             ap: o.ap - 1,
+            onGuard: false,
             orderDeclaredThisActivation: true,
+            actionsPerformedThisTurn: recordOperativeTurnAction(o, 'move'),
           }
         : o
     ),
@@ -1305,28 +1325,47 @@ export function commitStrategyPhaseToFirefight(state: GameState): GameState {
     }
   }
 
-  const firstSide = workingState.initiativeSide;
+  let readyState: GameState = {
+    ...workingState,
+    enemy,
+    zoneTokens,
+    battleLog: logs.slice(-40),
+  };
+
+  const firstSide = readyState.initiativeSide;
+  const firstOnBoard = readyState.operatives.find(
+    (o) => o.side === firstSide && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
+  );
+  if (!firstOnBoard) {
+    const firstTeam = firstSide === 'player' ? readyState.player : readyState.enemy;
+    const firstReserve = readyState.operatives.find(
+      (o) => o.side === firstSide && o.hp > 0 && o.inReserve
+    );
+    if (firstReserve && (firstTeam.materialisedThisTurn ?? 0) < 2) {
+      readyState = materialiseReserveOperative(readyState, firstReserve.uid);
+    }
+  }
+
   const firstCandidate =
-    workingState.operatives.find(
-      (o) => o.side === firstSide && o.hp > 0 && !o.activatedThisTurn
+    readyState.operatives.find(
+      (o) => o.side === firstSide && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
     )?.uid ?? null;
 
-  logs.push(
-    `⚔️ 第 ${workingState.turningPoint} 轮【交火阶段】开始！由${
+  const finalLogs = [
+    ...readyState.battleLog,
+    `⚔️ 第 ${readyState.turningPoint} 轮【交火阶段】开始！由${
       firstSide === 'player' ? '我方' : '敌方'
-    }率先激活一名特工。`
-  );
+    }率先激活一名特工。`,
+  ];
 
   return {
-    ...workingState,
+    ...readyState,
     phase: 'firefight',
     activeTurnSide: firstSide,
     selectedOperativeId: firstCandidate,
     actionMode: 'idle',
-    enemy,
-    zoneTokens,
-    battleLog: logs.slice(-40),
-    stateVersion: workingState.stateVersion + 1,
+    battleLog: finalLogs.slice(-40),
+    stateVersion: readyState.stateVersion + 1,
   };
 }
 
@@ -1522,22 +1561,247 @@ export function materialiseReserveOperative(
   };
 }
 
+export function recordOperativeTurnAction(
+  op: OperativeInstance,
+  action: TurnActionKey
+): TurnActionKey[] {
+  const existing = op.actionsPerformedThisTurn ?? [];
+  return existing.includes(action) ? existing : [...existing, action];
+}
+
+export function canPerformActionInCounteract(
+  op: OperativeInstance,
+  action: TurnActionKey
+): boolean {
+  if (!op.isCounteracting) return true;
+  return !(op.actionsPerformedThisTurn ?? []).includes(action);
+}
+
+export function canOperativeIgnoreHeavyMoveLimit(
+  op: OperativeInstance,
+  team: TeamRuntimeState
+): boolean {
+  return (
+    team.activePloys.includes('ploy_montka') ||
+    team.activePloys.includes('ploy_tau_montka') ||
+    team.activePloys.includes('lotd_burning_vanguard') ||
+    op.template.passives.some((p) => p.id === 'lotd_burning_vanguard')
+  );
+}
+
+export function collectBlastOrTorrentSecondaryTargets(
+  state: GameState,
+  attacker: OperativeInstance,
+  primaryTarget: OperativeInstance,
+  weapon: WeaponProfile,
+  options?: { ignoreHeavyMoveLimit?: boolean }
+): Array<{
+  target: OperativeInstance;
+  preview: TargetingPreview;
+  kind: 'blast_2' | 'torrent_2';
+}> {
+  const isBlast = weapon.rules.includes('blast_2');
+  const isTorrent = !isBlast && weapon.rules.includes('torrent_2');
+  if (!isBlast && !isTorrent) return [];
+
+  const kind: 'blast_2' | 'torrent_2' = isBlast ? 'blast_2' : 'torrent_2';
+  const atkTeam = attacker.side === 'player' ? state.player : state.enemy;
+  const ignoreHeavy =
+    options?.ignoreHeavyMoveLimit ?? canOperativeIgnoreHeavyMoveLimit(attacker, atkTeam);
+
+  const candidates = state.operatives.filter(
+    (o) =>
+      o.hp > 0 &&
+      !o.inReserve &&
+      o.side === primaryTarget.side &&
+      o.uid !== primaryTarget.uid &&
+      areOperativesOnSameFloor(primaryTarget, o) &&
+      edgeDistance(primaryTarget, o) <= 2.05
+  );
+
+  const resolved: Array<{
+    target: OperativeInstance;
+    preview: TargetingPreview;
+    kind: 'blast_2' | 'torrent_2';
+  }> = [];
+
+  for (const candidate of candidates) {
+    const preview = evaluateShootingTarget(
+      attacker,
+      candidate,
+      weapon,
+      state.killzone,
+      state.operatives,
+      state.zoneTokens,
+      isBlast
+        ? {
+            ignoreConcealCoverRestriction: true,
+            ignoreHeavyMoveLimit: true,
+            ignoreCounteractRepeatLock: true,
+            blastOrigin: { x: primaryTarget.x, y: primaryTarget.y },
+          }
+        : {
+            ignoreHeavyMoveLimit: ignoreHeavy,
+            ignoreCounteractRepeatLock: true,
+          }
+    );
+    if (preview.valid) {
+      resolved.push({ target: candidate, preview, kind });
+    }
+  }
+  return resolved;
+}
+
+export function resolveBlastOrTorrentSecondariesImmediate(
+  state: GameState,
+  attackerUid: string,
+  primaryTargetUid: string,
+  weapon: WeaponProfile,
+  options?: { ignoreHeavyMoveLimit?: boolean }
+): GameState {
+  if (state.screen === 'gameover' || state.phase === 'battle_end') return state;
+  const attacker = state.operatives.find((o) => o.uid === attackerUid);
+  const primaryTarget = state.operatives.find((o) => o.uid === primaryTargetUid);
+  if (!attacker || !primaryTarget) return state;
+
+  const secondaries = collectBlastOrTorrentSecondaryTargets(
+    state,
+    attacker,
+    primaryTarget,
+    weapon,
+    options
+  );
+  if (secondaries.length === 0) return state;
+
+  let curState = state;
+  for (const sec of secondaries) {
+    const liveAttacker = curState.operatives.find((o) => o.uid === attackerUid);
+    const liveTarget = curState.operatives.find((o) => o.uid === sec.target.uid);
+    if (!liveAttacker || !liveTarget || liveTarget.hp <= 0 || liveTarget.inReserve) continue;
+
+    const atkTeam = liveAttacker.side === 'player' ? curState.player : curState.enemy;
+    const defTeam = liveTarget.side === 'player' ? curState.player : curState.enemy;
+    const seq = createShootingSequence(
+      liveAttacker,
+      liveTarget,
+      weapon,
+      sec.preview,
+      atkTeam,
+      defTeam,
+      curState.operatives,
+      curState.zoneTokens
+    );
+    const mit = applyPostDefenseMitigation(seq.totalDamage, liveTarget, defTeam);
+    const stunHit = weapon.rules.includes('stun') && seq.finalCritHits > 0;
+    if (seq.ironHaloSaved > 0) {
+      curState = {
+        ...curState,
+        operatives: curState.operatives.map((o) =>
+          o.uid === liveTarget.uid ? { ...o, ironHaloUsed: true } : o
+        ),
+      };
+    }
+    curState = applyDamageToOperative(
+      curState,
+      liveTarget.uid,
+      mit.finalDmg,
+      liveAttacker.uid,
+      stunHit,
+      {
+        isCritOrDevastatingOnly: (seq.riledEligibleNormalDamage ?? 0) === 0,
+        allowAutoRiledIgnore:
+          (seq.riledEligibleNormalDamage ?? 0) > 0 && mit.finalDmg >= 4,
+      }
+    ).nextState;
+
+    const label = sec.kind === 'blast_2' ? '💥「爆破 2"」' : '🔥「洪流 2"」';
+    curState = {
+      ...curState,
+      battleLog: [
+        ...curState.battleLog,
+        `${label}独立投骰结算波及【${liveTarget.template.shortName}】(-${mit.finalDmg} HP)！`,
+      ].slice(-40),
+    };
+  }
+
+  const alivePlayer = curState.operatives.filter((o) => o.side === 'player' && o.hp > 0).length;
+  const aliveEnemy = curState.operatives.filter((o) => o.side === 'enemy' && o.hp > 0).length;
+  if (alivePlayer === 0 || aliveEnemy === 0) {
+    return finalizeBattle(curState);
+  }
+  return curState;
+}
+
+export function enterGuardOverwatch(
+  state: GameState,
+  actorUid: string
+): GameState {
+  if (state.phase !== 'firefight') return state;
+  const actor = state.operatives.find((o) => o.uid === actorUid);
+  if (!actor || actor.hp <= 0 || actor.inReserve || actor.ap < 1 || actor.onGuard || actor.isCounteracting) {
+    return state;
+  }
+  if (!canPerformActionInCounteract(actor, 'guard')) return state;
+  if (getEnemiesInControlRange(actor, state.operatives).length > 0) return state;
+  if (actor.order === 'conceal' && actor.ap < actor.maxAp) return state;
+
+  const team = actor.side === 'player' ? state.player : state.enemy;
+  const ignoreHeavy = canOperativeIgnoreHeavyMoveLimit(actor, team);
+  const hasUsableRanged = actor.template.weapons.some(
+    (w) => w.type === 'ranged' && !isHeavyWeaponBlockedByMove(actor, w, ignoreHeavy).blocked
+  );
+  if (!hasUsableRanged) return state;
+
+  return {
+    ...state,
+    stateVersion: state.stateVersion + 1,
+    operatives: state.operatives.map((o) =>
+      o.uid === actor.uid
+        ? {
+            ...o,
+            ap: o.ap - 1,
+            order: 'engage',
+            orderDeclaredThisActivation: true,
+            onGuard: true,
+            actionsPerformedThisTurn: recordOperativeTurnAction(o, 'guard'),
+          }
+        : o
+    ),
+    battleLog: [
+      ...state.battleLog,
+      `👁️【${actor.template.shortName}】进入【警戒架枪 Guard】状态，随时反应射击暴露移动的敌军！`,
+    ].slice(-40),
+  };
+}
+
 export function getEligibleCounteractOperatives(
   state: GameState,
   side: TeamSide
 ): OperativeInstance[] {
   const team = side === 'player' ? state.player : state.enemy;
   const isWolfScouts = team.roster.id === 'sw_wolf_scouts';
-  const isLotdLv2Plus = team.roster.id === 'lotd_spectral' && state.turningPoint >= 2;
-  return state.operatives.filter(
-    (o) =>
-      o.side === side &&
-      o.hp > 0 &&
-      !o.inReserve &&
-      o.activatedThisTurn &&
-      !o.counteractedThisTurn &&
-      (o.order === 'engage' || isWolfScouts || isLotdLv2Plus)
-  );
+  const isLotd = team.roster.id === 'lotd_spectral';
+  return state.operatives.filter((o) => {
+    if (
+      o.side !== side ||
+      o.hp <= 0 ||
+      o.inReserve ||
+      !o.activatedThisTurn ||
+      o.counteractedThisTurn
+    ) {
+      return false;
+    }
+    if (o.order === 'engage') return true;
+    // Wolf Scouts exception: Concealed operative inside friendly 6" Elemental Storm may Counteract
+    if (isWolfScouts && isPointInStorm(o.x, o.y, side, state.zoneTokens)) {
+      return true;
+    }
+    // Legion of the Damned exception: Spectral Flame (Pyromortis) Lv.2+ may Counteract on Conceal
+    if (isLotd && ((o.pyromortisBoost ?? state.turningPoint) >= 2 || state.turningPoint >= 2)) {
+      return true;
+    }
+    return false;
+  });
 }
 
 export function grantOrFlipNobzRiled(
@@ -1719,10 +1983,12 @@ export function applyDamageToOperative(
       ...op,
       hp: newHp,
       implanted: nextImplanted,
-      riledTokens: spentRiledHere ? 0 : gainRiled ? 1 : op.riledTokens,
-      aplModifier: nextAplMod,
-      ap: applyStun ? Math.max(0, op.ap + apDelta) : op.ap,
-      stunUntilNextActivation: applyStun ? true : op.stunUntilNextActivation,
+      riledTokens: killed ? 0 : spentRiledHere ? 0 : gainRiled ? 1 : op.riledTokens,
+      aplModifier: killed ? 0 : nextAplMod,
+      ap: killed ? 0 : applyStun ? Math.max(0, op.ap + apDelta) : op.ap,
+      isCounteracting: killed ? false : op.isCounteracting,
+      onGuard: killed ? false : applyStun ? false : op.onGuard,
+      stunUntilNextActivation: killed ? false : applyStun ? true : op.stunUntilNextActivation,
       hitFlashUntil: Date.now() + 450,
     };
   });
@@ -1903,15 +2169,11 @@ export function checkTriggersAfterMoveOrDoor(
       }
       if (getEnemiesInControlRange(watcher, curState.operatives).length > 0) return false;
       const wTeam = watcher.side === 'player' ? curState.player : curState.enemy;
-      const ignoreHeavy =
-        wTeam.activePloys.includes('ploy_montka') ||
-        wTeam.activePloys.includes('lotd_burning_vanguard');
+      const ignoreHeavy = canOperativeIgnoreHeavyMoveLimit(watcher, wTeam);
       const wep = watcher.template.weapons.find(
         (w) =>
           w.type === 'ranged' &&
-          (ignoreHeavy ||
-            !w.rules.includes('heavy_dash') ||
-            (!watcher.hasMovedThisActivation && !watcher.hasChargedThisTurn))
+          !isHeavyWeaponBlockedByMove(watcher, w, ignoreHeavy).blocked
       );
       if (!wep) return false;
       const tp = evaluateShootingTarget(
@@ -1921,22 +2183,18 @@ export function checkTriggersAfterMoveOrDoor(
         curState.killzone,
         curState.operatives,
         curState.zoneTokens,
-        { ignoreHeavyMoveLimit: ignoreHeavy }
+        { ignoreHeavyMoveLimit: ignoreHeavy, ignoreCounteractRepeatLock: true }
       );
       return tp.valid && tp.distanceInches <= 12.0;
     });
 
     if (guardWatcher) {
       const wTeam = guardWatcher.side === 'player' ? curState.player : curState.enemy;
-      const ignoreHeavy =
-        wTeam.activePloys.includes('ploy_montka') ||
-        wTeam.activePloys.includes('lotd_burning_vanguard');
+      const ignoreHeavy = canOperativeIgnoreHeavyMoveLimit(guardWatcher, wTeam);
       const wep = guardWatcher.template.weapons.find(
         (w) =>
           w.type === 'ranged' &&
-          (ignoreHeavy ||
-            !w.rules.includes('heavy_dash') ||
-            (!guardWatcher.hasMovedThisActivation && !guardWatcher.hasChargedThisTurn))
+          !isHeavyWeaponBlockedByMove(guardWatcher, w, ignoreHeavy).blocked
       )!;
       // Guard Overwatch fires at worsened +1 hit threshold
       const overwatchWep = { ...wep, hit: Math.min(6, wep.hit + 1) };
@@ -1947,7 +2205,7 @@ export function checkTriggersAfterMoveOrDoor(
         curState.killzone,
         curState.operatives,
         curState.zoneTokens,
-        { ignoreHeavyMoveLimit: ignoreHeavy }
+        { ignoreHeavyMoveLimit: ignoreHeavy, ignoreCounteractRepeatLock: true }
       );
       const atkTeam = guardWatcher.side === 'player' ? curState.player : curState.enemy;
       const defTeam = afterMineMover.side === 'player' ? curState.player : curState.enemy;
@@ -1996,6 +2254,17 @@ export function checkTriggersAfterMoveOrDoor(
     }
   }
 
+  const hadBothSides =
+    state.operatives.some((o) => o.side === 'player') &&
+    state.operatives.some((o) => o.side === 'enemy');
+  if (hadBothSides && curState.screen !== 'gameover') {
+    const alivePlayer = curState.operatives.filter((o) => o.side === 'player' && o.hp > 0).length;
+    const aliveEnemy = curState.operatives.filter((o) => o.side === 'enemy' && o.hp > 0).length;
+    if (alivePlayer === 0 || aliveEnemy === 0) {
+      return finalizeBattle(curState);
+    }
+  }
+
   return curState;
 }
 
@@ -2015,6 +2284,7 @@ export function advanceTurnAfterActivation(
           isCounteracting: false,
           ap: 0,
           hasShotHeavyThisActivation: false,
+          heavyShotRuleThisActivation: null,
           ...(finishedWasCounteract
             ? {}
             : { stunUntilNextActivation: false, aplModifier: 0 }),
@@ -2096,6 +2366,7 @@ export function advanceTurnAfterActivation(
             hasMovedThisActivation: false,
             hasDashedThisActivation: false,
             hasShotHeavyThisActivation: false,
+            heavyShotRuleThisActivation: null,
             shootCountThisActivation: 0,
             fightCountThisActivation: 0,
           }
@@ -2288,6 +2559,26 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
   const prevInit = state.initiativeSide;
 
   const resetOps = state.operatives.map((o) => {
+    if (o.hp <= 0) {
+      return {
+        ...o,
+        ap: 0,
+        aplModifier: 0,
+        stunUntilNextActivation: false,
+        hasShotHeavyThisActivation: false,
+        heavyShotRuleThisActivation: null,
+        actionsPerformedThisTurn: [],
+        orderDeclaredThisActivation: false,
+        activatedThisTurn: true,
+        counteractedThisTurn: true,
+        isCounteracting: false,
+        onGuard: false,
+        obscuredBuff: false,
+        omnispexScanned: false,
+        markerlights: 0,
+        usedOnceTurnActions: [],
+      };
+    }
     const isLotd = o.template.sprite.startsWith('lotd_');
     const graspBonus =
       isLotd && o.template.passives.some((p) => p.id === 'lotd_grasp') ? 1 : 0;
@@ -2302,6 +2593,8 @@ export function scoreEndOfTurningPointAndAdvance(state: GameState): GameState {
       aplModifier: keepAplMod,
       stunUntilNextActivation: o.stunUntilNextActivation,
       hasShotHeavyThisActivation: false,
+      heavyShotRuleThisActivation: null,
+      actionsPerformedThisTurn: [],
       pyromortisBoost: nextPyro,
       orderDeclaredThisActivation: false,
       activatedThisTurn: false,
@@ -2541,17 +2834,30 @@ export function finalizeBattle(
 
   const gameOverSummary = `${reasonCauseText} ${scoreVerdictText}`;
 
+  const winner: TeamSide | 'draw' =
+    reason === 'puzzle_solved' ||
+    reason === 'resign_enemy' ||
+    (Boolean(state.bootcampStageId) && reason === 'wipeout_enemy')
+      ? 'player'
+      : reason === 'puzzle_failed' ||
+        reason === 'resign_player' ||
+        (Boolean(state.bootcampStageId) && reason === 'wipeout_player')
+      ? 'enemy'
+      : reason === 'agreed_draw'
+      ? 'draw'
+      : pTotal > eTotal
+      ? 'player'
+      : pTotal < eTotal
+      ? 'enemy'
+      : 'draw';
+
   const verdictShort =
-    reason === 'puzzle_solved' || reason === 'resign_enemy'
+    winner === 'player'
       ? '🏆 蓝方获胜！'
-      : reason === 'puzzle_failed' || reason === 'resign_player'
+      : winner === 'enemy'
       ? '💀 红方获胜！'
       : reason === 'agreed_draw'
       ? '🤝 协议平局！'
-      : pTotal > eTotal
-      ? '🏆 蓝方获胜！'
-      : pTotal < eTotal
-      ? '💀 红方获胜！'
       : '⚖️ 浴血平局！';
 
   return {
@@ -2559,10 +2865,14 @@ export function finalizeBattle(
     screen: 'gameover',
     phase: 'battle_end',
     gameOverReason: reason,
+    winner,
     gameOverSummary,
     isCounteractWindow: false,
     shootingModal: null,
     meleeModal: null,
+    operatives: state.operatives.map((o) =>
+      o.isCounteracting || o.onGuard ? { ...o, isCounteracting: false, onGuard: false } : o
+    ),
     player: finalPlayer,
     enemy: finalEnemy,
     aiBanner: null,
@@ -2714,6 +3024,7 @@ export function resolvePostActionLifecycle(
       ...state,
       activeTurnSide: 'enemy',
       selectedOperativeId: resumeAiActorId,
+      stateVersion: state.stateVersion + 1,
     };
   }
 
@@ -2758,30 +3069,38 @@ export function executeSingleAiActivation(
     const playerOps = cur.operatives.filter(
       (o) => o.side === 'player' && o.hp > 0 && !o.inReserve
     );
-    const ignoreHeavyCounter =
-      cur.enemy.activePloys.includes('ploy_montka') ||
-      cur.enemy.activePloys.includes('lotd_burning_vanguard');
-    const wep = counterActor.template.weapons.find((w) => w.type === 'ranged');
-    if (wep && playerOps.length > 0) {
-      const canFireInCurrentOrder =
-        counterActor.order === 'engage' || wep.rules.includes('silent');
-      const validShot = canFireInCurrentOrder
-        ? playerOps
-            .map((t) => ({
-              t,
-              p: evaluateShootingTarget(
-                counterActor,
-                t,
-                wep,
-                cur.killzone,
-                cur.operatives,
-                cur.zoneTokens,
-                { ignoreHeavyMoveLimit: ignoreHeavyCounter }
-              ),
-            }))
-            .find((x) => x.p.valid)
-        : undefined;
+    const ignoreHeavyCounter = canOperativeIgnoreHeavyMoveLimit(counterActor, cur.enemy);
+    const rangedWeps = counterActor.template.weapons.filter((w) => w.type === 'ranged');
+    if (
+      rangedWeps.length > 0 &&
+      playerOps.length > 0 &&
+      canPerformActionInCounteract(counterActor, 'shoot')
+    ) {
+      let validShot: { t: OperativeInstance; w: WeaponProfile; p: TargetingPreview } | undefined;
+      for (const w of rangedWeps) {
+        const canFireInCurrentOrder =
+          counterActor.order === 'engage' || w.rules.includes('silent');
+        if (!canFireInCurrentOrder) continue;
+        for (const t of playerOps) {
+          const p = evaluateShootingTarget(
+            counterActor,
+            t,
+            w,
+            cur.killzone,
+            cur.operatives,
+            cur.zoneTokens,
+            { ignoreHeavyMoveLimit: ignoreHeavyCounter }
+          );
+          if (p.valid) {
+            validShot = { t, w, p };
+            break;
+          }
+        }
+        if (validShot) break;
+      }
       if (validShot) {
+        const wep = validShot.w;
+        const heavyRule = getHeavyWeaponRuleType(wep);
         if (interactiveCombat) {
           const prevSeq = createShootingPreview(
             counterActor,
@@ -2806,8 +3125,17 @@ export function executeSingleAiActivation(
           );
           return {
             ...cur,
+            stateVersion: cur.stateVersion + 1,
             operatives: cur.operatives.map((o) =>
-              o.uid === counterActor.uid ? { ...o, ap: 0 } : o
+              o.uid === counterActor.uid
+                ? {
+                    ...o,
+                    ap: 0,
+                    hasShotHeavyThisActivation: o.hasShotHeavyThisActivation || Boolean(heavyRule),
+                    heavyShotRuleThisActivation: heavyRule ?? o.heavyShotRuleThisActivation ?? null,
+                    actionsPerformedThisTurn: recordOperativeTurnAction(o, 'shoot'),
+                  }
+                : o
             ),
             shootingModal: rolledAtk,
             aiBanner: `⚡敌方【${counterActor.template.shortName}】反制射击【${validShot.t.template.shortName}】—— 请投掷我方护甲骰！`,
@@ -2824,7 +3152,33 @@ export function executeSingleAiActivation(
           cur.zoneTokens
         );
         const mit = applyPostDefenseMitigation(seq.totalDamage, validShot.t, cur.player);
+        cur = {
+          ...cur,
+          operatives: cur.operatives.map((o) =>
+            o.uid === counterActor.uid
+              ? {
+                  ...o,
+                  ap: 0,
+                  hasShotHeavyThisActivation: o.hasShotHeavyThisActivation || Boolean(heavyRule),
+                  heavyShotRuleThisActivation: heavyRule ?? o.heavyShotRuleThisActivation ?? null,
+                  actionsPerformedThisTurn: recordOperativeTurnAction(o, 'shoot'),
+                }
+              : o
+          ),
+        };
         cur = applyDamageToOperative(cur, validShot.t.uid, mit.finalDmg, counterActor.uid).nextState;
+        if (wep.rules.includes('blast_2') || wep.rules.includes('torrent_2')) {
+          cur = resolveBlastOrTorrentSecondariesImmediate(
+            cur,
+            counterActor.uid,
+            validShot.t.uid,
+            wep,
+            { ignoreHeavyMoveLimit: ignoreHeavyCounter }
+          );
+          if (cur.screen === 'gameover') {
+            return cur;
+          }
+        }
         const done = advanceTurnAfterActivation(cur, counterActor.uid, true);
         return {
           ...done,
@@ -2865,7 +3219,32 @@ export function executeSingleAiActivation(
     }
   }
   if (candidates.length === 0) {
-    return passCounteractWindow(aiState);
+    if (aiState.isCounteractWindow) {
+      return passCounteractWindow(aiState);
+    }
+    const alivePlayerTotal = aiState.operatives.filter(
+      (o) => o.side === 'player' && o.hp > 0
+    ).length;
+    const aliveEnemyTotal = aiState.operatives.filter(
+      (o) => o.side === 'enemy' && o.hp > 0
+    ).length;
+    if (alivePlayerTotal === 0 || aliveEnemyTotal === 0) {
+      return finalizeBattle(aiState);
+    }
+    const playerRemaining = aiState.operatives.filter(
+      (o) => o.side === 'player' && o.hp > 0 && !o.inReserve && !o.activatedThisTurn
+    );
+    if (playerRemaining.length > 0) {
+      return {
+        ...aiState,
+        activeTurnSide: 'player',
+        selectedOperativeId: playerRemaining[0].uid,
+        actionMode: 'idle',
+        aiBanner: null,
+        stateVersion: aiState.stateVersion + 1,
+      };
+    }
+    return scoreEndOfTurningPointAndAdvance(aiState);
   }
 
   const sorted = [...candidates].sort((a, b) => {
@@ -2966,9 +3345,7 @@ export function executeSingleAiActivation(
     );
     if (playerOps.length === 0) break;
 
-    const ignoreHeavy =
-      curState.enemy.activePloys.includes('ploy_montka') ||
-      curState.enemy.activePloys.includes('lotd_burning_vanguard');
+    const ignoreHeavy = canOperativeIgnoreHeavyMoveLimit(liveActor, curState.enemy);
     const ignoreInjured = curState.enemy.activePloys.includes(
       'ploy_and_they_shall_know'
     );
@@ -3014,12 +3391,14 @@ export function executeSingleAiActivation(
           );
           return {
             ...curState,
+            stateVersion: curState.stateVersion + 1,
             operatives: curState.operatives.map((o) =>
               o.uid === liveActor.uid
                 ? {
                     ...o,
                     ap: o.ap - 1,
                     fightCountThisActivation: o.fightCountThisActivation + 1,
+                    actionsPerformedThisTurn: recordOperativeTurnAction(o, 'fight'),
                   }
                 : o
             ),
@@ -3054,6 +3433,7 @@ export function executeSingleAiActivation(
                   ...o,
                   ap: o.ap - 1,
                   fightCountThisActivation: o.fightCountThisActivation + 1,
+                  actionsPerformedThisTurn: recordOperativeTurnAction(o, 'fight'),
                 }
               : o
           ),
@@ -3067,7 +3447,7 @@ export function executeSingleAiActivation(
             }),
           ],
         };
-        if (defDmg > 0 || duel.stunAppliedToDef) {
+        if (defDmg > 0 || duel.stunAppliedToDef || duel.defenderSpentRiled) {
           curState = applyDamageToOperative(
             curState,
             target.uid,
@@ -3077,7 +3457,7 @@ export function executeSingleAiActivation(
             { spentRiledInAction: duel.defenderSpentRiled }
           ).nextState;
         }
-        if (atkDmg > 0 || duel.stunAppliedToAtk) {
+        if (atkDmg > 0 || duel.stunAppliedToAtk || duel.attackerSpentRiled) {
           curState = applyDamageToOperative(
             curState,
             liveActor.uid,
@@ -3120,6 +3500,21 @@ export function executeSingleAiActivation(
         curState.critOp.id === 'extraction' &&
         obj.id === 'B' &&
         !obj.transmittedThisTurnEnemy
+      ) {
+        return true;
+      }
+      if (
+        curState.turningPoint >= 2 &&
+        curState.critOp.id === 'signal_pulse' &&
+        !curState.enemy.signalPulsedThisTurn &&
+        curState.enemy.score.critVp < 6
+      ) {
+        return true;
+      }
+      if (
+        curState.critOp.id === 'sequence_code' &&
+        !(curState.enemy.sequenceCodedObjectives ?? []).includes(obj.id) &&
+        curState.enemy.score.critVp < 6
       ) {
         return true;
       }
@@ -3241,7 +3636,8 @@ export function executeSingleAiActivation(
       if (candidateShots.length > 0) {
         const chosen = candidateShots[0];
         const bestWeapon = chosen.weapon;
-        const shotHeavy = bestWeapon.rules.includes('heavy_dash');
+        const heavyRule = getHeavyWeaponRuleType(bestWeapon);
+        const shotHeavy = Boolean(heavyRule);
 
         if (interactiveCombat) {
           const sPrev = createShootingPreview(
@@ -3267,6 +3663,7 @@ export function executeSingleAiActivation(
           );
           return {
             ...curState,
+            stateVersion: curState.stateVersion + 1,
             operatives: curState.operatives.map((o) =>
               o.uid === liveActor.uid
                 ? {
@@ -3274,6 +3671,8 @@ export function executeSingleAiActivation(
                     ap: o.ap - 1,
                     shootCountThisActivation: o.shootCountThisActivation + 1,
                     hasShotHeavyThisActivation: o.hasShotHeavyThisActivation || shotHeavy,
+                    heavyShotRuleThisActivation: heavyRule ?? o.heavyShotRuleThisActivation ?? null,
+                    actionsPerformedThisTurn: recordOperativeTurnAction(o, 'shoot'),
                   }
                 : o
             ),
@@ -3305,6 +3704,8 @@ export function executeSingleAiActivation(
                   ap: o.ap - 1,
                   shootCountThisActivation: o.shootCountThisActivation + 1,
                   hasShotHeavyThisActivation: o.hasShotHeavyThisActivation || shotHeavy,
+                  heavyShotRuleThisActivation: heavyRule ?? o.heavyShotRuleThisActivation ?? null,
+                  actionsPerformedThisTurn: recordOperativeTurnAction(o, 'shoot'),
                 }
               : o.uid === chosen.target.uid && seq.ironHaloSaved > 0
               ? { ...o, ironHaloUsed: true }
@@ -3339,52 +3740,16 @@ export function executeSingleAiActivation(
           }
         ).nextState;
 
-        if (bestWeapon.rules.includes('blast_2')) {
-          const splashTargets = curState.operatives.filter(
-            (o) =>
-              o.hp > 0 &&
-              !o.inReserve &&
-              o.side === chosen.target.side &&
-              o.uid !== chosen.target.uid &&
-              edgeDistance(chosen.target, o) <= 2.05
+        if (bestWeapon.rules.includes('blast_2') || bestWeapon.rules.includes('torrent_2')) {
+          curState = resolveBlastOrTorrentSecondariesImmediate(
+            curState,
+            liveActor.uid,
+            chosen.target.uid,
+            bestWeapon,
+            { ignoreHeavyMoveLimit: ignoreHeavy }
           );
-          for (const st of splashTargets) {
-            const blastPrev = evaluateShootingTarget(
-              liveActor,
-              st,
-              bestWeapon,
-              curState.killzone,
-              curState.operatives,
-              curState.zoneTokens,
-              { ignoreConcealCoverRestriction: true, ignoreHeavyMoveLimit: ignoreHeavy }
-            );
-            if (!blastPrev.valid) continue;
-            const bSeq = createShootingSequence(
-              liveActor,
-              st,
-              bestWeapon,
-              blastPrev,
-              curState.enemy,
-              curState.player,
-              curState.operatives,
-              curState.zoneTokens
-            );
-            const bMit = applyPostDefenseMitigation(bSeq.totalDamage, st, curState.player);
-            const bStun = bestWeapon.rules.includes('stun') && bSeq.finalCritHits > 0;
-            curState = applyDamageToOperative(
-              curState,
-              st.uid,
-              bMit.finalDmg,
-              liveActor.uid,
-              bStun
-            ).nextState;
-            curState = {
-              ...curState,
-              battleLog: [
-                ...curState.battleLog,
-                `💥「爆破 2"」独立投骰结算波及【${st.template.shortName}】(-${bMit.finalDmg} HP)！`,
-              ],
-            };
+          if (curState.screen === 'gameover') {
+            return curState;
           }
         }
 
@@ -3468,7 +3833,9 @@ export function executeSingleAiActivation(
                       y: prev.destY,
                       elevation: prev.destElevation,
                       ap: o.ap - 1,
+                      onGuard: false,
                       hasChargedThisTurn: true,
+                      actionsPerformedThisTurn: recordOperativeTurnAction(o, 'charge'),
                       chargeRemainingInches: Math.max(0, Math.round((chargeBudget - prev.totalInches) * 10) / 10),
                     }
                   : o
@@ -3562,7 +3929,9 @@ export function executeSingleAiActivation(
                         y: prev.destY,
                         elevation: prev.destElevation,
                         ap: o.ap - 1,
+                        onGuard: false,
                         hasMovedThisActivation: true,
+                        actionsPerformedThisTurn: recordOperativeTurnAction(o, 'move'),
                       }
                     : o
                 ),
@@ -3595,7 +3964,8 @@ export function executeSingleAiActivation(
           aiExtraBase,
           curState.enemy.equipment,
           1,
-          ignoreInjured
+          ignoreInjured,
+          ignoreHeavy
         );
         if (prev.valid) {
           curState = {
@@ -3608,7 +3978,9 @@ export function executeSingleAiActivation(
                     y: prev.destY,
                     elevation: prev.destElevation,
                     ap: o.ap - 1,
+                    onGuard: false,
                     hasDashedThisActivation: true,
+                    actionsPerformedThisTurn: recordOperativeTurnAction(o, 'dash'),
                   }
                 : o
             ),
@@ -3663,18 +4035,25 @@ export function toggleHatchwayDoor(
   doorId: string
 ): GameState {
   const actor = state.operatives.find((o) => o.uid === actorUid);
-  if (!actor || actor.ap < 1) return state;
+  if (!actor || actor.hp <= 0 || actor.inReserve || actor.ap < 1) return state;
+  if (!canPerformActionInCounteract(actor, 'door')) return state;
+  if (getOperativeFloor(actor, state.killzone) !== 1) return state;
+  if (getEnemiesInControlRange(actor, state.operatives).length > 0) return state;
 
-  let doorName = '舱门';
-  let opened = true;
-  const nextTerrains = state.killzone.terrains.map((t) => {
-    if (t.id === doorId) {
-      doorName = t.name;
-      opened = !t.isOpen;
-      return { ...t, isOpen: opened };
-    }
-    return t;
-  });
+  const door = state.killzone.terrains.find(
+    (t) => t.id === doorId && t.trait === 'door'
+  );
+  if (!door) return state;
+  const distToDoor =
+    pointToRectDist(actor.x, actor.y, door.x, door.y, door.width, door.height) -
+    getBaseRadiusInches(actor.template.baseSize);
+  if (distToDoor > 1.25) return state;
+
+  const doorName = door.name;
+  const opened = !door.isOpen;
+  const nextTerrains = state.killzone.terrains.map((t) =>
+    t.id === doorId ? { ...t, isOpen: opened } : t
+  );
 
   const nextState: GameState = {
     ...state,
@@ -3683,7 +4062,13 @@ export function toggleHatchwayDoor(
       terrains: nextTerrains,
     },
     operatives: state.operatives.map((o) =>
-      o.uid === actorUid ? { ...o, ap: o.ap - 1 } : o
+      o.uid === actorUid
+        ? {
+            ...o,
+            ap: o.ap - 1,
+            actionsPerformedThisTurn: recordOperativeTurnAction(o, 'door'),
+          }
+        : o
     ),
     battleLog: [
       ...state.battleLog,
@@ -3701,7 +4086,10 @@ export function performObjectiveMissionAction(
   objId: 'A' | 'B' | 'C'
 ): GameState {
   const actor = state.operatives.find((o) => o.uid === actorUid);
-  if (!actor || actor.ap < 1 || actor.template.isBeastOrDrone) return state;
+  if (!actor || actor.hp <= 0 || actor.inReserve || actor.ap < 1 || actor.template.isBeastOrDrone) {
+    return state;
+  }
+  if (!canPerformActionInCounteract(actor, 'mission')) return state;
 
   const isPlayer = actor.side === 'player';
   let nextPlayer = { ...state.player, score: { ...state.player.score } };
@@ -3818,7 +4206,13 @@ export function performObjectiveMissionAction(
       objectives: nextObjs,
     },
     operatives: state.operatives.map((o) =>
-      o.uid === actorUid ? { ...o, ap: o.ap - 1 } : o
+      o.uid === actorUid
+        ? {
+            ...o,
+            ap: o.ap - 1,
+            actionsPerformedThisTurn: recordOperativeTurnAction(o, 'mission'),
+          }
+        : o
     ),
     effects: [
       ...state.effects,
@@ -3843,7 +4237,8 @@ export function performEquipmentAction(
   targetY: number
 ): GameState {
   const actor = state.operatives.find((o) => o.uid === actorUid);
-  if (!actor || actor.ap < 1) return state;
+  if (!actor || actor.hp <= 0 || actor.inReserve || actor.ap < 1) return state;
+  if (!canPerformActionInCounteract(actor, 'equipment')) return state;
 
   const isPlayer = actor.side === 'player';
   const team = isPlayer ? state.player : state.enemy;
@@ -3889,7 +4284,13 @@ export function performEquipmentAction(
     player: isPlayer ? nextTeam : state.player,
     enemy: !isPlayer ? nextTeam : state.enemy,
     operatives: state.operatives.map((o) =>
-      o.uid === actorUid ? { ...o, ap: o.ap - 1 } : o
+      o.uid === actorUid
+        ? {
+            ...o,
+            ap: o.ap - 1,
+            actionsPerformedThisTurn: recordOperativeTurnAction(o, 'equipment'),
+          }
+        : o
     ),
     stateVersion: state.stateVersion + 1,
   };
@@ -4031,7 +4432,8 @@ export function performUniqueActionImmediate(
   targetOpUid?: string
 ): GameState {
   const actor = state.operatives.find((o) => o.uid === actorUid);
-  if (!actor) return state;
+  if (!actor || actor.hp <= 0 || actor.inReserve) return state;
+  if (!canPerformActionInCounteract(actor, 'unique')) return state;
   const def = actor.template.uniqueActions.find((u) => u.id === actionId);
   if (!def || actor.ap < def.apCost) return state;
 
@@ -4046,6 +4448,7 @@ export function performUniqueActionImmediate(
             ...o,
             ap: o.ap - def.apCost,
             obscuredBuff: def.effectType === 'move_storm' ? true : o.obscuredBuff,
+            actionsPerformedThisTurn: recordOperativeTurnAction(o, 'unique'),
             usedOnceTurnActions: def.oncePerTurn
               ? [...o.usedOnceTurnActions, def.id]
               : o.usedOnceTurnActions,

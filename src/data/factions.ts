@@ -84,10 +84,20 @@ export const WEAPON_RULE_META: Record<
     labelEn: 'Accurate 1',
     desc: '可将 1 颗攻击骰直接视为普通命中而无需投掷（制高点射击同享此加成）。',
   },
+  heavy: {
+    label: '重型',
+    labelEn: 'Heavy',
+    desc: '本激活/同回合内若执行过任何移动（含冲刺与冲锋）则不可射击；开火后本激活内也不可移动。',
+  },
   heavy_dash: {
     label: '重型(仅冲刺)',
     labelEn: 'Heavy (Dash Only)',
-    desc: '本激活内若执行过常规移动/冲锋则不可射击（但允许配合 3" 冲刺开火）。',
+    desc: '本激活内若执行过常规移动/冲锋/撤退则不可射击（允许配合 3" 冲刺开火）；开火后不可常规移动/冲锋/撤退。',
+  },
+  heavy_reposition: {
+    label: '重型(仅常规移动)',
+    labelEn: 'Heavy (Reposition Only)',
+    desc: '本激活内若执行过冲刺/冲锋/撤退则不可射击（允许配合常规移动开火）；开火后不可冲刺/冲锋/撤退。',
   },
   shock: {
     label: '冲击',
@@ -3208,7 +3218,7 @@ export const ROSTER_LEGION_OF_DAMNED: RosterDefinition = {
           hit: 2,
           dmgNormal: 3,
           dmgCrit: 3,
-          rules: ['torrent_2', 'saturate'],
+          rules: ['heavy_reposition', 'torrent_2', 'saturate'],
         },
         {
           id: 'lotd_inc_melee',

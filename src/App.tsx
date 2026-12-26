@@ -14,17 +14,22 @@ import {
   activateOrTogglePloy,
   advanceTurnAfterActivation,
   applyDamageToOperative,
+  canOperativeIgnoreHeavyMoveLimit,
+  canPerformActionInCounteract,
   checkTriggersAfterMoveOrDoor,
+  collectBlastOrTorrentSecondaryTargets,
   commitStrategyPhaseToFirefight,
   computeMatchAdvantage,
   confirmDeploymentPhase,
   confirmInitiativeChoice,
   cycleDeploymentFormation,
   declareOperativeOrder,
+  enterGuardOverwatch,
   executeSingleAiActivation,
   finalizeBattle,
   getEffectiveMaxFights,
   getEffectiveMaxShoots,
+  getEligibleCounteractOperatives,
   getTotalVp,
   grantOrFlipNobzRiled,
   makeEffect,
@@ -33,6 +38,7 @@ import {
   performEquipmentAction,
   performObjectiveMissionAction,
   performUniqueActionImmediate,
+  recordOperativeTurnAction,
   repositionDeploymentOperative,
   resignOrDrawMatch,
   resolvePostActionLifecycle,
@@ -67,9 +73,12 @@ import {
   evaluateShootingTarget,
   getBaseRadiusInches,
   getEnemiesInControlRange,
+  getHeavyWeaponRuleType,
   getNearbyClosedOrOpenDoor,
   getObjectiveControlInfo,
   getOperativeFloor,
+  isHeavyWeaponBlockedByMove,
+  isMoveBlockedByHeavyShot,
   isPointInStorm,
 } from './engine/geometry';
 import { sfx } from './engine/sfx';
@@ -536,7 +545,13 @@ export function App() {
       const eVp = getTotalVp(snapshot.enemy);
       const reason = snapshot.gameOverReason;
       const outcome: 'win' | 'loss' | 'draw' =
-        reason === 'puzzle_solved' || reason === 'resign_enemy'
+        snapshot.winner === 'player'
+          ? 'win'
+          : snapshot.winner === 'enemy'
+          ? 'loss'
+          : snapshot.winner === 'draw'
+          ? 'draw'
+          : reason === 'puzzle_solved' || reason === 'resign_enemy'
           ? 'win'
           : reason === 'puzzle_failed' || reason === 'resign_player'
           ? 'loss'
@@ -821,18 +836,8 @@ export function App() {
 
       // In Counteract window, allow switching between eligible counteract operatives of activeTurnSide!
       if (prev.isCounteractWindow) {
-        const team =
-          prev.activeTurnSide === 'player' ? prev.player : prev.enemy;
-        const isLotdLv2Plus =
-          team.roster.id === 'lotd_spectral' && prev.turningPoint >= 2;
-        const eligible =
-          op.side === prev.activeTurnSide &&
-          !op.inReserve &&
-          op.activatedThisTurn &&
-          !op.counteractedThisTurn &&
-          (op.order === 'engage' ||
-            team.roster.id === 'sw_wolf_scouts' ||
-            isLotdLv2Plus);
+        const eligibleOps = getEligibleCounteractOperatives(prev, prev.activeTurnSide);
+        const eligible = eligibleOps.some((e) => e.uid === uid);
         if (eligible) {
           return {
             ...prev,
@@ -848,6 +853,7 @@ export function App() {
                     hasMovedThisActivation: false,
                     hasDashedThisActivation: false,
                     hasShotHeavyThisActivation: false,
+                    heavyShotRuleThisActivation: null,
                     shootCountThisActivation: 0,
                     fightCountThisActivation: 0,
                   }
@@ -972,6 +978,16 @@ export function App() {
                   mode === 'dash' ? true : o.hasDashedThisActivation,
                 hasChargedThisTurn:
                   mode === 'charge' ? true : o.hasChargedThisTurn,
+                actionsPerformedThisTurn: recordOperativeTurnAction(
+                  o,
+                  mode === 'charge'
+                    ? 'charge'
+                    : mode === 'dash'
+                    ? 'dash'
+                    : mode === 'fall_back'
+                    ? 'fall_back'
+                    : 'move'
+                ),
                 chargeRemainingInches:
                   mode === 'charge'
                     ? Math.max(
@@ -1090,7 +1106,14 @@ export function App() {
                 : o.shootCountThisActivation + 1,
               hasShotHeavyThisActivation:
                 o.hasShotHeavyThisActivation ||
-                seq.weapon.rules.includes('heavy_dash'),
+                Boolean(getHeavyWeaponRuleType(seq.weapon)),
+              heavyShotRuleThisActivation:
+                getHeavyWeaponRuleType(seq.weapon) ??
+                o.heavyShotRuleThisActivation ??
+                null,
+              actionsPerformedThisTurn: seq.isBlastSecondary
+                ? o.actionsPerformedThisTurn
+                : recordOperativeTurnAction(o, 'shoot'),
               facing: (defender.x >= shooter.x ? 'right' : 'left') as 'left' | 'right',
             }
           : o
@@ -1507,31 +1530,23 @@ export function App() {
       ).nextState;
 
       const blastQueue: NonNullable<GameState['pendingShootingQueue']> = [];
-      if (!seq.isBlastSecondary && seq.weapon.rules.includes('blast_2')) {
+      if (
+        !seq.isBlastSecondary &&
+        (seq.weapon.rules.includes('blast_2') ||
+          seq.weapon.rules.includes('torrent_2'))
+      ) {
         const attackerNow =
           cur.operatives.find((o) => o.uid === attacker.uid) || attacker;
-        const splashTargets = cur.operatives.filter(
-          (o) =>
-            o.hp > 0 &&
-            !o.inReserve &&
-            o.side === defender.side &&
-            o.uid !== defender.uid &&
-            edgeDistance(defender, o) <= 2.05
+        const secondaries = collectBlastOrTorrentSecondaryTargets(
+          cur,
+          attackerNow,
+          defender,
+          seq.weapon
         );
-        for (const st of splashTargets) {
-          const blastPrev = evaluateShootingTarget(
-            attackerNow,
-            st,
-            seq.weapon,
-            cur.killzone,
-            cur.operatives,
-            cur.zoneTokens,
-            { ignoreConcealCoverRestriction: true, ignoreHeavyMoveLimit: true }
-          );
-          if (!blastPrev.valid) continue;
+        for (const sec of secondaries) {
           blastQueue.push({
             attackerId: attackerNow.uid,
-            defenderId: st.uid,
+            defenderId: sec.target.uid,
             weaponId: seq.weapon.id,
             isBlastSecondary: true,
             resumeAiActorId: seq.resumeAiActorId,
@@ -1552,6 +1567,7 @@ export function App() {
         const qWeapon =
           qAtk.template.weapons.find((w) => w.id === nextQueued.weaponId) ||
           seq.weapon;
+        const isQueuedBlast = qWeapon.rules.includes('blast_2');
         const qPrev = evaluateShootingTarget(
           qAtk,
           qDef,
@@ -1559,7 +1575,17 @@ export function App() {
           cur.killzone,
           cur.operatives,
           cur.zoneTokens,
-          { ignoreConcealCoverRestriction: true, ignoreHeavyMoveLimit: true }
+          isQueuedBlast
+            ? {
+                ignoreConcealCoverRestriction: true,
+                ignoreHeavyMoveLimit: true,
+                ignoreCounteractRepeatLock: true,
+                blastOrigin: { x: defender.x, y: defender.y },
+              }
+            : {
+                ignoreHeavyMoveLimit: true,
+                ignoreCounteractRepeatLock: true,
+              }
         );
         if (!qPrev.valid) continue;
         const qAtkTeam = qAtk.side === 'player' ? cur.player : cur.enemy;
@@ -1582,7 +1608,9 @@ export function App() {
             stage: 'roll_attack',
             isBlastSecondary: nextQueued.isBlastSecondary,
             summaryLines: [
-              `💥「爆破 2"」独立溅射结算：波及【${qDef.template.shortName}】！`,
+              isQueuedBlast
+                ? `💥「爆破 2"」独立溅射结算：波及【${qDef.template.shortName}】！`
+                : `🔥「洪流 2"」锥形喷射结算：波及【${qDef.template.shortName}】！`,
               ...baseSeq.summaryLines,
             ],
           },
@@ -1677,6 +1705,7 @@ export function App() {
               ap: o.ap - 1,
               order: 'engage' as const,
               fightCountThisActivation: o.fightCountThisActivation + 1,
+              actionsPerformedThisTurn: recordOperativeTurnAction(o, 'fight'),
               facing: (defender.x >= attacker.x ? 'right' : 'left') as 'left' | 'right',
             }
           : o
@@ -2321,11 +2350,18 @@ export function App() {
 
   const activeActingTeam =
     gameState.activeTurnSide === 'player' ? gameState.player : gameState.enemy;
-  const ignoreHeavyMoveLimitNow =
-    activeActingTeam.activePloys.includes('ploy_montka') ||
-    activeActingTeam.activePloys.includes('lotd_burning_vanguard');
-  const heavyShotLockedMove =
-    Boolean(activeOp?.hasShotHeavyThisActivation) && !ignoreHeavyMoveLimitNow;
+  const ignoreHeavyMoveLimitNow = activeOp
+    ? canOperativeIgnoreHeavyMoveLimit(activeOp, activeActingTeam)
+    : false;
+  const heavyShotLockedMove = Boolean(
+    activeOp && isMoveBlockedByHeavyShot(activeOp, 'move', ignoreHeavyMoveLimitNow).blocked
+  );
+  const heavyShotLockedDash = Boolean(
+    activeOp && isMoveBlockedByHeavyShot(activeOp, 'dash', ignoreHeavyMoveLimitNow).blocked
+  );
+  const heavyShotLockedCharge = Boolean(
+    activeOp && isMoveBlockedByHeavyShot(activeOp, 'charge', ignoreHeavyMoveLimitNow).blocked
+  );
 
   const engagedEnemies = activeOp
     ? getEnemiesInControlRange(activeOp, gameState.operatives)
@@ -2338,9 +2374,7 @@ export function App() {
   const usableRangedWeapons = activeOp
     ? rangedWeapons.filter(
         (w) =>
-          ignoreHeavyMoveLimitNow ||
-          !w.rules.includes('heavy_dash') ||
-          (!activeOp.hasMovedThisActivation && !activeOp.hasChargedThisTurn)
+          !isHeavyWeaponBlockedByMove(activeOp, w, ignoreHeavyMoveLimitNow).blocked
       )
     : [];
 
@@ -2399,7 +2433,8 @@ export function App() {
     activeOp!.ap >= 1 &&
     !activeOp!.hasMovedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
-    !heavyShotLockedMove &&
+    !isMoveBlockedByHeavyShot(activeOp!, 'move', ignoreHeavyMoveLimitNow).blocked &&
+    canPerformActionInCounteract(activeOp!, 'move') &&
     engagedEnemies.length === 0;
 
   const canDash =
@@ -2407,7 +2442,8 @@ export function App() {
     activeOp!.ap >= 1 &&
     !activeOp!.hasDashedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
-    !heavyShotLockedMove &&
+    !isMoveBlockedByHeavyShot(activeOp!, 'dash', ignoreHeavyMoveLimitNow).blocked &&
+    canPerformActionInCounteract(activeOp!, 'dash') &&
     engagedEnemies.length === 0;
 
   const canShoot =
@@ -2416,6 +2452,7 @@ export function App() {
     usableRangedWeapons.length > 0 &&
     (activeOp!.order === 'engage' || hasSilentWeapon || canChangeOrderNow) &&
     activeOp!.shootCountThisActivation < maxShoots &&
+    canPerformActionInCounteract(activeOp!, 'shoot') &&
     engagedEnemies.length === 0;
 
   const canCharge =
@@ -2424,7 +2461,8 @@ export function App() {
     !activeOp!.hasMovedThisActivation &&
     !activeOp!.hasDashedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
-    !heavyShotLockedMove &&
+    !isMoveBlockedByHeavyShot(activeOp!, 'charge', ignoreHeavyMoveLimitNow).blocked &&
+    canPerformActionInCounteract(activeOp!, 'charge') &&
     (activeOp!.order === 'engage' || canConcealChargeNow || canChangeOrderNow) &&
     engagedEnemies.length === 0;
 
@@ -2432,6 +2470,7 @@ export function App() {
     canActWithSelected &&
     activeOp!.ap >= 1 &&
     engagedEnemies.length > 0 &&
+    canPerformActionInCounteract(activeOp!, 'fight') &&
     activeOp!.fightCountThisActivation < maxFights;
 
   const canFallBack =
@@ -2441,7 +2480,7 @@ export function App() {
     engagedEnemies.length > 0 &&
     !activeOp!.hasMovedThisActivation &&
     !activeOp!.hasChargedThisTurn &&
-    !heavyShotLockedMove;
+    !isMoveBlockedByHeavyShot(activeOp!, 'fall_back', ignoreHeavyMoveLimitNow).blocked;
 
   const nearbyDoor = activeOp
     ? getNearbyClosedOrOpenDoor(activeOp, gameState.killzone)
@@ -2940,17 +2979,23 @@ export function App() {
               }}
               title="查看小队携带通用装备（如烟雾手雷）与各角色专属诡雷/特技详细说明"
             >
-              🎒 装备：
-              {currentTeamForHud.equipment
-                .map((eqId) => {
-                  const m = getEquipmentRichMeta(eqId);
-                  const used = currentTeamForHud.usedEquipmentIds.includes(eqId);
-                  return `${m.card.icon}${m.card.name.slice(0, 4)}${
-                    used ? '(已用)' : ''
-                  }`;
-                })
-                .join(' · ')}{' '}
-              ⓘ
+              {currentTeamForHud.equipment.length === 0 ? (
+                '🎒 专属军备 ⓘ'
+              ) : (
+                <>
+                  🎒 装备：
+                  {currentTeamForHud.equipment
+                    .map((eqId) => {
+                      const m = getEquipmentRichMeta(eqId);
+                      const used = currentTeamForHud.usedEquipmentIds.includes(eqId);
+                      return `${m.card.icon}${m.card.name.slice(0, 4)}${
+                        used ? '(已用)' : ''
+                      }`;
+                    })
+                    .join(' · ')}{' '}
+                  ⓘ
+                </>
+              )}
             </button>
 
             <button
@@ -2995,7 +3040,10 @@ export function App() {
               <button
                 id="puzzle-hint-btn"
                 type="button"
-                className="cream-rivet-btn subtle"
+                className={`cream-rivet-btn subtle puzzle-hint-toggle-btn ${
+                  showPuzzleHint ? 'is-open' : ''
+                }`}
+                aria-expanded={showPuzzleHint}
                 onClick={() => {
                   sfx.playClick();
                   setShowPuzzleHint((v) => !v);
@@ -4251,27 +4299,7 @@ export function App() {
                         sfx.playClick();
                         setShowInteractTray(false);
                         setGameState((p) =>
-                          p
-                            ? {
-                                ...p,
-                                stateVersion: p.stateVersion + 1,
-                                operatives: p.operatives.map((o) =>
-                                  o.uid === activeOp.uid
-                                    ? {
-                                        ...o,
-                                        ap: o.ap - 1,
-                                        order: 'engage',
-                                        orderDeclaredThisActivation: true,
-                                        onGuard: true,
-                                      }
-                                    : o
-                                ),
-                                battleLog: [
-                                  ...p.battleLog,
-                                  `👁️【${activeOp.template.shortName}】进入【警戒架枪 Guard】状态，随时反应射击暴露移动的敌军！`,
-                                ],
-                              }
-                            : p
+                          p ? enterGuardOverwatch(p, activeOp.uid) : p
                         );
                       }}
                     >
@@ -4508,7 +4536,7 @@ export function App() {
                 ? '本轮激活已执行过冲刺'
                 : activeOp?.hasChargedThisTurn
                 ? '本轮已执行过冲锋，不能再冲刺'
-                : heavyShotLockedMove
+                : heavyShotLockedDash
                 ? '已使用重武器（Heavy）开火，本轮不可冲刺'
                 : 'AP 不足 1 点'
             }
@@ -4631,7 +4659,7 @@ export function App() {
                 ? '本轮已执行过移动或冲刺，无法再冲锋'
                 : activeOp?.hasChargedThisTurn
                 ? '本轮已冲锋过一次'
-                : heavyShotLockedMove
+                : heavyShotLockedCharge
                 ? '已使用重武器（Heavy）开火，本轮不可冲锋'
                 : activeOp?.order === 'conceal' && !canConcealChargeNow && !canChangeOrderNow
                 ? '处于▼隐蔽且已消耗 AP（无隐蔽冲锋特技），无法冲锋'
@@ -4761,7 +4789,14 @@ export function App() {
                     !activeOp.usedOnceTurnActions.includes(u.id)
                 );
                 if (readyUa) {
-                  return `⚡${readyUa.name.slice(0, 5)} · 装备`;
+                  const cleanUa = readyUa.name
+                    .replace(/\s*[（(].*?[）)]/g, '')
+                    .trim();
+                  const labelUa =
+                    cleanUa.length <= 7 ? cleanUa : `${cleanUa.slice(0, 6)}…`;
+                  return cleanUa.length <= 4
+                    ? `⚡${labelUa} · 装备`
+                    : `⚡${labelUa}`;
                 }
                 if (!activeOp.template.isBeastOrDrone) {
                   const readyEq = currentTeamForHud.equipment.find((eqId) => {
@@ -4773,7 +4808,14 @@ export function App() {
                   });
                   if (readyEq) {
                     const m = getEquipmentRichMeta(readyEq);
-                    return `${m.card.icon}${m.card.name.slice(0, 4)} · 动作`;
+                    const cleanEq = m.card.name
+                      .replace(/\s*[（(].*?[）)]/g, '')
+                      .trim();
+                    const labelEq =
+                      cleanEq.length <= 7 ? cleanEq : `${cleanEq.slice(0, 6)}…`;
+                    return cleanEq.length <= 4
+                      ? `${m.card.icon}${labelEq} · 动作`
+                      : `${m.card.icon}${labelEq}`;
                   }
                 }
                 return '撤退 · 警戒 · 夺点';
@@ -5014,10 +5056,11 @@ export function App() {
             <div className="gameover-reason-banner">
               <div className="gameover-reason-tag">
                 {gameState.bootcampStageId &&
-                gameState.gameOverReason === 'puzzle_solved'
+                gameState.winner === 'player'
                   ? '🎓 终局触发原因：新兵训练营实战科目全部达成！'
                   : gameState.bootcampStageId &&
-                    gameState.gameOverReason === 'puzzle_failed'
+                    (gameState.gameOverReason === 'puzzle_failed' ||
+                      gameState.winner === 'enemy')
                   ? '⚠️ 终局触发原因：训练营特工阵亡或提前结束训练'
                   : gameState.gameOverReason === 'puzzle_solved'
                   ? '🧩 终局触发原因：达成实战残局一击破局目标！'
@@ -5141,9 +5184,8 @@ export function App() {
             )}
 
             <h2 className="gameover-headline">
-              {gameState.bootcampStageId &&
-              gameState.gameOverReason === 'puzzle_solved'
-                ? '🎓 训练营通关 —— 战术科目圆满达成！'
+              {gameState.bootcampStageId && gameState.winner === 'player'
+                ? '🎓 新兵训练营通关！'
                 : gameState.gameOverReason === 'puzzle_solved' ||
                   gameState.gameOverReason === 'resign_enemy'
                 ? '🏆 妙手破局 —— 蓝方杀戮小队获胜！'
@@ -5280,7 +5322,7 @@ export function App() {
                     )
                   : undefined;
                 if (
-                  gameState.gameOverReason === 'puzzle_solved' &&
+                  Boolean(gameState.bootcampStageId && gameState.winner === 'player') &&
                   nextStage
                 ) {
                   return (

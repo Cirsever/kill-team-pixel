@@ -2108,11 +2108,24 @@
 
 /* ==================== ACCOUNT AUTH MODAL ==================== */
 
+.hub-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(10, 13, 18, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 12px;
+  padding-top: max(14px, calc(var(--kt-safe-top, 0px) + var(--kt-capsule-bar-h, 0px) + 12px));
+  padding-bottom: max(14px, calc(var(--kt-safe-bottom, 0px) + 12px));
+}
+
 .hub-auth-modal {
   max-width: 720px;
   width: 94vw;
-  max-height: 90vh;
-  max-height: 90dvh;
+  max-height: calc(100vh - var(--kt-safe-top, 0px) - var(--kt-capsule-bar-h, 0px) - var(--kt-safe-bottom, 0px) - 32px);
+  max-height: calc(100dvh - var(--kt-safe-top, 0px) - var(--kt-capsule-bar-h, 0px) - var(--kt-safe-bottom, 0px) - 32px);
   overflow-y: auto;
   background: #1b222e;
   color: #f4eee0;
@@ -2309,5 +2322,17 @@
 
   .hub-avatar-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .hub-settings-popover {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: calc(var(--kt-safe-top, 0px) + var(--kt-capsule-bar-h, 0px) + 56px);
+    width: auto;
+    max-width: 340px;
+    z-index: 90;
   }
 }

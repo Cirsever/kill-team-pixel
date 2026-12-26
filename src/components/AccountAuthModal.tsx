@@ -241,7 +241,7 @@ export const AccountAuthModal: React.FC<AccountAuthModalProps> = ({
   };
 
   return (
-    <div className="kt-modal-backdrop" onClick={onClose}>
+    <div className="kt-modal-backdrop hub-modal-backdrop" onClick={onClose}>
       <div
         className="kt-parchment-modal hub-auth-modal"
         onClick={(e) => e.stopPropagation()}

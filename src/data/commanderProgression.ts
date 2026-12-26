@@ -1,5 +1,6 @@
 import type {
   AiDifficulty,
+  CritOpId,
   EquipmentId,
   FactionId,
   GameMode,
@@ -33,6 +34,8 @@ export const MAX_COMMANDER_LEVEL = 30;
 export const PRESTIGE_OVERFLOW_XP = 200;
 export const PRESTIGE_OVERFLOW_GOLD = 50;
 export const MAX_DAILY_REPLAY_REWARDS = 3;
+export const MIN_COMMANDER_ELO = 950;
+export const DEFAULT_STARTING_ELO = 1200;
 
 export type AccountAuthMode = 'guest' | 'web_account' | 'wechat';
 
@@ -49,6 +52,7 @@ export interface EquippedCosmeticsState {
 
 export interface CommanderCareerStats {
   elo: number;
+  peakElo: number;
   wins: number;
   losses: number;
   draws: number;
@@ -257,6 +261,26 @@ function clampNonNegativeInt(val: unknown, fallback = 0): number {
   return Math.max(0, Math.floor(val));
 }
 
+function sanitizeElo(val: unknown, fallback = DEFAULT_STARTING_ELO): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(MIN_COMMANDER_ELO, Math.round(val));
+}
+
+function sanitizeTimestampMs(nowMs?: number): number {
+  if (typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs >= 0) {
+    return Math.floor(nowMs);
+  }
+  return Date.now();
+}
+
+function sanitizeNickname(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return fallback;
+  // Code-point slice via Array.from so multi-byte emoji surrogate pairs are never split
+  return Array.from(trimmed).slice(0, 24).join('');
+}
+
 function createSeededRng(seed: number): () => number {
   let state = (Math.floor(seed) >>> 0) || 0x9e3779b9;
   return () => {
@@ -270,7 +294,7 @@ function createSeededRng(seed: number): () => number {
 // ==================== CALENDAR DATE & PROFILE LIFECYCLE ====================
 
 export function formatLocalCalendarDate(nowMs?: number): string {
-  const d = new Date(nowMs ?? Date.now());
+  const d = new Date(sanitizeTimestampMs(nowMs));
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -295,13 +319,13 @@ export function createDefaultCommanderAccount(options?: {
   avatarId?: string;
   nowMs?: number;
 }): CommanderAccountProfile {
-  const nowMs = options?.nowMs ?? Date.now();
+  const nowMs = sanitizeTimestampMs(options?.nowMs);
   return {
     schemaVersion: 2,
     uid: options?.uid ?? generateGuestUid(),
     authMode: options?.authMode ?? 'guest',
     accountHandle: options?.accountHandle,
-    nickname: options?.nickname ?? '新晋战团指挥官',
+    nickname: sanitizeNickname(options?.nickname, '新晋战团指挥官'),
     avatarId: options?.avatarId ?? 'avatar_sw_scout',
     level: 1,
     xp: 0,
@@ -323,7 +347,8 @@ export function createDefaultCommanderAccount(options?: {
     dailyReplayRewardCount: 0,
     savedLoadouts: {},
     stats: {
-      elo: 1200,
+      elo: DEFAULT_STARTING_ELO,
+      peakElo: DEFAULT_STARTING_ELO,
       wins: 0,
       losses: 0,
       draws: 0,
@@ -353,10 +378,7 @@ export function migrateLegacyProfileV1(
   const draws = clampNonNegativeInt(v1.draws, 0);
   const winStreak = clampNonNegativeInt(v1.winStreak, 0);
   const bestStreak = Math.max(winStreak, clampNonNegativeInt(v1.bestStreak, 0));
-  const elo =
-    typeof v1.elo === 'number' && Number.isFinite(v1.elo)
-      ? Math.max(950, Math.round(v1.elo))
-      : 1200;
+  const elo = sanitizeElo(v1.elo, DEFAULT_STARTING_ELO);
   const clearedPuzzles = Array.isArray(v1.clearedPuzzles)
     ? dedupeStrings(v1.clearedPuzzles)
     : [];
@@ -366,6 +388,7 @@ export function migrateLegacyProfileV1(
     clearedPuzzles,
     stats: {
       elo,
+      peakElo: elo,
       wins,
       losses,
       draws,
@@ -398,7 +421,7 @@ export function normalizeCommanderAccount(
   raw: unknown,
   nowMs?: number
 ): CommanderAccountProfile {
-  const ts = nowMs ?? Date.now();
+  const ts = sanitizeTimestampMs(nowMs);
   if (!raw || typeof raw !== 'object') {
     return createDefaultCommanderAccount({ nowMs: ts });
   }
@@ -431,10 +454,8 @@ export function normalizeCommanderAccount(
     wins + losses + draws,
     clampNonNegativeInt(rawStats.totalMatches, wins + losses + draws)
   );
-  const elo =
-    typeof rawStats.elo === 'number' && Number.isFinite(rawStats.elo)
-      ? Math.max(950, Math.round(rawStats.elo))
-      : 1200;
+  const elo = sanitizeElo(rawStats.elo, DEFAULT_STARTING_ELO);
+  const peakElo = Math.max(elo, sanitizeElo(rawStats.peakElo, elo));
 
   const rawEq =
     obj.equippedCosmetics && typeof obj.equippedCosmetics === 'object'
@@ -490,10 +511,7 @@ export function normalizeCommanderAccount(
       typeof obj.accountHandle === 'string' && obj.accountHandle.trim().length > 0
         ? obj.accountHandle.trim()
         : undefined,
-    nickname:
-      typeof obj.nickname === 'string' && obj.nickname.trim().length > 0
-        ? obj.nickname.trim().slice(0, 24)
-        : fallback.nickname,
+    nickname: sanitizeNickname(obj.nickname, fallback.nickname),
     avatarId:
       typeof obj.avatarId === 'string' && obj.avatarId.trim().length > 0
         ? obj.avatarId.trim()
@@ -542,6 +560,7 @@ export function normalizeCommanderAccount(
     savedLoadouts,
     stats: {
       elo,
+      peakElo,
       wins,
       losses,
       draws,
@@ -551,8 +570,8 @@ export function normalizeCommanderAccount(
       totalVpScored: clampNonNegativeInt(rawStats.totalVpScored, 0),
     },
     updatedAt:
-      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
-        ? obj.updatedAt
+      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt >= 0
+        ? Math.floor(obj.updatedAt)
         : ts,
   };
 
@@ -562,7 +581,9 @@ export function normalizeCommanderAccount(
 // ==================== LEVELING & XP CURVE (Lv.1 ~ Lv.30) ====================
 
 export function getXpRequiredForNextLevel(level: number): number {
-  const clamped = Math.max(1, Math.floor(level));
+  const safeLv =
+    typeof level === 'number' && Number.isFinite(level) ? Math.floor(level) : 1;
+  const clamped = Math.max(1, safeLv);
   if (clamped >= MAX_COMMANDER_LEVEL) {
     return PRESTIGE_OVERFLOW_XP;
   }
@@ -570,8 +591,10 @@ export function getXpRequiredForNextLevel(level: number): number {
 }
 
 export function getCumulativeXp(level: number, xp: number): number {
-  const clampedLevel = Math.max(1, Math.min(MAX_COMMANDER_LEVEL, Math.floor(level)));
-  let total = Math.max(0, Math.floor(xp));
+  const safeLv =
+    typeof level === 'number' && Number.isFinite(level) ? Math.floor(level) : 1;
+  const clampedLevel = Math.max(1, Math.min(MAX_COMMANDER_LEVEL, safeLv));
+  let total = clampNonNegativeInt(xp, 0);
   for (let lv = 1; lv < clampedLevel; lv++) {
     total += getXpRequiredForNextLevel(lv);
   }
@@ -579,6 +602,7 @@ export function getCumulativeXp(level: number, xp: number): number {
 }
 
 export function getLevelUpGoldReward(newLevel: number): number {
+  if (typeof newLevel !== 'number' || !Number.isFinite(newLevel)) return 0;
   const lv = Math.floor(newLevel);
   if (lv < 2 || lv > MAX_COMMANDER_LEVEL) return 0;
   if (lv % 5 === 0) {
@@ -588,7 +612,9 @@ export function getLevelUpGoldReward(newLevel: number): number {
 }
 
 export function getCommanderLevelTitle(level: number): string {
-  const lv = Math.max(1, Math.min(MAX_COMMANDER_LEVEL, Math.floor(level)));
+  const safeLv =
+    typeof level === 'number' && Number.isFinite(level) ? Math.floor(level) : 1;
+  const lv = Math.max(1, Math.min(MAX_COMMANDER_LEVEL, safeLv));
   if (lv >= 30) return '暗黑银河最高元帅';
   if (lv >= 25) return '帝国远征大元帅';
   if (lv >= 20) return '战团星区领主';
@@ -635,8 +661,12 @@ export function applyXpAndLevelProgress(
   currentXp: number,
   gainXp: number
 ): XpProgressionResult {
-  let level = Math.max(1, Math.min(MAX_COMMANDER_LEVEL, Math.floor(currentLevel)));
-  let xp = Math.max(0, Math.floor(currentXp)) + Math.max(0, Math.floor(gainXp));
+  const safeLevel =
+    typeof currentLevel === 'number' && Number.isFinite(currentLevel)
+      ? Math.floor(currentLevel)
+      : 1;
+  let level = Math.max(1, Math.min(MAX_COMMANDER_LEVEL, safeLevel));
+  let xp = clampNonNegativeInt(currentXp, 0) + clampNonNegativeInt(gainXp, 0);
   const newlyReachedLevels: number[] = [];
   let levelUpGold = 0;
   let prestigeTriggerCount = 0;
@@ -651,12 +681,10 @@ export function applyXpAndLevelProgress(
     levelUpGold += getLevelUpGoldReward(level);
   }
 
-  if (level >= MAX_COMMANDER_LEVEL) {
-    while (xp >= PRESTIGE_OVERFLOW_XP) {
-      xp -= PRESTIGE_OVERFLOW_XP;
-      prestigeTriggerCount += 1;
-      prestigeGold += PRESTIGE_OVERFLOW_GOLD;
-    }
+  if (level >= MAX_COMMANDER_LEVEL && xp >= PRESTIGE_OVERFLOW_XP) {
+    prestigeTriggerCount = Math.floor(xp / PRESTIGE_OVERFLOW_XP);
+    xp = xp % PRESTIGE_OVERFLOW_XP;
+    prestigeGold = prestigeTriggerCount * PRESTIGE_OVERFLOW_GOLD;
   }
 
   return {
@@ -672,16 +700,20 @@ export function applyXpAndLevelProgress(
 
 // ==================== MONOTONIC UNION PROFILE MERGE ====================
 
-function computeAccountAssetScore(profile: CommanderAccountProfile): number {
+function computeAccountAssetScore(
+  gold: number,
+  unlockedRosterIds: readonly RosterVariantId[],
+  ownedCosmeticIds: readonly string[]
+): number {
   let rosterValue = 0;
-  for (const id of profile.unlockedRosterIds) {
+  for (const id of unlockedRosterIds) {
     rosterValue += ROSTER_UNLOCK_PRICES[id] ?? 0;
   }
   const extraCosmetics = Math.max(
     0,
-    profile.ownedCosmeticIds.length - DEFAULT_OWNED_COSMETIC_IDS.length
+    ownedCosmeticIds.length - DEFAULT_OWNED_COSMETIC_IDS.length
   );
-  return profile.gold + rosterValue + extraCosmetics * 350;
+  return clampNonNegativeInt(gold, 0) + rosterValue + extraCosmetics * 350;
 }
 
 export function mergeAccountProfiles(
@@ -690,17 +722,30 @@ export function mergeAccountProfiles(
 ): CommanderAccountProfile {
   const local = localRaw;
   const remote = remoteRaw;
-  const newer = remote.updatedAt >= local.updatedAt ? remote : local;
+  const localUpdatedAt = clampNonNegativeInt(local.updatedAt, 0);
+  const remoteUpdatedAt = clampNonNegativeInt(remote.updatedAt, 0);
+  const newer = remoteUpdatedAt >= localUpdatedAt ? remote : local;
   const older = newer === remote ? local : remote;
 
+  const localRosters = dedupeRosterIds(local.unlockedRosterIds);
+  const remoteRosters = dedupeRosterIds(remote.unlockedRosterIds);
+  const localCosmetics = dedupeStrings([
+    ...DEFAULT_OWNED_COSMETIC_IDS,
+    ...local.ownedCosmeticIds,
+  ]);
+  const remoteCosmetics = dedupeStrings([
+    ...DEFAULT_OWNED_COSMETIC_IDS,
+    ...remote.ownedCosmeticIds,
+  ]);
+
   const unlockedRosterIds = dedupeRosterIds([
-    ...local.unlockedRosterIds,
-    ...remote.unlockedRosterIds,
+    ...localRosters,
+    ...remoteRosters,
   ]);
   const ownedCosmeticIds = dedupeStrings([
     ...DEFAULT_OWNED_COSMETIC_IDS,
-    ...local.ownedCosmeticIds,
-    ...remote.ownedCosmeticIds,
+    ...localCosmetics,
+    ...remoteCosmetics,
   ]);
   const bootcampCompletedStages = dedupeStrings([
     ...local.bootcampCompletedStages,
@@ -720,21 +765,24 @@ export function mergeAccountProfiles(
       ? local
       : newer;
 
-  const localAsset = computeAccountAssetScore(local);
-  const remoteAsset = computeAccountAssetScore(remote);
+  const localGold = clampNonNegativeInt(local.gold, 0);
+  const remoteGold = clampNonNegativeInt(remote.gold, 0);
+  const newerGold = clampNonNegativeInt(newer.gold, 0);
+  const localAsset = computeAccountAssetScore(localGold, localRosters, localCosmetics);
+  const remoteAsset = computeAccountAssetScore(remoteGold, remoteRosters, remoteCosmetics);
   const sameUnlockSurface =
-    local.unlockedRosterIds.length === remote.unlockedRosterIds.length &&
-    local.ownedCosmeticIds.length === remote.ownedCosmeticIds.length;
+    localRosters.length === remoteRosters.length &&
+    localCosmetics.length === remoteCosmetics.length;
 
   let mergedGold: number;
   if (sameUnlockSurface) {
-    mergedGold = Math.max(local.gold, remote.gold);
+    mergedGold = Math.max(localGold, remoteGold);
   } else if (remoteAsset > localAsset) {
-    mergedGold = remote.gold;
+    mergedGold = remoteGold;
   } else if (localAsset > remoteAsset) {
-    mergedGold = local.gold;
+    mergedGold = localGold;
   } else {
-    mergedGold = newer.gold;
+    mergedGold = newerGold;
   }
 
   // Daily progress merge: keep latest calendar date, union same-day progress
@@ -745,24 +793,27 @@ export function mergeAccountProfiles(
 
   if (remote.dailyLastResetDate > local.dailyLastResetDate) {
     dailyLastResetDate = remote.dailyLastResetDate;
-    dailyWinCount = remote.dailyWinCount;
+    dailyWinCount = clampNonNegativeInt(remote.dailyWinCount, 0);
     dailyChestClaimedTiers = dedupeChestTiers(remote.dailyChestClaimedTiers);
-    dailyReplayRewardCount = remote.dailyReplayRewardCount;
+    dailyReplayRewardCount = clampNonNegativeInt(remote.dailyReplayRewardCount, 0);
   } else if (local.dailyLastResetDate > remote.dailyLastResetDate) {
     dailyLastResetDate = local.dailyLastResetDate;
-    dailyWinCount = local.dailyWinCount;
+    dailyWinCount = clampNonNegativeInt(local.dailyWinCount, 0);
     dailyChestClaimedTiers = dedupeChestTiers(local.dailyChestClaimedTiers);
-    dailyReplayRewardCount = local.dailyReplayRewardCount;
+    dailyReplayRewardCount = clampNonNegativeInt(local.dailyReplayRewardCount, 0);
   } else {
     dailyLastResetDate = local.dailyLastResetDate;
-    dailyWinCount = Math.max(local.dailyWinCount, remote.dailyWinCount);
+    dailyWinCount = Math.max(
+      clampNonNegativeInt(local.dailyWinCount, 0),
+      clampNonNegativeInt(remote.dailyWinCount, 0)
+    );
     dailyChestClaimedTiers = dedupeChestTiers([
       ...local.dailyChestClaimedTiers,
       ...remote.dailyChestClaimedTiers,
     ]);
     dailyReplayRewardCount = Math.max(
-      local.dailyReplayRewardCount,
-      remote.dailyReplayRewardCount
+      clampNonNegativeInt(local.dailyReplayRewardCount, 0),
+      clampNonNegativeInt(remote.dailyReplayRewardCount, 0)
     );
   }
 
@@ -773,26 +824,57 @@ export function mergeAccountProfiles(
       ? local
       : newer;
 
+  const localTotalMatches = clampNonNegativeInt(local.stats.totalMatches, 0);
+  const remoteTotalMatches = clampNonNegativeInt(remote.stats.totalMatches, 0);
   const statsWinner =
-    remote.stats.totalMatches > local.stats.totalMatches
+    remoteTotalMatches > localTotalMatches
       ? remote
-      : local.stats.totalMatches > remote.stats.totalMatches
+      : localTotalMatches > remoteTotalMatches
       ? local
       : newer;
 
-  const wins = Math.max(local.stats.wins, remote.stats.wins);
-  const losses = Math.max(local.stats.losses, remote.stats.losses);
-  const draws = Math.max(local.stats.draws, remote.stats.draws);
+  const wins = Math.max(
+    clampNonNegativeInt(local.stats.wins, 0),
+    clampNonNegativeInt(remote.stats.wins, 0)
+  );
+  const losses = Math.max(
+    clampNonNegativeInt(local.stats.losses, 0),
+    clampNonNegativeInt(remote.stats.losses, 0)
+  );
+  const draws = Math.max(
+    clampNonNegativeInt(local.stats.draws, 0),
+    clampNonNegativeInt(remote.stats.draws, 0)
+  );
+  const localElo = sanitizeElo(local.stats.elo, DEFAULT_STARTING_ELO);
+  const remoteElo = sanitizeElo(remote.stats.elo, DEFAULT_STARTING_ELO);
+  const mergedElo = sanitizeElo(statsWinner.stats.elo, DEFAULT_STARTING_ELO);
+  const mergedPeakElo = Math.max(
+    mergedElo,
+    localElo,
+    remoteElo,
+    sanitizeElo(local.stats.peakElo, localElo),
+    sanitizeElo(remote.stats.peakElo, remoteElo)
+  );
+
+  const mergedLevel = Math.max(
+    1,
+    Math.min(
+      MAX_COMMANDER_LEVEL,
+      typeof xpWinner.level === 'number' && Number.isFinite(xpWinner.level)
+        ? Math.floor(xpWinner.level)
+        : 1
+    )
+  );
 
   return {
     schemaVersion: 2,
     uid: identityOwner.uid,
     authMode: identityOwner.authMode,
     accountHandle: identityOwner.accountHandle ?? newer.accountHandle,
-    nickname: newer.nickname,
+    nickname: sanitizeNickname(newer.nickname, '新晋战团指挥官'),
     avatarId: newer.avatarId,
-    level: xpWinner.level,
-    xp: xpWinner.xp,
+    level: mergedLevel,
+    xp: clampNonNegativeInt(xpWinner.xp, 0),
     gold: mergedGold,
     unlockedRosterIds,
     ownedCosmeticIds,
@@ -818,23 +900,27 @@ export function mergeAccountProfiles(
       ...newer.savedLoadouts,
     },
     stats: {
-      elo: statsWinner.stats.elo,
+      elo: mergedElo,
+      peakElo: mergedPeakElo,
       wins,
       losses,
       draws,
-      winStreak: statsWinner.stats.winStreak,
-      bestStreak: Math.max(local.stats.bestStreak, remote.stats.bestStreak),
+      winStreak: clampNonNegativeInt(statsWinner.stats.winStreak, 0),
+      bestStreak: Math.max(
+        clampNonNegativeInt(local.stats.bestStreak, 0),
+        clampNonNegativeInt(remote.stats.bestStreak, 0)
+      ),
       totalMatches: Math.max(
         wins + losses + draws,
-        local.stats.totalMatches,
-        remote.stats.totalMatches
+        localTotalMatches,
+        remoteTotalMatches
       ),
       totalVpScored: Math.max(
-        local.stats.totalVpScored,
-        remote.stats.totalVpScored
+        clampNonNegativeInt(local.stats.totalVpScored, 0),
+        clampNonNegativeInt(remote.stats.totalVpScored, 0)
       ),
     },
-    updatedAt: Math.max(local.updatedAt, remote.updatedAt),
+    updatedAt: Math.max(localUpdatedAt, remoteUpdatedAt),
   };
 }
 
@@ -852,7 +938,7 @@ export interface ActivitySettlementInput {
   turningPoint?: number;
   playerVp?: number;
   enemyKills?: number;
-  gameOverReason?: GameOverReason;
+  gameOverReason?: GameOverReason | 'resign';
   puzzleId?: string;
   bootcampStageId?: string;
   nowMs?: number;
@@ -881,21 +967,25 @@ export function isAntiFarmInstantResign(input: {
   turningPoint?: number;
   playerVp?: number;
   enemyKills?: number;
-  gameOverReason?: GameOverReason;
+  gameOverReason?: GameOverReason | 'resign';
 }): boolean {
-  return (
-    (input.turningPoint ?? 1) <= 1 &&
-    (input.playerVp ?? 0) === 0 &&
-    (input.enemyKills ?? 0) === 0 &&
-    input.gameOverReason === 'resign_player'
-  );
+  const tp =
+    typeof input.turningPoint === 'number' && Number.isFinite(input.turningPoint)
+      ? Math.floor(input.turningPoint)
+      : 1;
+  const vp = clampNonNegativeInt(input.playerVp, 0);
+  const kills = clampNonNegativeInt(input.enemyKills, 0);
+  const isResign =
+    input.gameOverReason === 'resign_player' ||
+    input.gameOverReason === 'resign';
+  return tp <= 1 && vp === 0 && kills === 0 && isResign;
 }
 
 export function settleActivityRewards(
   rawProfile: CommanderAccountProfile,
   input: ActivitySettlementInput
 ): ActivitySettlementResult {
-  const nowMs = input.nowMs ?? Date.now();
+  const nowMs = sanitizeTimestampMs(input.nowMs);
   const cur = ensureDailyReset(rawProfile, nowMs);
 
   let baseGold = 0;
@@ -906,12 +996,29 @@ export function settleActivityRewards(
   let isFirstClear = false;
   let dailyWinIncremented = false;
 
-  let nextStats: CommanderCareerStats = { ...cur.stats };
-  let nextBootcampStages = [...cur.bootcampCompletedStages];
-  let nextClearedPuzzles = [...cur.clearedPuzzles];
-  let nextOwnedCosmetics = [...cur.ownedCosmeticIds];
-  let nextDailyWinCount = cur.dailyWinCount;
-  let nextDailyReplayCount = cur.dailyReplayRewardCount;
+  const curGold = clampNonNegativeInt(cur.gold, 0);
+  const curElo = sanitizeElo(cur.stats.elo, DEFAULT_STARTING_ELO);
+  const curPeakElo = Math.max(curElo, sanitizeElo(cur.stats.peakElo, curElo));
+  const nextStats: CommanderCareerStats = {
+    ...cur.stats,
+    elo: curElo,
+    peakElo: curPeakElo,
+    wins: clampNonNegativeInt(cur.stats.wins, 0),
+    losses: clampNonNegativeInt(cur.stats.losses, 0),
+    draws: clampNonNegativeInt(cur.stats.draws, 0),
+    winStreak: clampNonNegativeInt(cur.stats.winStreak, 0),
+    bestStreak: clampNonNegativeInt(cur.stats.bestStreak, 0),
+    totalMatches: clampNonNegativeInt(cur.stats.totalMatches, 0),
+    totalVpScored: clampNonNegativeInt(cur.stats.totalVpScored, 0),
+  };
+  let nextBootcampStages = dedupeStrings(cur.bootcampCompletedStages);
+  let nextClearedPuzzles = dedupeStrings(cur.clearedPuzzles);
+  let nextOwnedCosmetics = dedupeStrings([
+    ...DEFAULT_OWNED_COSMETIC_IDS,
+    ...cur.ownedCosmeticIds,
+  ]);
+  let nextDailyWinCount = clampNonNegativeInt(cur.dailyWinCount, 0);
+  let nextDailyReplayCount = clampNonNegativeInt(cur.dailyReplayRewardCount, 0);
   const unlockedCosmeticIds: string[] = [];
   const summaryLines: string[] = [];
 
@@ -919,7 +1026,7 @@ export function settleActivityRewards(
     const stageId = input.bootcampStageId ?? '';
     const reward = BOOTCAMP_STAGE_REWARDS[stageId];
     if (input.outcome === 'win' && reward) {
-      isFirstClear = !cur.bootcampCompletedStages.includes(stageId);
+      isFirstClear = !nextBootcampStages.includes(stageId);
       if (isFirstClear) {
         baseGold = reward.firstClearGold;
         xpGained = reward.firstClearXp;
@@ -933,13 +1040,16 @@ export function settleActivityRewards(
           reward.bonusCosmeticId &&
           !nextOwnedCosmetics.includes(reward.bonusCosmeticId)
         ) {
-          nextOwnedCosmetics = [...nextOwnedCosmetics, reward.bonusCosmeticId];
+          nextOwnedCosmetics = dedupeStrings([
+            ...nextOwnedCosmetics,
+            reward.bonusCosmeticId,
+          ]);
           unlockedCosmeticIds.push(reward.bonusCosmeticId);
           summaryLines.push(
             `🏅 解锁专属毕业微缩底座：【神圣双头鹰金环底座】(${reward.bonusCosmeticId})！`
           );
         }
-      } else if (cur.dailyReplayRewardCount < MAX_DAILY_REPLAY_REWARDS) {
+      } else if (nextDailyReplayCount < MAX_DAILY_REPLAY_REWARDS) {
         baseGold = reward.replayGold;
         xpGained = reward.replayXp;
         nextDailyReplayCount += 1;
@@ -955,19 +1065,20 @@ export function settleActivityRewards(
   } else if (input.kind === 'puzzle') {
     const puzzleId = input.puzzleId ?? '';
     if (input.outcome === 'win') {
-      isFirstClear = Boolean(puzzleId && !cur.clearedPuzzles.includes(puzzleId));
+      isFirstClear = Boolean(puzzleId && !nextClearedPuzzles.includes(puzzleId));
       if (isFirstClear) {
         baseGold = 150;
         xpGained = 90;
         eloDelta = 15;
-        nextStats.elo = Math.max(950, cur.stats.elo + eloDelta);
+        nextStats.elo = Math.max(MIN_COMMANDER_ELO, curElo + eloDelta);
+        nextStats.peakElo = Math.max(curPeakElo, nextStats.elo);
         nextClearedPuzzles = dedupeStrings([...nextClearedPuzzles, puzzleId]);
         nextDailyWinCount += 1;
         dailyWinIncremented = true;
         summaryLines.push(
           `🧩 实战残局首次破局：+${baseGold} 🪙、+${xpGained} XP、+${eloDelta} ELO`
         );
-      } else if (cur.dailyReplayRewardCount < MAX_DAILY_REPLAY_REWARDS) {
+      } else if (nextDailyReplayCount < MAX_DAILY_REPLAY_REWARDS) {
         baseGold = 15;
         xpGained = 20;
         nextDailyReplayCount += 1;
@@ -987,41 +1098,43 @@ export function settleActivityRewards(
     const isHighTier =
       mode === 'online_pvp' || (mode === 'pve' && aiDiff === 'veteran');
     const affectsElo = mode !== 'pvp' && (input.isRankedMatch ?? true);
-    const vp = Math.max(0, Math.floor(input.playerVp ?? 0));
+    const vp = clampNonNegativeInt(input.playerVp, 0);
 
     antiFarmTriggered = isAntiFarmInstantResign(input);
+    const effectiveOutcome: MatchOutcome = antiFarmTriggered ? 'loss' : input.outcome;
 
     nextStats.totalMatches += 1;
     nextStats.totalVpScored += vp;
 
-    if (input.outcome === 'win') {
+    if (effectiveOutcome === 'win') {
       nextStats.wins += 1;
       nextStats.winStreak += 1;
       nextStats.bestStreak = Math.max(nextStats.bestStreak, nextStats.winStreak);
       if (affectsElo) {
         const baseElo = isHighTier ? 28 : 18;
         const streakBonus = Math.min(12, (nextStats.winStreak - 1) * 4);
-        const nextElo = Math.max(950, cur.stats.elo + baseElo + streakBonus);
-        eloDelta = nextElo - cur.stats.elo;
+        const nextElo = Math.max(MIN_COMMANDER_ELO, curElo + baseElo + streakBonus);
+        eloDelta = nextElo - curElo;
         nextStats.elo = nextElo;
       }
-    } else if (input.outcome === 'loss') {
+    } else if (effectiveOutcome === 'loss') {
       nextStats.losses += 1;
       nextStats.winStreak = 0;
       if (affectsElo) {
         const lossPenalty = isHighTier ? -14 : -18;
-        const nextElo = Math.max(950, cur.stats.elo + lossPenalty);
-        eloDelta = nextElo - cur.stats.elo;
+        const nextElo = Math.max(MIN_COMMANDER_ELO, curElo + lossPenalty);
+        eloDelta = nextElo - curElo;
         nextStats.elo = nextElo;
       }
     } else {
       nextStats.draws += 1;
       if (affectsElo) {
-        const nextElo = Math.max(950, cur.stats.elo + 4);
-        eloDelta = nextElo - cur.stats.elo;
+        const nextElo = Math.max(MIN_COMMANDER_ELO, curElo + 4);
+        eloDelta = nextElo - curElo;
         nextStats.elo = nextElo;
       }
     }
+    nextStats.peakElo = Math.max(curPeakElo, nextStats.elo);
 
     if (antiFarmTriggered) {
       baseGold = 0;
@@ -1032,12 +1145,12 @@ export function settleActivityRewards(
       );
     } else {
       vpBonusGold = Math.min(60, vp * 5);
-      if (input.outcome === 'win') {
+      if (effectiveOutcome === 'win') {
         baseGold = isHighTier ? 150 : 120;
         xpGained = isHighTier ? 130 : 110;
         nextDailyWinCount += 1;
         dailyWinIncremented = true;
-      } else if (input.outcome === 'draw') {
+      } else if (effectiveOutcome === 'draw') {
         baseGold = 75;
         xpGained = 75;
       } else {
@@ -1081,7 +1194,7 @@ export function settleActivityRewards(
     ...cur,
     level: xpProgress.level,
     xp: xpProgress.xp,
-    gold: cur.gold + totalGoldGained,
+    gold: curGold + totalGoldGained,
     ownedCosmeticIds: nextOwnedCosmetics,
     bootcampCompletedStages: nextBootcampStages,
     clearedPuzzles: nextClearedPuzzles,
@@ -1161,7 +1274,7 @@ export function claimDailyChestTier(
   tier: 1 | 2 | 3,
   nowMs?: number
 ): DailyChestClaimResult {
-  const ts = nowMs ?? Date.now();
+  const ts = sanitizeTimestampMs(nowMs);
   const cur = ensureDailyReset(rawProfile, ts);
   const def = DAILY_CHEST_TIERS.find((t) => t.tier === tier);
   if (!def) {
@@ -1202,6 +1315,7 @@ export function claimDailyChestTier(
     };
   }
 
+  const curGold = clampNonNegativeInt(cur.gold, 0);
   const xpProgress = applyXpAndLevelProgress(cur.level, cur.xp, def.xpReward);
   const totalGold =
     def.goldReward + xpProgress.levelUpGold + xpProgress.prestigeGold;
@@ -1210,7 +1324,7 @@ export function claimDailyChestTier(
     ...cur,
     level: xpProgress.level,
     xp: xpProgress.xp,
-    gold: cur.gold + totalGold,
+    gold: curGold + totalGold,
     dailyChestClaimedTiers: dedupeChestTiers([
       ...cur.dailyChestClaimedTiers,
       tier,
@@ -1284,9 +1398,10 @@ export function purchaseRosterWithGold(
     };
   }
 
+  const curGold = clampNonNegativeInt(profile.gold, 0);
   const price = ROSTER_UNLOCK_PRICES[rosterId];
-  if (profile.gold < price) {
-    const shortfall = price - profile.gold;
+  if (curGold < price) {
+    const shortfall = price - curGold;
     return {
       ok: false,
       profile,
@@ -1299,9 +1414,9 @@ export function purchaseRosterWithGold(
 
   const updated: CommanderAccountProfile = {
     ...profile,
-    gold: profile.gold - price,
+    gold: curGold - price,
     unlockedRosterIds: dedupeRosterIds([...profile.unlockedRosterIds, rosterId]),
-    updatedAt: nowMs ?? Date.now(),
+    updatedAt: sanitizeTimestampMs(nowMs),
   };
 
   return {
@@ -1341,9 +1456,10 @@ export function purchaseCosmeticWithGold(
     };
   }
 
+  const curGold = clampNonNegativeInt(profile.gold, 0);
   const cleanPrice = Math.floor(priceGold);
-  if (profile.gold < cleanPrice) {
-    const shortfall = cleanPrice - profile.gold;
+  if (curGold < cleanPrice) {
+    const shortfall = cleanPrice - curGold;
     return {
       ok: false,
       profile,
@@ -1356,9 +1472,9 @@ export function purchaseCosmeticWithGold(
 
   const updated: CommanderAccountProfile = {
     ...profile,
-    gold: profile.gold - cleanPrice,
+    gold: curGold - cleanPrice,
     ownedCosmeticIds: dedupeStrings([...profile.ownedCosmeticIds, id]),
-    updatedAt: nowMs ?? Date.now(),
+    updatedAt: sanitizeTimestampMs(nowMs),
   };
 
   return {
@@ -1419,7 +1535,7 @@ export function equipCosmeticOnProfile(
     profile: {
       ...profile,
       equippedCosmetics: nextEq,
-      updatedAt: nowMs ?? Date.now(),
+      updatedAt: sanitizeTimestampMs(nowMs),
     },
   };
 }
@@ -1436,7 +1552,7 @@ export function saveRosterLoadoutPreset(
       ...profile.savedLoadouts,
       [rosterId]: { ...squadCustom },
     },
-    updatedAt: nowMs ?? Date.now(),
+    updatedAt: sanitizeTimestampMs(nowMs),
   };
 }
 
@@ -1646,7 +1762,7 @@ export function importOfflineSyncCode(
   }
 
   const payload = body.slice(0, dotIdx);
-  const checksum = body.slice(dotIdx + 1).toLowerCase();
+  const checksum = body.slice(dotIdx + 1);
   if (!/^[0-9a-f]{8}$/.test(checksum)) {
     return {
       ok: false,
@@ -1684,7 +1800,10 @@ export function importOfflineSyncCode(
     }
     return {
       ok: true,
-      profile: normalizeCommanderAccount(parsed, nowMs),
+      profile: normalizeCommanderAccount(
+        parsed,
+        nowMs !== undefined ? sanitizeTimestampMs(nowMs) : undefined
+      ),
     };
   } catch {
     return {
@@ -1837,6 +1956,8 @@ export function getQuickPlayPresetForRoster(
 export interface QuickPlayOptions {
   rosterId?: RosterVariantId;
   enemyRosterId?: RosterVariantId;
+  killzoneId?: KillzoneId;
+  critOpId?: CritOpId;
   aiDifficulty?: AiDifficulty;
   isRankedMatch?: boolean;
   coachMode?: boolean;
@@ -1903,11 +2024,11 @@ export function buildQuickPlayBattleState(
       ? savedPlayerCustom
       : playerPreset.squadCustom;
 
-  const mapId = resolveFairNineMapKillzoneId(rng);
+  const mapId = options?.killzoneId ?? resolveFairNineMapKillzoneId(rng);
   const killzone =
     KILLZONES.find((k) => k.id === mapId) ?? KILLZONES[0];
 
-  const critOpId = resolveCritOpFromD6(rollD6(rng));
+  const critOpId = options?.critOpId ?? resolveCritOpFromD6(rollD6(rng));
   const critOp =
     CRIT_OPS.find((c) => c.id === critOpId) ?? CRIT_OPS[0];
 

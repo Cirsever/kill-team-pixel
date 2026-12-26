@@ -38,6 +38,8 @@ await build({
 
 const cssPath = path.join(outDir, 'bundle.css');
 const jsPath = path.join(outDir, 'bundle.js');
+const faviconPath = path.resolve('public', 'favicon.svg');
+const faviconB64 = fs.readFileSync(faviconPath).toString('base64');
 const css = fs.existsSync(cssPath) ? fs.readFileSync(cssPath, 'utf8') : '';
 const js = fs
   .readFileSync(jsPath, 'utf8')
@@ -48,11 +50,13 @@ const html = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,${faviconB64}" />
   <title>杀戮小队：战棋对弈 · Kill Team Chibi Ops</title>
   <style>${css}</style>
 </head>
 <body>
   <div id="root"></div>
+  <script>window.__KT_STANDALONE_SINGLEFILE__=true;</script>
   <script>${js}</script>
 </body>
 </html>

@@ -246,11 +246,31 @@ function checkStandaloneHtml(repoRoot, requireStandalone) {
   if (!/<style>[\s\S]{20000,}<\/style>/i.test(html)) {
     errors.push('Standalone HTML missing substantial inline <style> block');
   }
-  if (!/<script>[\s\S]{200000,}<\/script>\s*<\/body>/i.test(html)) {
-    errors.push('Standalone HTML missing properly closed inline <script> block before </body>');
+  const flagMatch =
+    /<script>\s*window\.__KT_STANDALONE_SINGLEFILE__\s*=\s*true\s*;?\s*<\/script>/i.exec(html);
+  if (!flagMatch) {
+    errors.push(
+      'Standalone HTML missing <script>window.__KT_STANDALONE_SINGLEFILE__=true;</script> boot flag'
+    );
   }
 
-  // Zero external script/stylesheet asset leaks
+  const lastScriptOpen = html.lastIndexOf('<script>');
+  const lastScriptClose = html.lastIndexOf('</script>');
+  const bodyClose = html.lastIndexOf('</body>');
+  const hasValidMainScript =
+    lastScriptOpen !== -1 &&
+    lastScriptClose > lastScriptOpen + 200_000 &&
+    bodyClose > lastScriptClose &&
+    html.slice(lastScriptClose + '</script>'.length, bodyClose).trim() === '';
+  if (!hasValidMainScript) {
+    errors.push('Standalone HTML missing properly closed inline <script> block before </body>');
+  } else if (flagMatch && flagMatch.index >= lastScriptOpen) {
+    errors.push(
+      'Standalone HTML must inject window.__KT_STANDALONE_SINGLEFILE__=true BEFORE the main bundle <script>'
+    );
+  }
+
+  // Zero external script/stylesheet asset leaks (inline data: URI favicon is required & allowed)
   const headAndBodyOuter = html
     .replace(/<style>[\s\S]*?<\/style>/gi, '<style></style>')
     .replace(/<script>[\s\S]*?<\/script>/gi, '<script></script>');
@@ -258,8 +278,23 @@ function checkStandaloneHtml(repoRoot, requireStandalone) {
   if (/<script\b[^>]*\bsrc=/i.test(headAndBodyOuter)) {
     errors.push('Standalone HTML must not include external <script src="..."> tags');
   }
-  if (/<link\b[^>]*\bhref=/i.test(headAndBodyOuter)) {
-    errors.push('Standalone HTML must not include external <link href="..."> tags');
+  const linkHrefRe = /<link\b[^>]*\bhref=["']([^"']+)["'][^>]*>/gi;
+  let linkMatch;
+  while ((linkMatch = linkHrefRe.exec(headAndBodyOuter)) !== null) {
+    if (!/^data:/i.test(linkMatch[1].trim())) {
+      errors.push(
+        `Standalone HTML must not include external <link href="${linkMatch[1]}"> tags`
+      );
+    }
+  }
+  if (
+    !/<link\b[^>]*rel=["']icon["'][^>]*href=["']data:image\/svg\+xml;base64,[A-Za-z0-9+/=]{20,}["'][^>]*>/i.test(
+      headAndBodyOuter
+    )
+  ) {
+    errors.push(
+      'Standalone HTML must inline public/favicon.svg as <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,..." />'
+    );
   }
 
   for (const marker of [

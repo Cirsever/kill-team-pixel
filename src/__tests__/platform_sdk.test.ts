@@ -22,6 +22,7 @@ interface MutableGlobalScope {
   __KT_API_BASE_URL__?: string;
   __KT_BOOT_ROOM_CODE__?: string;
   __KT_WX_MINIGAME_BRIDGE__?: unknown;
+  __KT_STANDALONE_SINGLEFILE__?: boolean;
 }
 
 const savedGlobals: Record<string, PropertyDescriptor | undefined> = {};
@@ -40,6 +41,7 @@ const TRACKED_KEYS: Array<keyof MutableGlobalScope> = [
   '__KT_API_BASE_URL__',
   '__KT_BOOT_ROOM_CODE__',
   '__KT_WX_MINIGAME_BRIDGE__',
+  '__KT_STANDALONE_SINGLEFILE__',
 ];
 
 function setGlobal<K extends keyof MutableGlobalScope>(key: K, value: MutableGlobalScope[K]): void {
@@ -70,6 +72,7 @@ beforeEach(() => {
   deleteGlobal('__KT_API_BASE_URL__');
   deleteGlobal('__KT_BOOT_ROOM_CODE__');
   deleteGlobal('__KT_WX_MINIGAME_BRIDGE__');
+  deleteGlobal('__KT_STANDALONE_SINGLEFILE__');
 });
 
 afterEach(() => {
@@ -209,7 +212,42 @@ describe('platform.viewport', () => {
     expect(cssVars.get('--kt-safe-top')).toBe('44px');
     expect(cssVars.get('--kt-safe-bottom')).toBe('34px');
     expect(cssVars.get('--kt-capsule-pad-right')).toBe('104px');
-    expect(cssVars.get('--kt-capsule-bar-h')).toBe('32px');
+    expect(cssVars.get('--kt-capsule-bar-h')).toBe('38px');
+
+    // Partial WeChat query (?capRight=104&safeTop=44 without capTop/capBottom) still enforces >= 38px
+    cssVars.clear();
+    setGlobal('window', {
+      innerWidth: 390,
+      innerHeight: 844,
+      location: {
+        protocol: 'https:',
+        search: '?wxEnv=miniprogram&safeTop=44&capRight=104',
+        pathname: '/',
+        origin: 'https://game.example.com',
+        hash: '',
+      },
+    });
+    platform.viewport.installSafeAreaCssVars();
+    expect(cssVars.get('--kt-safe-top')).toBe('44px');
+    expect(cssVars.get('--kt-capsule-pad-right')).toBe('104px');
+    expect(cssVars.get('--kt-capsule-bar-h')).toBe('38px');
+
+    // Desktop web (no capsule) keeps --kt-capsule-bar-h at 0px
+    cssVars.clear();
+    setGlobal('window', {
+      innerWidth: 1440,
+      innerHeight: 900,
+      location: {
+        protocol: 'https:',
+        search: '',
+        pathname: '/',
+        origin: 'https://game.example.com',
+        hash: '',
+      },
+    });
+    platform.viewport.installSafeAreaCssVars();
+    expect(cssVars.get('--kt-capsule-pad-right')).toBe('0px');
+    expect(cssVars.get('--kt-capsule-bar-h')).toBe('0px');
   });
 
   it('computes capsulePadRightPx from native wx.getMenuButtonBoundingClientRect', () => {
@@ -611,6 +649,75 @@ describe('platform.apiClient & platform.auth', () => {
 
     // When explicit API base URL is configured, isStaticPagesHostWithoutApi() returns false
     setGlobal('__KT_API_BASE_URL__', 'https://api.example.com');
+    expect(platform.env.isStaticPagesHostWithoutApi()).toBe(false);
+  });
+
+  it('short-circuits /api/* with 0 fetch calls in standalone single-file mode on generic static HTTP hosts (BUG-W7-01)', async () => {
+    // 1. Standalone single-file boot flag on generic static host (even when served as /index.html on 127.0.0.1:4174)
+    setGlobal('__KT_STANDALONE_SINGLEFILE__', true);
+    setGlobal('window', {
+      __KT_STANDALONE_SINGLEFILE__: true,
+      location: {
+        protocol: 'http:',
+        hostname: '127.0.0.1',
+        search: '',
+        pathname: '/index.html',
+        origin: 'http://127.0.0.1:4174',
+        hash: '',
+      },
+    });
+    expect(platform.env.isStaticPagesHostWithoutApi()).toBe(true);
+
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(new Error('Should NOT issue any network fetch in standalone single-file mode'));
+    setGlobal('fetch', fetchMock);
+
+    const guestProfile = {
+      schemaVersion: 2,
+      uid: 'guest_standalone',
+      authMode: 'guest',
+      nickname: '离线单文件指挥官',
+      level: 2,
+      xp: 40,
+      gold: 350,
+      unlockedRosterIds: ['aod_intercession', 'sw_wolf_scouts', 'ork_kommandos'],
+      ownedCosmeticIds: ['skin_default'],
+      updatedAt: 2000,
+    };
+
+    const syncRes = await platform.auth.syncProfileToCloud(guestProfile);
+    expect(syncRes.ok).toBe(true);
+    expect(syncRes.offline).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    const loginRes = await platform.auth.loginWebAccount('SoloOps', 'fenris2026', guestProfile);
+    expect(loginRes.ok).toBe(true);
+    expect(loginRes.offline).toBe(true);
+    expect(loginRes.data?.session.uid).toMatch(/^acc_local_/);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // 2. Even without the boot flag, non-index standalone *.html pathname on static HTTP short-circuits cleanly
+    deleteGlobal('__KT_STANDALONE_SINGLEFILE__');
+    setGlobal('window', {
+      location: {
+        protocol: 'http:',
+        hostname: '127.0.0.1',
+        search: '',
+        pathname: '/kill-team-pixel-standalone.html',
+        origin: 'http://127.0.0.1:4174',
+        hash: '',
+      },
+    });
+    expect(platform.env.isStaticPagesHostWithoutApi()).toBe(true);
+    const roomRes = await platform.apiClient.createRoom({ rosterId: 'aod_intercession' });
+    expect(roomRes.ok).toBe(false);
+    expect(roomRes.offline).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // 3. Explicit __KT_API_BASE_URL__ override still enables remote API in standalone single-file mode
+    setGlobal('__KT_STANDALONE_SINGLEFILE__', true);
+    setGlobal('__KT_API_BASE_URL__', 'https://api.killteam.example.com');
     expect(platform.env.isStaticPagesHostWithoutApi()).toBe(false);
   });
 });

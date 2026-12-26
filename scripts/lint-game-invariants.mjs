@@ -2,9 +2,9 @@
 /**
  * Kill Team: Chibi Ops — Shift-Left Engineering & Dual-Platform Invariant Linter.
  *
- * Pure Node.js (zero external npm deps). Enforces 29 hard gates:
- *   - INV-01..15: Gameplay rules, visual budget, UI polish, anti-regression & cross-file parity
- *   - WX-01..14 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host portability & safety
+ * Pure Node.js (zero external npm deps). Enforces 35 hard gates:
+ *   - INV-01..19: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish & cross-file parity
+ *   - WX-01..16 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host & Standalone Zero-404 portability & safety
  *
  * Exports every rule checker so Vitest can prove negative ("watch-it-fail") detection.
  */
@@ -1646,7 +1646,527 @@ export function checkWx14MobilePanelSafeArea(cssFilesMap) {
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 29 RULES) ====================
+/** INV-16: Dead-operative cleanup, reserve-safe firefight entry & non-stalling AI handover */
+export function checkInv16DeadOperativeAndHandoverSafety(gameLogicSrc) {
+  const violations = [];
+  const clean = stripJsCommentsPreservingLines(gameLogicSrc);
+
+  // 1. applyDamageToOperative must clear isCounteracting, onGuard, and ap when killed
+  const dmgIdx = clean.indexOf('export function applyDamageToOperative');
+  if (dmgIdx === -1) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: 1,
+      detail: 'Missing applyDamageToOperative export',
+    });
+  } else {
+    const dmgBody = extractFunctionBody(clean, dmgIdx) ?? '';
+    if (
+      !/isCounteracting\s*:\s*killed\s*\?\s*false\b/.test(dmgBody) ||
+      !/onGuard\s*:\s*killed\s*\?\s*false\b/.test(dmgBody) ||
+      !/ap\s*:\s*killed\s*\?\s*0\b/.test(dmgBody)
+    ) {
+      violations.push({
+        file: 'src/engine/gameLogic.ts',
+        line: getLineNumberFromIndex(clean, dmgIdx),
+        detail:
+          'applyDamageToOperative must clear isCounteracting, onGuard, and ap when killed is true (prevents dead active/counteracting corpses)',
+      });
+    }
+  }
+
+  // 2. finalizeBattle must clear stale isCounteracting flags on operatives
+  const finIdx = clean.indexOf('export function finalizeBattle');
+  if (finIdx === -1) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: 1,
+      detail: 'Missing finalizeBattle export',
+    });
+  } else {
+    const finBody = extractFunctionBody(clean, finIdx) ?? '';
+    if (!/isCounteracting\s*:\s*false/.test(finBody)) {
+      violations.push({
+        file: 'src/engine/gameLogic.ts',
+        line: getLineNumberFromIndex(clean, finIdx),
+        detail: 'finalizeBattle must clear isCounteracting: false on operatives when ending the match',
+      });
+    }
+  }
+
+  // 3. commitStrategyPhaseToFirefight must filter !o.inReserve when selecting firstCandidate
+  const commitIdx = clean.indexOf('export function commitStrategyPhaseToFirefight');
+  if (commitIdx === -1) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: 1,
+      detail: 'Missing commitStrategyPhaseToFirefight export',
+    });
+  } else {
+    const commitBody = extractFunctionBody(clean, commitIdx) ?? '';
+    const candMatch = /const\s+firstCandidate\s*=([\s\S]*?);/.exec(commitBody);
+    if (!candMatch || !/!\s*[a-zA-Z0-9_]+\.inReserve\b/.test(candMatch[1])) {
+      violations.push({
+        file: 'src/engine/gameLogic.ts',
+        line: getLineNumberFromIndex(clean, commitIdx),
+        detail:
+          'commitStrategyPhaseToFirefight firstCandidate must filter !o.inReserve so reserve operatives are never selected on-board in Firefight',
+      });
+    }
+  }
+
+  // 4. executeSingleAiActivation must not blindly passCounteractWindow when candidates.length === 0 outside Counteract
+  const aiIdx = clean.indexOf('export function executeSingleAiActivation');
+  if (aiIdx === -1) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: 1,
+      detail: 'Missing executeSingleAiActivation export',
+    });
+  } else {
+    const aiBody = extractFunctionBody(clean, aiIdx) ?? '';
+    const barePass = /if\s*\(\s*candidates\.length\s*===\s*0\s*\)\s*\{\s*return\s+passCounteractWindow\s*\([^)]*\)\s*;\s*\}/.exec(
+      aiBody
+    );
+    if (barePass) {
+      violations.push({
+        file: 'src/engine/gameLogic.ts',
+        line: getLineNumberFromIndex(clean, aiIdx + barePass.index),
+        detail:
+          'executeSingleAiActivation must guard candidates.length === 0 with isCounteractWindow and hand off/advance TP otherwise (prevents silent soft-lock)',
+      });
+    }
+  }
+
+  // 5. scoreEndOfTurningPointAndAdvance must guard dead operatives (o.hp <= 0) so corpses never regain AP
+  const tpIdx = clean.indexOf('export function scoreEndOfTurningPointAndAdvance');
+  if (tpIdx === -1) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: 1,
+      detail: 'Missing scoreEndOfTurningPointAndAdvance export',
+    });
+  } else {
+    const tpBody = extractFunctionBody(clean, tpIdx) ?? '';
+    if (!/if\s*\(\s*[a-zA-Z0-9_]+\.hp\s*<=\s*0\s*\)/.test(tpBody)) {
+      violations.push({
+        file: 'src/engine/gameLogic.ts',
+        line: getLineNumberFromIndex(clean, tpIdx),
+        detail:
+          'scoreEndOfTurningPointAndAdvance must guard dead operatives (o.hp <= 0) with ap: 0 so slain units never refill AP on new Turning Points',
+      });
+    }
+  }
+
+  return violations;
+}
+
+/** INV-17: Combat modal tutorial external docking (.kt-parchment-modal) & Bootcamp winner next-stage CTA */
+export function checkInv17CombatTutorialDockAndBootcampVictory(tutorialOverlaySrc, appSrc) {
+  const violations = [];
+  const tutClean = stripJsCommentsPreservingLines(tutorialOverlaySrc ?? '');
+  const appClean = stripJsCommentsPreservingLines(appSrc ?? '');
+
+  const hasCombatModalMeasure =
+    /\.kt-parchment-modal\b|\.combat-modal\b/.test(tutClean) &&
+    /shootingModal/.test(tutClean) &&
+    /meleeModal/.test(tutClean);
+  const hasUnderfootProtection = /\.underfoot-inspector-bar\b/.test(tutClean);
+
+  if (!hasCombatModalMeasure) {
+    violations.push({
+      file: 'src/components/GuidedTutorialOverlay.tsx',
+      line: 1,
+      detail:
+        'GuidedTutorialOverlay must measure .kt-parchment-modal / .combat-modal when shootingModal or meleeModal is open and dock clear of dice pools (INV-17)',
+    });
+  }
+  if (!hasUnderfootProtection) {
+    violations.push({
+      file: 'src/components/GuidedTutorialOverlay.tsx',
+      line: 1,
+      detail:
+        'GuidedTutorialOverlay must include .underfoot-inspector-bar in bottomProtectedTop clamping (INV-17)',
+    });
+  }
+
+  const hasBootcampWinnerCheck =
+    /gameState\.bootcampStageId\s*&&\s*gameState\.winner\s*===\s*['"]player['"]/.test(
+      appClean
+    );
+  const hasNextBootcampBtn = /gameover-next-bootcamp-btn/.test(appClean);
+
+  if (!hasBootcampWinnerCheck || !hasNextBootcampBtn) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        "App.tsx must check gameState.bootcampStageId && gameState.winner === 'player' for Bootcamp victory & gameover-next-bootcamp-btn progression (INV-17)",
+    });
+  }
+
+  return violations;
+}
+
+/** WX-15: Modal backdrop WeChat capsule clearance (--kt-capsule-bar-h >= 36 when capRight > 0, and .kt-modal-backdrop / .hub-modal-backdrop padding-top) */
+export function checkWx15ModalCapsuleClearance(viewportSrc, cssFilesMap) {
+  const violations = [];
+  const vpClean = stripJsCommentsPreservingLines(viewportSrc ?? '');
+  const fnIdx = vpClean.indexOf('installSafeAreaCssVars');
+  const vpBody = fnIdx !== -1 ? (extractFunctionBody(vpClean, fnIdx) ?? vpClean.slice(fnIdx)) : vpClean;
+
+  const setsCapsuleBarVar = /--kt-capsule-bar-h\b/.test(vpBody);
+  const capRightGuardMatch = /capsulePadRightPx\s*>\s*0([^;]{0,120})/.exec(vpBody);
+  let hasMinFloor36 = false;
+  if (capRightGuardMatch) {
+    const nums = [...capRightGuardMatch[1].matchAll(/\b(\d+)\b/g)].map((m) => Number(m[1]));
+    hasMinFloor36 = nums.some((n) => n >= 36);
+  }
+  if (!setsCapsuleBarVar || !capRightGuardMatch || !hasMinFloor36) {
+    violations.push({
+      file: 'src/platform/viewport.ts',
+      line: fnIdx !== -1 ? getLineNumberFromIndex(vpClean, fnIdx) : 1,
+      detail:
+        'installSafeAreaCssVars must set --kt-capsule-bar-h with a >= 36px floor whenever capsulePadRightPx > 0 (WX-15)',
+    });
+  }
+
+  const requiredBackdrops = [
+    { selector: '.kt-modal-backdrop', re: /\.kt-modal-backdrop\b/, fallbackFile: 'src/index.css', ok: false },
+    { selector: '.hub-modal-backdrop', re: /\.hub-modal-backdrop\b/, fallbackFile: 'src/components/hub-v2.css', ok: false },
+  ];
+
+  for (const [relPath, raw] of Object.entries(cssFilesMap ?? {})) {
+    const clean = stripCssCommentsPreservingLines(raw);
+    const ruleRe = /([^{}@;]+)\{([^{}]*)\}/g;
+    let m;
+    while ((m = ruleRe.exec(clean)) !== null) {
+      const sel = m[1].trim();
+      const body = m[2];
+      for (const req of requiredBackdrops) {
+        if (!req.re.test(sel)) continue;
+        const decls = body
+          .split(';')
+          .map((d) => d.trim())
+          .filter(Boolean)
+          .map((d) => {
+            const colon = d.indexOf(':');
+            if (colon === -1) return null;
+            return {
+              prop: d.slice(0, colon).trim().toLowerCase(),
+              val: d.slice(colon + 1).trim(),
+            };
+          })
+          .filter(Boolean);
+
+        let topHasSafeTop = false;
+        let topHasCapsuleBarH = false;
+        for (const decl of decls) {
+          if (decl.prop === 'padding') {
+            topHasSafeTop = /--kt-safe-top\b/.test(decl.val);
+            topHasCapsuleBarH = /--kt-capsule-bar-h\b/.test(decl.val);
+          } else if (decl.prop === 'padding-top') {
+            topHasSafeTop = /--kt-safe-top\b/.test(decl.val);
+            topHasCapsuleBarH = /--kt-capsule-bar-h\b/.test(decl.val);
+          }
+        }
+        if (topHasSafeTop && topHasCapsuleBarH) {
+          req.ok = true;
+        } else {
+          violations.push({
+            file: relPath,
+            line: getLineNumberFromIndex(clean, m.index),
+            detail: `${req.selector} padding-top must reference both --kt-safe-top and --kt-capsule-bar-h so modals clear the WeChat capsule (WX-15)`,
+          });
+        }
+      }
+    }
+  }
+
+  for (const req of requiredBackdrops) {
+    if (!req.ok && !violations.some((v) => v.detail.includes(req.selector))) {
+      violations.push({
+        file: req.fallbackFile,
+        line: 1,
+        detail: `Missing ${req.selector} rule with padding-top referencing both --kt-safe-top and --kt-capsule-bar-h (WX-15)`,
+      });
+    }
+  }
+
+  return violations;
+}
+
+/** INV-18: Deep KT3E multi-rule combination guards across src/engine/ (Heavy, Obscured, Brutal, Blast+Torrent, Guard Stun, Hatchway 1", Counteract repeat lock & Storm exception) */
+export function checkInv18Kt3eCombinationGuards(gameLogicSrc, geometrySrc, combatSrc) {
+  const violations = [];
+  const glClean = stripJsCommentsPreservingLines(gameLogicSrc ?? '');
+  const geoClean = stripJsCommentsPreservingLines(geometrySrc ?? '');
+  const cmbClean = stripJsCommentsPreservingLines(combatSrc ?? '');
+
+  // 1. geometry.ts: computeFreeMovePreview must enforce Counteract action-repeat lock & post-Heavy-shoot movement lock
+  const moveIdx = geoClean.indexOf('export function computeFreeMovePreview');
+  const moveBody = moveIdx !== -1 ? (extractFunctionBody(geoClean, moveIdx) ?? '') : '';
+  if (!moveBody || !/actionsPerformedThisTurn/.test(moveBody) || !/isMoveBlockedByHeavyShot/.test(moveBody)) {
+    violations.push({
+      file: 'src/engine/geometry.ts',
+      line: moveIdx !== -1 ? getLineNumberFromIndex(geoClean, moveIdx) : 1,
+      detail:
+        'computeFreeMovePreview must guard Counteract actionsPerformedThisTurn repeat lock and isMoveBlockedByHeavyShot post-Heavy-shoot lock (INV-18)',
+    });
+  }
+
+  // 2. geometry.ts: evaluateShootingTarget must enforce Counteract shoot-repeat lock & isHeavyWeaponBlockedByMove
+  const evalIdx = geoClean.indexOf('export function evaluateShootingTarget');
+  const evalBody = evalIdx !== -1 ? (extractFunctionBody(geoClean, evalIdx) ?? '') : '';
+  if (!evalBody || !/actionsPerformedThisTurn/.test(evalBody) || !/isHeavyWeaponBlockedByMove/.test(evalBody)) {
+    violations.push({
+      file: 'src/engine/geometry.ts',
+      line: evalIdx !== -1 ? getLineNumberFromIndex(geoClean, evalIdx) : 1,
+      detail:
+        'evaluateShootingTarget must guard Counteract actionsPerformedThisTurn repeat lock and isHeavyWeaponBlockedByMove (INV-18)',
+    });
+  }
+
+  // 3. combat.ts: rollWeaponAttackPool must enforce Obscured crit suppression BEFORE Punishing/Rending
+  const rollIdx = cmbClean.indexOf('export function rollWeaponAttackPool');
+  const rollBody = rollIdx !== -1 ? (extractFunctionBody(cmbClean, rollIdx) ?? '') : '';
+  const obsPos = rollBody.search(/targeting\?\.obscured/);
+  const punishPos = rollBody.search(/\bhasPunishing\b/);
+  if (!rollBody || obsPos === -1 || (punishPos !== -1 && obsPos > punishPos)) {
+    violations.push({
+      file: 'src/engine/combat.ts',
+      line: rollIdx !== -1 ? getLineNumberFromIndex(cmbClean, rollIdx) : 1,
+      detail:
+        'rollWeaponAttackPool must evaluate targeting?.obscured crit suppression BEFORE hasPunishing/hasRending so obscured shots never retain Crits or Punishing hits (INV-18)',
+    });
+  }
+
+  // 4. combat.ts: resolveMeleeStep must reject Brutal Normal parries BEFORE myPool.splice destroys the die
+  const meleeIdx = cmbClean.indexOf('export function resolveMeleeStep');
+  const meleeBody = meleeIdx !== -1 ? (extractFunctionBody(cmbClean, meleeIdx) ?? '') : '';
+  const brutalPos = meleeBody.search(/rules\.includes\(\s*['"]brutal['"]\s*\)/);
+  const splicePos = meleeBody.search(/myPool\.splice\s*\(/);
+  if (!meleeBody || brutalPos === -1 || splicePos === -1 || brutalPos > splicePos) {
+    violations.push({
+      file: 'src/engine/combat.ts',
+      line: meleeIdx !== -1 ? getLineNumberFromIndex(cmbClean, meleeIdx) : 1,
+      detail:
+        'resolveMeleeStep must reject Brutal Normal parries BEFORE myPool.splice() so illegal parries never destroy the player die (INV-18)',
+    });
+  }
+
+  // 5. gameLogic.ts: Blast + Torrent secondary resolver handles both rules and triggers finalizeBattle on wipeout
+  const blastIdx = glClean.indexOf('export function resolveBlastOrTorrentSecondariesImmediate');
+  const collectIdx = glClean.indexOf('export function collectBlastOrTorrentSecondaryTargets');
+  const blastBody = blastIdx !== -1 ? (extractFunctionBody(glClean, blastIdx) ?? '') : '';
+  const collectBody = collectIdx !== -1 ? (extractFunctionBody(glClean, collectIdx) ?? '') : '';
+  if (
+    !collectBody ||
+    !/blast_2/.test(collectBody) ||
+    !/torrent_2/.test(collectBody) ||
+    !blastBody ||
+    !/finalizeBattle\s*\(/.test(blastBody)
+  ) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: blastIdx !== -1 ? getLineNumberFromIndex(glClean, blastIdx) : 1,
+      detail:
+        'Blast/Torrent secondary target collector & resolver must cover both blast_2 and torrent_2 and invoke finalizeBattle on secondary wipeout (INV-18)',
+    });
+  }
+
+  // 6. gameLogic.ts: applyDamageToOperative must clear onGuard on stun (applyStun), Counteract must gate Wolf Scouts Conceal by isPointInStorm, and toggleHatchwayDoor must check pointToRectDist
+  const dmgIdx = glClean.indexOf('export function applyDamageToOperative');
+  const dmgBody = dmgIdx !== -1 ? (extractFunctionBody(glClean, dmgIdx) ?? '') : '';
+  if (!dmgBody || !/onGuard\s*:[^\n]*applyStun\s*\?\s*false\b/.test(dmgBody)) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: dmgIdx !== -1 ? getLineNumberFromIndex(glClean, dmgIdx) : 1,
+      detail:
+        'applyDamageToOperative must clear onGuard = false when applyStun is true (INV-18)',
+    });
+  }
+
+  const counterIdx = glClean.indexOf('export function getEligibleCounteractOperatives');
+  const counterBody = counterIdx !== -1 ? (extractFunctionBody(glClean, counterIdx) ?? '') : '';
+  if (!counterBody || !/isPointInStorm\s*\(/.test(counterBody)) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: counterIdx !== -1 ? getLineNumberFromIndex(glClean, counterIdx) : 1,
+      detail:
+        'getEligibleCounteractOperatives must gate Wolf Scouts Conceal Counteract with isPointInStorm() (INV-18)',
+    });
+  }
+
+  const doorIdx = glClean.indexOf('export function toggleHatchwayDoor');
+  const doorBody = doorIdx !== -1 ? (extractFunctionBody(glClean, doorIdx) ?? '') : '';
+  if (!doorBody || !/pointToRectDist\s*\(/.test(doorBody)) {
+    violations.push({
+      file: 'src/engine/gameLogic.ts',
+      line: doorIdx !== -1 ? getLineNumberFromIndex(glClean, doorIdx) : 1,
+      detail:
+        'toggleHatchwayDoor must validate 1" proximity via pointToRectDist() before toggling door state (INV-18)',
+    });
+  }
+
+  return violations;
+}
+
+/** WX-16: Standalone single-file zero-404 polish (inline data:image/svg+xml favicon, __KT_STANDALONE_SINGLEFILE__ boot flag & /api/* short-circuit) */
+export function checkWx16StandaloneZeroNetworkPolish(bundleSingleSrc, envSrc, apiClientSrc) {
+  const violations = [];
+  const bundleClean = stripJsCommentsPreservingLines(bundleSingleSrc ?? '');
+  const envClean = stripJsCommentsPreservingLines(envSrc ?? '');
+  const apiClean = stripJsCommentsPreservingLines(apiClientSrc ?? '');
+
+  // 1. scripts/bundle-single.mjs must embed public/favicon.svg as inline data:image/svg+xml;base64
+  const hasInlineFavicon =
+    /favicon\.svg/.test(bundleClean) &&
+    /<link\b[^>]*rel=["']icon["'][^>]*href=["']data:image\/svg\+xml;base64,/i.test(bundleClean);
+  if (!hasInlineFavicon) {
+    violations.push({
+      file: 'scripts/bundle-single.mjs',
+      line: 1,
+      detail:
+        'scripts/bundle-single.mjs must inline public/favicon.svg as <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,..." /> (WX-16)',
+    });
+  }
+
+  // 2. scripts/bundle-single.mjs must inject window.__KT_STANDALONE_SINGLEFILE__=true before the bundle <script>
+  const flagMatch = /window\.__KT_STANDALONE_SINGLEFILE__\s*=\s*true/.exec(bundleClean);
+  const bundleScriptMatch = /<script>\$\{js\}<\/script>/.exec(bundleClean);
+  if (!flagMatch || (bundleScriptMatch && flagMatch.index > bundleScriptMatch.index)) {
+    violations.push({
+      file: 'scripts/bundle-single.mjs',
+      line: flagMatch ? getLineNumberFromIndex(bundleClean, flagMatch.index) : 1,
+      detail:
+        'scripts/bundle-single.mjs must inject <script>window.__KT_STANDALONE_SINGLEFILE__=true;</script> before the main bundle <script> (WX-16)',
+    });
+  }
+
+  // 3. src/platform/env.ts isStaticPagesHostWithoutApi() must check __KT_STANDALONE_SINGLEFILE__ & respect getApiBaseUrl()
+  const staticFnIdx = envClean.indexOf('export function isStaticPagesHostWithoutApi');
+  const staticFnBody =
+    staticFnIdx !== -1 ? (extractFunctionBody(envClean, staticFnIdx) ?? '') : '';
+  if (
+    !staticFnBody ||
+    !/getApiBaseUrl\s*\(\s*\)/.test(staticFnBody) ||
+    !/__KT_STANDALONE_SINGLEFILE__/.test(staticFnBody)
+  ) {
+    violations.push({
+      file: 'src/platform/env.ts',
+      line: staticFnIdx !== -1 ? getLineNumberFromIndex(envClean, staticFnIdx) : 1,
+      detail:
+        'isStaticPagesHostWithoutApi() must honor getApiBaseUrl() override and return true when __KT_STANDALONE_SINGLEFILE__ === true (WX-16)',
+    });
+  }
+
+  // 4. src/platform/apiClient.ts must short-circuit /api/* requests via isStaticPagesHostWithoutApi()
+  if (!/isStaticPagesHostWithoutApi\s*\(\s*\)/.test(apiClean)) {
+    violations.push({
+      file: 'src/platform/apiClient.ts',
+      line: 1,
+      detail:
+        'src/platform/apiClient.ts must short-circuit /api/* fetches via isStaticPagesHostWithoutApi() so standalone HTML emits 0 spurious 403/404s (WX-16)',
+    });
+  }
+
+  return violations;
+}
+
+/** INV-19: Commander progression, O(1) Lv.30 prestige overflow, NaN-safe settlement/anti-farm/ELO & strict KT2 checksum */
+export function checkInv19ProgressionEconomySafety(progressionSrc, matchmakingSrc) {
+  const violations = [];
+  const progClean = stripJsCommentsPreservingLines(progressionSrc ?? '');
+  const matchClean = stripJsCommentsPreservingLines(matchmakingSrc ?? '');
+
+  // 1. applyXpAndLevelProgress: O(1) prestige overflow (no unbounded while loop) + finite clamping
+  const xpIdx = progClean.indexOf('export function applyXpAndLevelProgress');
+  const xpBody = xpIdx !== -1 ? (extractFunctionBody(progClean, xpIdx) ?? '') : '';
+  if (
+    !xpBody ||
+    /while\s*\(\s*xp\s*>=\s*PRESTIGE_OVERFLOW_XP\s*\)/.test(xpBody) ||
+    !/Math\.floor\s*\(\s*xp\s*\/\s*PRESTIGE_OVERFLOW_XP\s*\)/.test(xpBody) ||
+    !/clampNonNegativeInt\s*\(/.test(xpBody)
+  ) {
+    violations.push({
+      file: 'src/data/commanderProgression.ts',
+      line: xpIdx !== -1 ? getLineNumberFromIndex(progClean, xpIdx) : 1,
+      detail:
+        'applyXpAndLevelProgress must clamp finite XP via clampNonNegativeInt and compute Lv.30 prestige overflow in O(1) via Math.floor(xp / PRESTIGE_OVERFLOW_XP) (INV-19)',
+    });
+  }
+
+  // 2. formatLocalCalendarDate: must sanitize nowMs via finite guard (no NaN-NaN-NaN dates)
+  const dateIdx = progClean.indexOf('export function formatLocalCalendarDate');
+  const dateBody = dateIdx !== -1 ? (extractFunctionBody(progClean, dateIdx) ?? '') : '';
+  if (!dateBody || !/(?:sanitizeTimestampMs|Number\.isFinite)\s*\(/.test(dateBody)) {
+    violations.push({
+      file: 'src/data/commanderProgression.ts',
+      line: dateIdx !== -1 ? getLineNumberFromIndex(progClean, dateIdx) : 1,
+      detail:
+        'formatLocalCalendarDate must sanitize nowMs via sanitizeTimestampMs/Number.isFinite so NaN timestamps never yield NaN-NaN-NaN (INV-19)',
+    });
+  }
+
+  // 3. isAntiFarmInstantResign & settleActivityRewards: finite VP/TP/kills sanitization + monotonic peakElo
+  const antiIdx = progClean.indexOf('export function isAntiFarmInstantResign');
+  const antiBody = antiIdx !== -1 ? (extractFunctionBody(progClean, antiIdx) ?? '') : '';
+  const settleIdx = progClean.indexOf('export function settleActivityRewards');
+  const settleBody = settleIdx !== -1 ? (extractFunctionBody(progClean, settleIdx) ?? '') : '';
+  if (
+    !antiBody ||
+    !/Number\.isFinite\s*\(/.test(antiBody) ||
+    !/clampNonNegativeInt\s*\(/.test(antiBody)
+  ) {
+    violations.push({
+      file: 'src/data/commanderProgression.ts',
+      line: antiIdx !== -1 ? getLineNumberFromIndex(progClean, antiIdx) : 1,
+      detail:
+        'isAntiFarmInstantResign must sanitize turningPoint/playerVp/enemyKills with Number.isFinite & clampNonNegativeInt so malformed/NaN inputs cannot bypass anti-farm (INV-19)',
+    });
+  }
+  if (
+    !settleBody ||
+    !/clampNonNegativeInt\s*\(\s*input\.playerVp\b/.test(settleBody) ||
+    !/peakElo/.test(settleBody)
+  ) {
+    violations.push({
+      file: 'src/data/commanderProgression.ts',
+      line: settleIdx !== -1 ? getLineNumberFromIndex(progClean, settleIdx) : 1,
+      detail:
+        'settleActivityRewards must sanitize input.playerVp via clampNonNegativeInt and maintain monotonic stats.peakElo (INV-19)',
+    });
+  }
+
+  // 4. importOfflineSyncCode: strict lowercase hex checksum (no .toLowerCase() bypassing bit-5 flips) & Unicode code-point nickname slice
+  const impIdx = progClean.indexOf('export function importOfflineSyncCode');
+  const impBody = impIdx !== -1 ? (extractFunctionBody(progClean, impIdx) ?? '') : '';
+  if (!impBody || /\.toLowerCase\s*\(\s*\)/.test(impBody) || !/Array\.from\s*\(/.test(progClean)) {
+    violations.push({
+      file: 'src/data/commanderProgression.ts',
+      line: impIdx !== -1 ? getLineNumberFromIndex(progClean, impIdx) : 1,
+      detail:
+        'importOfflineSyncCode must validate strict lowercase hex checksum (no .toLowerCase()) and nickname slicing must use Array.from() to preserve emoji surrogate pairs (INV-19)',
+    });
+  }
+
+  // 5. getRankInfoFromElo in matchmaking.ts: must guard Number.isFinite(elo) so NaN never falls through to 九段
+  const rankIdx = matchClean.indexOf('export function getRankInfoFromElo');
+  const rankBody = rankIdx !== -1 ? (extractFunctionBody(matchClean, rankIdx) ?? '') : '';
+  if (!rankBody || !/Number\.isFinite\s*\(\s*elo\s*\)/.test(rankBody)) {
+    violations.push({
+      file: 'src/data/matchmaking.ts',
+      line: rankIdx !== -1 ? getLineNumberFromIndex(matchClean, rankIdx) : 1,
+      detail:
+        'getRankInfoFromElo must guard Number.isFinite(elo) so NaN/Infinity never fall through to 九段 (INV-19)',
+    });
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 35 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
   const srcDir = path.join(repoRoot, 'src');
@@ -1683,16 +2203,30 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
   const loadoutsSrc = readRelFile(repoRoot, 'src/data/loadouts.ts') ?? '';
   const cosmeticsSrc = readRelFile(repoRoot, 'src/data/cosmetics.ts') ?? '';
   const progressionSrc = readRelFile(repoRoot, 'src/data/commanderProgression.ts') ?? '';
+  const matchmakingSrc = readRelFile(repoRoot, 'src/data/matchmaking.ts') ?? '';
   const particleVfxSrc = readRelFile(repoRoot, 'src/renderer/particleVfx.ts') ?? '';
   const canvasFactorySrc = readRelFile(repoRoot, 'src/renderer/canvasFactory.ts') ?? '';
   const authSrc = readRelFile(repoRoot, 'src/platform/auth.ts') ?? '';
+  const envSrc = readRelFile(repoRoot, 'src/platform/env.ts') ?? '';
+  const apiClientSrc = readRelFile(repoRoot, 'src/platform/apiClient.ts') ?? '';
+  const viewportSrc = readRelFile(repoRoot, 'src/platform/viewport.ts') ?? '';
   const tutorialOverlaySrc =
     readRelFile(repoRoot, 'src/components/GuidedTutorialOverlay.tsx') ?? '';
+  const appSrc = readRelFile(repoRoot, 'src/App.tsx') ?? '';
+  const gameLogicSrc = readRelFile(repoRoot, 'src/engine/gameLogic.ts') ?? '';
+  const geometrySrc = readRelFile(repoRoot, 'src/engine/geometry.ts') ?? '';
+  const combatSrc = readRelFile(repoRoot, 'src/engine/combat.ts') ?? '';
   const indexHtmlSrc = readRelFile(repoRoot, 'index.html') ?? '';
+  const bundleSingleSrc = readRelFile(repoRoot, 'scripts/bundle-single.mjs') ?? '';
 
   const coreEngineFilesMap = loadFilesMap(
     repoRoot,
-    ['src/engine/combat.ts', 'src/engine/geometry.ts', 'src/engine/gameLogic.ts']
+    [
+      'src/engine/combat.ts',
+      'src/engine/geometry.ts',
+      'src/engine/gameLogic.ts',
+      'src/engine/headlessSim.ts',
+    ]
       .map((r) => path.join(repoRoot, r))
       .filter((p) => fs.existsSync(p))
   );
@@ -1713,6 +2247,7 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
       'src/engine/combat.ts',
       'src/engine/geometry.ts',
       'src/engine/gameLogic.ts',
+      'src/engine/headlessSim.ts',
       'src/engine/llmAi.ts',
       'src/engine/sfx.ts',
     ].map((r) => path.join(repoRoot, r)),
@@ -1816,6 +2351,26 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
       violations: checkInv15TutorialAntiOcclusion(tutorialOverlaySrc),
     },
     {
+      id: 'INV-16',
+      name: 'Slain-operative cleanup, reserve-safe firefight entry & non-stalling AI handover',
+      violations: checkInv16DeadOperativeAndHandoverSafety(gameLogicSrc),
+    },
+    {
+      id: 'INV-17',
+      name: 'Combat modal tutorial external docking (.kt-parchment-modal) & Bootcamp winner CTA',
+      violations: checkInv17CombatTutorialDockAndBootcampVictory(tutorialOverlaySrc, appSrc),
+    },
+    {
+      id: 'INV-18',
+      name: 'KT3E multi-rule combination guards (Heavy, Obscured, Brutal, Blast+Torrent, Guard Stun, Hatchway 1", Counteract)',
+      violations: checkInv18Kt3eCombinationGuards(gameLogicSrc, geometrySrc, combatSrc),
+    },
+    {
+      id: 'INV-19',
+      name: 'Progression/economy O(1) Lv.30 prestige overflow, NaN-safe settlement/anti-farm/ELO & strict KT2 checksum',
+      violations: checkInv19ProgressionEconomySafety(progressionSrc, matchmakingSrc),
+    },
+    {
       id: 'WX-01',
       name: 'No raw localStorage/sessionStorage outside src/platform/**',
       violations: checkWx01NoRawStorage(nonPlatformMap),
@@ -1885,6 +2440,16 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT) {
       name: 'Mobile .battle-status-panels/.battle-action-panels max-height includes safe-area vars',
       violations: checkWx14MobilePanelSafeArea(cssMap),
     },
+    {
+      id: 'WX-15',
+      name: 'Modal backdrops (.kt-modal-backdrop/.hub-modal-backdrop) & --kt-capsule-bar-h (>=36px) clear WeChat capsule',
+      violations: checkWx15ModalCapsuleClearance(viewportSrc, cssMap),
+    },
+    {
+      id: 'WX-16',
+      name: 'Standalone single-file zero-404 polish (inline data:image/svg+xml favicon & __KT_STANDALONE_SINGLEFILE__ /api/* short-circuit)',
+      violations: checkWx16StandaloneZeroNetworkPolish(bundleSingleSrc, envSrc, apiClientSrc),
+    },
   ];
 
   const totalViolations = results.reduce((sum, r) => sum + r.violations.length, 0);
@@ -1908,7 +2473,7 @@ const isMainModule =
 if (isMainModule) {
   const report = runAllInvariantChecks(DEFAULT_REPO_ROOT);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (29 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (35 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);

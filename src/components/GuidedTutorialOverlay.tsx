@@ -107,17 +107,29 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
   });
   const [hudBounds, setHudBounds] = useState<{
     safeTop: number;
+    capsuleBarH: number;
     topProtectedBottom: number;
     bottomProtectedTop: number;
     cardHeight: number;
+    combatModalRect: SpotlightRect | null;
+    diceTrayRect: SpotlightRect | null;
   }>(() => {
     const size = platformViewport.getSize();
     const safe = platformViewport.getSafeAreaMetrics();
+    const capsuleBarH =
+      safe.capsuleBottomPx > safe.safeTopPx
+        ? Math.max(38, safe.capsuleBottomPx - safe.safeTopPx)
+        : safe.capsulePadRightPx > 0
+          ? 40
+          : 0;
     return {
       safeTop: safe.safeTopPx,
-      topProtectedBottom: Math.max(12, safe.safeTopPx + 8),
+      capsuleBarH,
+      topProtectedBottom: Math.max(12, safe.safeTopPx + capsuleBarH + 8),
       bottomProtectedTop: size.height,
       cardHeight: 168,
+      combatModalRect: null,
+      diceTrayRect: null,
     };
   });
 
@@ -811,7 +823,14 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       const { width: vw, height: vh } = platformViewport.getSize();
       setViewport((prev) => (prev.w === vw && prev.h === vh ? prev : { w: vw, h: vh }));
 
-      const safeTop = platformViewport.getSafeAreaMetrics().safeTopPx;
+      const safe = platformViewport.getSafeAreaMetrics();
+      const safeTop = safe.safeTopPx;
+      const capsuleBarH =
+        safe.capsuleBottomPx > safe.safeTopPx
+          ? Math.max(38, safe.capsuleBottomPx - safe.safeTopPx)
+          : safe.capsulePadRightPx > 0
+            ? 40
+            : 0;
       const orderBarEl =
         document.getElementById('activation-order-declare-bar') ??
         (document.querySelector('.order-declare-bar') as HTMLElement | null);
@@ -821,12 +840,23 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       const selectedUnitEl = document.querySelector(
         '.selected-unit-bar'
       ) as HTMLElement | null;
+      const underfootBarEl = document.querySelector(
+        '.underfoot-inspector-bar'
+      ) as HTMLElement | null;
       const deploymentBarEl = document.querySelector(
         '.deployment-phase-bar'
       ) as HTMLElement | null;
       const popoverEl = document.getElementById('kt-guided-popover');
+      const isCombatModalOpen = Boolean(state.shootingModal || state.meleeModal);
+      const combatModalEl = isCombatModalOpen
+        ? ((document.querySelector('.kt-parchment-modal.combat-modal') ??
+            document.querySelector('.kt-parchment-modal')) as HTMLElement | null)
+        : null;
+      const diceTrayEl = isCombatModalOpen
+        ? (document.querySelector('.dice-tray-row') as HTMLElement | null)
+        : null;
 
-      let topProtectedBottom = Math.max(12, safeTop + 8);
+      let topProtectedBottom = Math.max(12, safeTop + capsuleBarH + 8);
       if (deploymentBarEl) {
         const dr = deploymentBarEl.getBoundingClientRect();
         if (dr.height > 0 && dr.bottom > 0 && dr.bottom <= vh * 0.58) {
@@ -835,7 +865,13 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       }
 
       let bottomProtectedTop = vh;
-      for (const hudEl of [orderBarEl, bottomDeckEl, selectedUnitEl, deploymentBarEl]) {
+      for (const hudEl of [
+        orderBarEl,
+        bottomDeckEl,
+        selectedUnitEl,
+        underfootBarEl,
+        deploymentBarEl,
+      ]) {
         if (!hudEl) continue;
         const hr = hudEl.getBoundingClientRect();
         if (hr.height > 0 && hr.top > vh * 0.42 && hr.top < bottomProtectedTop) {
@@ -847,17 +883,48 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         : 0;
       const nextCardHeight = measuredCardH >= 60 ? measuredCardH : 168;
 
+      const toRect = (el: HTMLElement | null): SpotlightRect | null => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return null;
+        return {
+          left: Math.round(r.left),
+          top: Math.round(r.top),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        };
+      };
+      const sameRect = (a: SpotlightRect | null, b: SpotlightRect | null): boolean =>
+        (!a && !b) ||
+        Boolean(
+          a &&
+            b &&
+            a.left === b.left &&
+            a.top === b.top &&
+            a.width === b.width &&
+            a.height === b.height
+        );
+
+      const nextCombatModalRect = toRect(combatModalEl);
+      const nextDiceTrayRect = toRect(diceTrayEl);
+
       setHudBounds((prev) =>
         prev.safeTop === safeTop &&
+        prev.capsuleBarH === capsuleBarH &&
         prev.topProtectedBottom === topProtectedBottom &&
         prev.bottomProtectedTop === bottomProtectedTop &&
-        prev.cardHeight === nextCardHeight
+        prev.cardHeight === nextCardHeight &&
+        sameRect(prev.combatModalRect, nextCombatModalRect) &&
+        sameRect(prev.diceTrayRect, nextDiceTrayRect)
           ? prev
           : {
               safeTop,
+              capsuleBarH,
               topProtectedBottom,
               bottomProtectedTop,
               cardHeight: nextCardHeight,
+              combatModalRect: nextCombatModalRect,
+              diceTrayRect: nextDiceTrayRect,
             }
       );
 
@@ -924,7 +991,13 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
 
     rafId = requestAnimationFrame(measure);
     return () => cancelAnimationFrame(rafId);
-  }, [cue, state.killzone.boardWidth, state.killzone.boardHeight]);
+  }, [
+    cue,
+    state.killzone.boardWidth,
+    state.killzone.boardHeight,
+    state.shootingModal,
+    state.meleeModal,
+  ]);
 
   const activeSpotRect = cue ? spotRect : null;
   if (!cue) return null;
@@ -932,15 +1005,14 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
   const isInitiativeModal = Boolean(
     state.phase === 'strategy' && !state.strategyInfo.decided
   );
-  const isInsideModal = Boolean(
-    state.shootingModal || state.meleeModal || isInitiativeModal
-  );
+  const isCombatModal = Boolean(state.shootingModal || state.meleeModal);
+  const isInsideModal = Boolean(isCombatModal || isInitiativeModal);
 
   // Compute smart non-overlapping floating popover coordinates anchored right next to `activeSpotRect`
-  // while strictly staying ABOVE #activation-order-declare-bar, .selected-unit-bar, .battle-bottom-deck,
-  // and clear of .deployment-phase-bar!
+  // while strictly staying ABOVE #activation-order-declare-bar, .selected-unit-bar, .underfoot-inspector-bar,
+  // .battle-bottom-deck, clear of .deployment-phase-bar, and OUTSIDE .kt-parchment-modal during combat!
   const cardWidth = Math.min(344, viewport.w - 24);
-  const safeTopMin = Math.max(12, hudBounds.safeTop + 8);
+  const safeTopMin = Math.max(12, hudBounds.safeTop + hudBounds.capsuleBarH + 8);
   const deploySafeTopMin = Math.max(safeTopMin, hudBounds.topProtectedBottom);
   const cardHeight = hudBounds.cardHeight;
   const bottomProtectedTop = Math.min(viewport.h - 12, hudBounds.bottomProtectedTop);
@@ -965,6 +1037,89 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       top: safeTopMin,
     };
     arrowSide = 'none';
+  } else if (isCombatModal) {
+    // Dock strictly outside .kt-parchment-modal (right/left/above/below) or clear of .dice-tray-row
+    // so 🛡️ 防御护甲骰池 / 🛡️ 迎战方骰池 and combat controls are never occluded!
+    const modalRect = hudBounds.combatModalRect;
+    const diceTrayRect = hudBounds.diceTrayRect;
+    const maxModalTop = Math.max(safeTopMin, viewport.h - cardHeight - 12);
+    const anchorCenterY = activeSpotRect
+      ? activeSpotRect.top + activeSpotRect.height / 2
+      : modalRect
+      ? modalRect.top + modalRect.height / 2
+      : Math.round(viewport.h / 2);
+
+    if (modalRect) {
+      const modalRight = modalRect.left + modalRect.width;
+      const modalBottom = modalRect.top + modalRect.height;
+      const spaceRightOfModal = viewport.w - modalRight;
+      const spaceLeftOfModal = modalRect.left;
+      const spaceAboveModal = modalRect.top - safeTopMin;
+      const spaceBelowModal = viewport.h - modalBottom;
+
+      if (spaceRightOfModal >= 236) {
+        const sideW = Math.min(cardWidth, Math.max(220, spaceRightOfModal - 22));
+        cardStyle = {
+          width: sideW,
+          left: modalRight + 12,
+          top: Math.max(safeTopMin, Math.min(maxModalTop, Math.round(anchorCenterY - cardHeight / 2))),
+        };
+        arrowSide = 'left';
+      } else if (spaceLeftOfModal >= 236) {
+        const sideW = Math.min(cardWidth, Math.max(220, spaceLeftOfModal - 22));
+        cardStyle = {
+          width: sideW,
+          left: Math.max(10, modalRect.left - sideW - 12),
+          top: Math.max(safeTopMin, Math.min(maxModalTop, Math.round(anchorCenterY - cardHeight / 2))),
+        };
+        arrowSide = 'right';
+      } else if (spaceAboveModal >= cardHeight + 10) {
+        cardStyle = {
+          width: cardWidth,
+          left: Math.round((viewport.w - cardWidth) / 2),
+          top: Math.max(safeTopMin, modalRect.top - cardHeight - 10),
+        };
+        arrowSide = 'bottom';
+      } else if (spaceBelowModal >= cardHeight + 10) {
+        cardStyle = {
+          width: cardWidth,
+          left: Math.round((viewport.w - cardWidth) / 2),
+          top: Math.min(maxModalTop, modalBottom + 10),
+        };
+        arrowSide = 'top';
+      } else if (diceTrayRect && diceTrayRect.top - safeTopMin >= cardHeight + 6) {
+        cardStyle = {
+          width: cardWidth,
+          left: Math.round((viewport.w - cardWidth) / 2),
+          top: safeTopMin,
+        };
+        arrowSide = 'none';
+      } else if (
+        diceTrayRect &&
+        viewport.h - (diceTrayRect.top + diceTrayRect.height) >= cardHeight + 6
+      ) {
+        cardStyle = {
+          width: cardWidth,
+          left: Math.round((viewport.w - cardWidth) / 2),
+          top: Math.min(maxModalTop, diceTrayRect.top + diceTrayRect.height + 6),
+        };
+        arrowSide = 'none';
+      } else {
+        cardStyle = {
+          width: cardWidth,
+          left: Math.round((viewport.w - cardWidth) / 2),
+          top: safeTopMin,
+        };
+        arrowSide = 'none';
+      }
+    } else {
+      cardStyle = {
+        width: cardWidth,
+        left: Math.round((viewport.w - cardWidth) / 2),
+        top: safeTopMin,
+      };
+      arrowSide = 'none';
+    }
   } else if (activeSpotRect) {
     const holeRight = activeSpotRect.left + activeSpotRect.width;
     const holeBottom = activeSpotRect.top + activeSpotRect.height;

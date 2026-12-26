@@ -32,6 +32,7 @@ export interface ServerProfileRecord {
   savedLoadouts?: Record<string, unknown>;
   stats?: {
     elo?: number;
+    peakElo?: number;
     wins?: number;
     losses?: number;
     draws?: number;
@@ -287,10 +288,19 @@ export function mergeServerProfiles(
   };
 
   // Merge career stats safely
+  const mergedElo = Math.max(
+    950,
+    finiteNumberOr(newer.stats?.elo, finiteNumberOr(older.stats?.elo, 1200))
+  );
   const mergedStats =
     left.stats || right.stats
       ? {
-          elo: finiteNumberOr(newer.stats?.elo, finiteNumberOr(older.stats?.elo, 1200)),
+          elo: mergedElo,
+          peakElo: Math.max(
+            mergedElo,
+            finiteNumberOr(left.stats?.peakElo, finiteNumberOr(left.stats?.elo, 1200)),
+            finiteNumberOr(right.stats?.peakElo, finiteNumberOr(right.stats?.elo, 1200))
+          ),
           wins: Math.max(finiteNumberOr(left.stats?.wins, 0), finiteNumberOr(right.stats?.wins, 0)),
           losses: Math.max(
             finiteNumberOr(left.stats?.losses, 0),

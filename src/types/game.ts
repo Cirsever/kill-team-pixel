@@ -46,10 +46,27 @@ export type WeaponRuleKey =
   | 'saturate'
   | 'devastating_2'
   | 'accurate_1'
+  | 'heavy'
   | 'heavy_dash'
+  | 'heavy_reposition'
   | 'shock'
   | 'brutal'
   | 'punishing';
+
+export type HeavyRuleVariant = 'heavy' | 'heavy_dash' | 'heavy_reposition';
+
+export type TurnActionKey =
+  | 'move'
+  | 'dash'
+  | 'charge'
+  | 'fall_back'
+  | 'shoot'
+  | 'fight'
+  | 'guard'
+  | 'door'
+  | 'mission'
+  | 'equipment'
+  | 'unique';
 
 export interface WeaponProfile {
   id: string;
@@ -405,6 +422,8 @@ export interface OperativeInstance {
   hasDashedThisActivation: boolean;
   hasChargedThisTurn: boolean;
   hasShotHeavyThisActivation?: boolean;
+  heavyShotRuleThisActivation?: HeavyRuleVariant | null;
+  actionsPerformedThisTurn?: TurnActionKey[];
   shootCountThisActivation: number;
   fightCountThisActivation: number;
   ironHaloUsed: boolean;
@@ -736,6 +755,7 @@ export interface GameState {
   deployingSide?: TeamSide;
   deploymentPresetIndex?: number;
   gameOverReason?: GameOverReason;
+  winner?: TeamSide | 'draw';
   gameOverSummary?: string;
   strategyInfo: StrategyPhaseInfo;
   initiativeSide: TeamSide;

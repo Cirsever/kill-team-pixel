@@ -68,6 +68,20 @@ interface LinterModule {
   checkInv13CatalogParity: (cosmeticsSrc: string, progressionSrc: string) => Violation[];
   checkInv14NoLeakedCodeIdsInUi: (files: Record<string, string>) => Violation[];
   checkInv15TutorialAntiOcclusion: (overlaySrc: string) => Violation[];
+  checkInv16DeadOperativeAndHandoverSafety: (gameLogicSrc: string) => Violation[];
+  checkInv17CombatTutorialDockAndBootcampVictory: (
+    tutorialOverlaySrc: string,
+    appSrc: string
+  ) => Violation[];
+  checkInv18Kt3eCombinationGuards: (
+    gameLogicSrc: string,
+    geometrySrc: string,
+    combatSrc: string
+  ) => Violation[];
+  checkInv19ProgressionEconomySafety: (
+    progressionSrc: string,
+    matchmakingSrc: string
+  ) => Violation[];
   checkWx01NoRawStorage: (files: Record<string, string>) => Violation[];
   checkWx02NoRawAudioContext: (files: Record<string, string>) => Violation[];
   checkWx03NoRawApiFetch: (files: Record<string, string>) => Violation[];
@@ -88,6 +102,15 @@ interface LinterModule {
   checkWx12TopbarCapsulePadding: (files: Record<string, string>) => Violation[];
   checkWx13StaticHostPortability: (indexHtmlSrc: string, authSrc: string) => Violation[];
   checkWx14MobilePanelSafeArea: (files: Record<string, string>) => Violation[];
+  checkWx15ModalCapsuleClearance: (
+    viewportSrc: string,
+    files: Record<string, string>
+  ) => Violation[];
+  checkWx16StandaloneZeroNetworkPolish: (
+    bundleSingleSrc: string,
+    envSrc: string,
+    apiClientSrc: string
+  ) => Violation[];
 }
 
 interface ServerMergeModule {
@@ -109,27 +132,33 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 29-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 29 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 35-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 35 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(29);
+    expect(report.totalRules).toBe(35);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(29);
+    expect(report.passedCount).toBe(35);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
     expect(ruleIds).toContain('INV-01');
     expect(ruleIds).toContain('INV-14');
     expect(ruleIds).toContain('INV-15');
+    expect(ruleIds).toContain('INV-16');
+    expect(ruleIds).toContain('INV-17');
+    expect(ruleIds).toContain('INV-18');
+    expect(ruleIds).toContain('INV-19');
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
     expect(ruleIds).toContain('WX-14');
+    expect(ruleIds).toContain('WX-15');
+    expect(ruleIds).toContain('WX-16');
   });
 
-  it('catches synthetic INV-01..15 regressions ("watch-it-fail")', async () => {
+  it('catches synthetic INV-01..19 regressions ("watch-it-fail")', async () => {
     const linter = await loadLinter();
 
     // INV-01: stance terminology
@@ -261,6 +290,103 @@ describe('Shift-Left 29-Rule Invariant Linter — Live Repo & Negative "Watch-It
       linter.checkInv15TutorialAntiOcclusion(
         `const orderBar = document.querySelector('#activation-order-declare-bar'); const deck = document.querySelector('.battle-bottom-deck'); const top = Math.max(12, Math.min(maxTop, desiredTop));`
       ).length
+    ).toBe(0);
+
+    // INV-16: dead operative cleanup, reserve-safe firefight selection, non-stalling AI handover & TP dead-op AP guard
+    const badGameLogic = [
+      `export function applyDamageToOperative() { return { hp: newHp, ap: op.ap }; }`,
+      `export function finalizeBattle() { return { screen: 'gameover' }; }`,
+      `export function commitStrategyPhaseToFirefight() { const firstCandidate = ops.find((o) => o.hp > 0)?.uid ?? null; return firstCandidate; }`,
+      `export function executeSingleAiActivation() { if (candidates.length === 0) { return passCounteractWindow(aiState); } }`,
+      `export function scoreEndOfTurningPointAndAdvance() { return ops.map((o) => ({ ...o, ap: 3 })); }`,
+    ].join('\n');
+    expect(linter.checkInv16DeadOperativeAndHandoverSafety(badGameLogic).length).toBe(5);
+    const goodGameLogic = [
+      `export function applyDamageToOperative() { return { hp: newHp, ap: killed ? 0 : op.ap, isCounteracting: killed ? false : op.isCounteracting, onGuard: killed ? false : op.onGuard }; }`,
+      `export function finalizeBattle() { return { screen: 'gameover', operatives: ops.map((o) => ({ ...o, isCounteracting: false })) }; }`,
+      `export function commitStrategyPhaseToFirefight() { const firstCandidate = ops.find((o) => o.hp > 0 && !o.inReserve)?.uid ?? null; return firstCandidate; }`,
+      `export function executeSingleAiActivation() { if (candidates.length === 0) { if (aiState.isCounteractWindow) return passCounteractWindow(aiState); return scoreEndOfTurningPointAndAdvance(aiState); } }`,
+      `export function scoreEndOfTurningPointAndAdvance() { return ops.map((o) => { if (o.hp <= 0) return { ...o, ap: 0 }; return { ...o, ap: 3 }; }); }`,
+    ].join('\n');
+    expect(linter.checkInv16DeadOperativeAndHandoverSafety(goodGameLogic).length).toBe(0);
+
+    // INV-17: combat modal external docking (.kt-parchment-modal + .underfoot-inspector-bar) & Bootcamp winner CTA
+    expect(
+      linter.checkInv17CombatTutorialDockAndBootcampVictory(
+        `export const GuidedTutorialOverlay = () => { return null; };`,
+        `if (gameState.gameOverReason === 'puzzle_solved') return <button id="gameover-next-bootcamp-btn" />;`
+      ).length
+    ).toBe(3);
+    expect(
+      linter.checkInv17CombatTutorialDockAndBootcampVictory(
+        `const modal = (state.shootingModal || state.meleeModal) ? document.querySelector('.kt-parchment-modal') : null; const underfoot = document.querySelector('.underfoot-inspector-bar');`,
+        `if (Boolean(gameState.bootcampStageId && gameState.winner === 'player') && nextStage) return <button id="gameover-next-bootcamp-btn" />;`
+      ).length
+    ).toBe(0);
+
+    // INV-18: KT3E multi-rule combination guards across gameLogic, geometry, and combat
+    const badKt3eGl = [
+      `export function collectBlastOrTorrentSecondaryTargets() { return weapon.rules.includes('blast_2'); }`,
+      `export function resolveBlastOrTorrentSecondariesImmediate() { return state; }`,
+      `export function applyDamageToOperative() { return { onGuard: killed ? false : op.onGuard }; }`,
+      `export function getEligibleCounteractOperatives() { return ops.filter((o) => o.order === 'engage' || isWolfScouts); }`,
+      `export function toggleHatchwayDoor() { return state; }`,
+    ].join('\n');
+    const badKt3eGeo = [
+      `export function computeFreeMovePreview() { return { valid: true }; }`,
+      `export function evaluateShootingTarget() { return { valid: true }; }`,
+    ].join('\n');
+    const badKt3eCombat = [
+      `export function rollWeaponAttackPool() { const hasPunishing = true; if (targeting?.obscured) {} return {}; }`,
+      `export function resolveMeleeStep() { const chosen = myPool.splice(idx, 1)[0]; if (oppWeapon.rules.includes('brutal')) {} return duel; }`,
+    ].join('\n');
+    expect(
+      linter.checkInv18Kt3eCombinationGuards(badKt3eGl, badKt3eGeo, badKt3eCombat).length
+    ).toBe(8);
+
+    const goodKt3eGl = [
+      `export function collectBlastOrTorrentSecondaryTargets() { return weapon.rules.includes('blast_2') || weapon.rules.includes('torrent_2'); }`,
+      `export function resolveBlastOrTorrentSecondariesImmediate() { return finalizeBattle(curState); }`,
+      `export function applyDamageToOperative() { return { onGuard: killed ? false : applyStun ? false : op.onGuard }; }`,
+      `export function getEligibleCounteractOperatives() { return ops.filter((o) => o.order === 'engage' || (isWolfScouts && isPointInStorm(o.x, o.y, side, state.zoneTokens))); }`,
+      `export function toggleHatchwayDoor() { const d = pointToRectDist(actor.x, actor.y, door.x, door.y, door.width, door.height); return state; }`,
+    ].join('\n');
+    const goodKt3eGeo = [
+      `export function computeFreeMovePreview() { if (mover.actionsPerformedThisTurn?.includes(mode)) return bad; if (isMoveBlockedByHeavyShot(mover, mode).blocked) return bad; return ok; }`,
+      `export function evaluateShootingTarget() { if (shooter.actionsPerformedThisTurn?.includes('shoot')) return bad; if (isHeavyWeaponBlockedByMove(shooter, weapon).blocked) return bad; return ok; }`,
+    ].join('\n');
+    const goodKt3eCombat = [
+      `export function rollWeaponAttackPool() { if (targeting?.obscured) return downgraded; const hasPunishing = true; return {}; }`,
+      `export function resolveMeleeStep() { if (choice === 'parry' && oppWeapon.rules.includes('brutal') && myPool[idx].status !== 'crit') return duel; const chosen = myPool.splice(idx, 1)[0]; return duel; }`,
+    ].join('\n');
+    expect(
+      linter.checkInv18Kt3eCombinationGuards(goodKt3eGl, goodKt3eGeo, goodKt3eCombat).length
+    ).toBe(0);
+
+    // INV-19: Progression/economy O(1) Lv.30 prestige overflow, NaN-safe settlement/anti-farm/ELO & strict KT2 checksum
+    const badProgSrc = [
+      `export function applyXpAndLevelProgress() { while (xp >= PRESTIGE_OVERFLOW_XP) { xp -= PRESTIGE_OVERFLOW_XP; } }`,
+      `export function formatLocalCalendarDate(nowMs) { const d = new Date(nowMs ?? Date.now()); return d.toISOString(); }`,
+      `export function isAntiFarmInstantResign(input) { return (input.turningPoint ?? 1) <= 1; }`,
+      `export function settleActivityRewards(raw, input) { const vp = Math.max(0, Math.floor(input.playerVp ?? 0)); return raw; }`,
+      `export function importOfflineSyncCode(raw) { const checksum = raw.toLowerCase(); return { ok: false }; }`,
+    ].join('\n');
+    const badMatchSrc = `export function getRankInfoFromElo(elo) { if (elo < 1080) return { danLabel: '9级' }; return { danLabel: '九段' }; }`;
+    expect(
+      linter.checkInv19ProgressionEconomySafety(badProgSrc, badMatchSrc).length
+    ).toBe(6);
+
+    const goodProgSrc = [
+      `function sanitizeNickname(raw) { return Array.from(raw.trim()).slice(0, 24).join(''); }`,
+      `export function applyXpAndLevelProgress() { let xp = clampNonNegativeInt(0, 0); if (level >= 30 && xp >= PRESTIGE_OVERFLOW_XP) { prestigeTriggerCount = Math.floor(xp / PRESTIGE_OVERFLOW_XP); xp = xp % PRESTIGE_OVERFLOW_XP; } }`,
+      `export function formatLocalCalendarDate(nowMs) { const d = new Date(sanitizeTimestampMs(nowMs)); return ''; }`,
+      `export function isAntiFarmInstantResign(input) { const tp = Number.isFinite(input.turningPoint) ? Math.floor(input.turningPoint) : 1; const vp = clampNonNegativeInt(input.playerVp, 0); return tp <= 1 && vp === 0; }`,
+      `export function settleActivityRewards(raw, input) { const vp = clampNonNegativeInt(input.playerVp, 0); nextStats.peakElo = Math.max(curPeakElo, nextStats.elo); return raw; }`,
+      `export function importOfflineSyncCode(raw) { const checksum = body.slice(dotIdx + 1); return { ok: false }; }`,
+    ].join('\n');
+    const goodMatchSrc = `export function getRankInfoFromElo(elo) { const safeElo = Number.isFinite(elo) ? Math.max(950, Math.round(elo)) : 950; if (safeElo < 1080) return { danLabel: '9级' }; return { danLabel: '九段' }; }`;
+    expect(
+      linter.checkInv19ProgressionEconomySafety(goodProgSrc, goodMatchSrc).length
     ).toBe(0);
   });
 
@@ -418,6 +544,42 @@ describe('Shift-Left 29-Rule Invariant Linter — Live Repo & Negative "Watch-It
           `}`,
         ].join('\n'),
       }).length
+    ).toBe(0);
+
+    // WX-15: modal backdrop WeChat capsule clearance + --kt-capsule-bar-h >= 36px when capRight > 0
+    expect(
+      linter.checkWx15ModalCapsuleClearance(
+        `function installSafeAreaCssVars() { const capsuleBarH = Math.max(0, metrics.capsuleBottomPx - metrics.capsuleTopPx); rootStyle.setProperty('--kt-capsule-bar-h', capsuleBarH + 'px'); }`,
+        {
+          'src/index.css': `.kt-modal-backdrop { padding: 12px; }`,
+          'src/components/hub-v2.css': `.hub-modal-backdrop { padding: 12px; }`,
+        }
+      ).length
+    ).toBe(3);
+    expect(
+      linter.checkWx15ModalCapsuleClearance(
+        `function installSafeAreaCssVars() { const capsuleBarH = metrics.capsulePadRightPx > 0 ? Math.max(38, raw) : raw; rootStyle.setProperty('--kt-capsule-bar-h', capsuleBarH + 'px'); }`,
+        {
+          'src/index.css': `.kt-modal-backdrop { padding: 14px 12px; padding-top: max(14px, calc(var(--kt-safe-top, 0px) + var(--kt-capsule-bar-h, 0px) + 12px)); }`,
+          'src/components/hub-v2.css': `.hub-modal-backdrop { padding: 14px 12px; padding-top: max(14px, calc(var(--kt-safe-top, 0px) + var(--kt-capsule-bar-h, 0px) + 12px)); }`,
+        }
+      ).length
+    ).toBe(0);
+
+    // WX-16: standalone single-file inline data:image/svg+xml favicon, __KT_STANDALONE_SINGLEFILE__ boot flag & /api/* short-circuit
+    expect(
+      linter.checkWx16StandaloneZeroNetworkPolish(
+        `<head><link rel="icon" href="./favicon.svg" /></head><body><script>\${js}</script></body>`,
+        `export function isStaticPagesHostWithoutApi() { return hostname.endsWith('.github.io'); }`,
+        `export async function request(path) { return fetch(path); }`
+      ).length
+    ).toBe(4);
+    expect(
+      linter.checkWx16StandaloneZeroNetworkPolish(
+        `const f = 'public/favicon.svg'; const html = '<head><link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,AAA" /></head><body><script>window.__KT_STANDALONE_SINGLEFILE__=true;</script><script>\${js}</script></body>';`,
+        `export function isStaticPagesHostWithoutApi() { if (getApiBaseUrl()) return false; return Boolean(globalThis.__KT_STANDALONE_SINGLEFILE__); }`,
+        `export async function request(path) { if (path.startsWith('/api/') && isStaticPagesHostWithoutApi()) return { ok: false, offline: true }; }`
+      ).length
     ).toBe(0);
   });
 });

@@ -3,6 +3,7 @@ import type {
   BattlefieldZoneToken,
   EquipmentId,
   FloorLevel,
+  HeavyRuleVariant,
   KillzoneMap,
   MovePreview,
   ObjectiveMarker,
@@ -601,6 +602,97 @@ export function getEffectiveMoveStat(
   return injured ? Math.max(1, mover.template.move - 2) : mover.template.move;
 }
 
+export function getHeavyWeaponRuleType(weapon: WeaponProfile): HeavyRuleVariant | null {
+  if (weapon.rules.includes('heavy')) return 'heavy';
+  if (weapon.rules.includes('heavy_dash')) return 'heavy_dash';
+  if (weapon.rules.includes('heavy_reposition')) return 'heavy_reposition';
+  return null;
+}
+
+export function isHeavyWeaponBlockedByMove(
+  shooter: OperativeInstance,
+  weapon: WeaponProfile,
+  ignoreHeavyMoveLimit = false
+): { blocked: boolean; reason?: string; coachTip?: string } {
+  if (ignoreHeavyMoveLimit) return { blocked: false };
+  const heavyType = getHeavyWeaponRuleType(weapon);
+  if (!heavyType) return { blocked: false };
+
+  const turnActions = shooter.actionsPerformedThisTurn ?? [];
+  const movedReposition =
+    shooter.hasMovedThisActivation ||
+    (Boolean(shooter.isCounteracting) &&
+      (turnActions.includes('move') || turnActions.includes('fall_back')));
+  const movedDash =
+    shooter.hasDashedThisActivation ||
+    (Boolean(shooter.isCounteracting) && turnActions.includes('dash'));
+  const movedCharge =
+    shooter.hasChargedThisTurn ||
+    (Boolean(shooter.isCounteracting) && turnActions.includes('charge'));
+
+  if (heavyType === 'heavy' && (movedReposition || movedDash || movedCharge)) {
+    return {
+      blocked: true,
+      reason: shooter.isCounteracting
+        ? '该武器具有「重型 Heavy」：本回合已执行过移动，反制窗口不可射击重型武器'
+        : '该武器具有「重型 Heavy」：移动/冲刺/冲锋后本激活内无法射击',
+      coachTip: '💡 桌面规则：「重型」武器不可与任何移动在同一激活/同回合反制中共用（除非开启无视重型限制团策）。',
+    };
+  }
+  if (heavyType === 'heavy_dash' && (movedReposition || movedCharge)) {
+    return {
+      blocked: true,
+      reason: shooter.isCounteracting
+        ? '该武器具有「重型(仅冲刺)」：本回合已执行过常规移动/冲锋，反制窗口不可射击'
+        : '该武器具有「重型(仅冲刺)」：常规移动后本激活内无法射击',
+      coachTip: '💡 下次使用重型狙击枪时，请用 3"【冲刺 Dash】调整枪线再开火！',
+    };
+  }
+  if (heavyType === 'heavy_reposition' && (movedDash || movedCharge || (Boolean(shooter.isCounteracting) && turnActions.includes('fall_back')))) {
+    return {
+      blocked: true,
+      reason: shooter.isCounteracting
+        ? '该武器具有「重型(仅常规移动)」：本回合已执行过冲刺/冲锋/撤退，反制窗口不可射击'
+        : '该武器具有「重型(仅常规移动)」：冲刺或冲锋后本激活内无法射击',
+      coachTip: '💡 该武器仅允许配合常规移动（Reposition）开火，不可与冲刺/冲锋共用！',
+    };
+  }
+
+  return { blocked: false };
+}
+
+export function isMoveBlockedByHeavyShot(
+  mover: OperativeInstance,
+  mode: 'move' | 'dash' | 'fall_back' | 'charge',
+  ignoreHeavyMoveLimit = false
+): { blocked: boolean; reason?: string } {
+  if (ignoreHeavyMoveLimit) return { blocked: false };
+  const heavyShotRule: HeavyRuleVariant | null =
+    mover.heavyShotRuleThisActivation ??
+    (mover.hasShotHeavyThisActivation ? 'heavy_dash' : null);
+  if (!heavyShotRule) return { blocked: false };
+
+  if (heavyShotRule === 'heavy') {
+    return {
+      blocked: true,
+      reason: '桌面规则：本激活已射击「重型 Heavy」武器，不可再执行任何移动/冲刺/冲锋！',
+    };
+  }
+  if (heavyShotRule === 'heavy_dash' && mode !== 'dash') {
+    return {
+      blocked: true,
+      reason: '桌面规则：本激活已射击「重型(仅冲刺)」武器，仅允许 3"【冲刺 Dash】，不可常规移动/冲锋/撤退！',
+    };
+  }
+  if (heavyShotRule === 'heavy_reposition' && mode !== 'move') {
+    return {
+      blocked: true,
+      reason: '桌面规则：本激活已射击「重型(仅常规移动)」武器，仅允许常规移动，不可冲刺/冲锋/撤退！',
+    };
+  }
+  return { blocked: false };
+}
+
 export function computeFreeMovePreview(
   mover: OperativeInstance,
   rawDestX: number,
@@ -612,7 +704,8 @@ export function computeFreeMovePreview(
   extraMoveInches = 0,
   teamEquipment: EquipmentId[] = [],
   desiredFloor: FloorLevel = 2,
-  ignoreInjuredPenalty = false
+  ignoreInjuredPenalty = false,
+  ignoreHeavyMoveLimit = false
 ): MovePreview {
   let destX = rawDestX;
   let destY = rawDestY;
@@ -680,6 +773,53 @@ export function computeFreeMovePreview(
 
   const inStormAtStart = isPointInStorm(mover.x, mover.y, mover.side, zoneTokens);
   const inStormAtDest = isPointInStorm(destX, destY, mover.side, zoneTokens);
+
+  if (mover.isCounteracting && (mover.actionsPerformedThisTurn ?? []).includes(mode)) {
+    return {
+      valid: false,
+      destX,
+      destY,
+      destElevation,
+      isTwoStoryBuildingAtDest: Boolean(destBuilding),
+      buildingNameAtDest,
+      waypoints: [
+        { x: mover.x, y: mover.y },
+        { x: destX, y: destY },
+      ],
+      totalInches: distPoints(mover.x, mover.y, destX, destY),
+      climbPenaltyInches: 0,
+      maxInches,
+      inCoverFromEnemies: 0,
+      onVantage: endOnVantage,
+      inStorm: inStormAtDest,
+      contestedObjectives: [],
+      reasonIfInvalid: '桌面规则：【反制行动 Counteract】不可重复执行本回合激活时已执行过的同类行动！',
+    };
+  }
+
+  const heavyMoveLock = isMoveBlockedByHeavyShot(mover, mode, ignoreHeavyMoveLimit);
+  if (heavyMoveLock.blocked) {
+    return {
+      valid: false,
+      destX,
+      destY,
+      destElevation,
+      isTwoStoryBuildingAtDest: Boolean(destBuilding),
+      buildingNameAtDest,
+      waypoints: [
+        { x: mover.x, y: mover.y },
+        { x: destX, y: destY },
+      ],
+      totalInches: distPoints(mover.x, mover.y, destX, destY),
+      climbPenaltyInches: 0,
+      maxInches,
+      inCoverFromEnemies: 0,
+      onVantage: endOnVantage,
+      inStorm: inStormAtDest,
+      contestedObjectives: [],
+      reasonIfInvalid: heavyMoveLock.reason,
+    };
+  }
 
   if (mode === 'charge' && mover.order === 'conceal') {
     const canConcealCharge =
@@ -1027,7 +1167,8 @@ export function resolveErgonomicMovePreview(
   extraMoveInches = 0,
   teamEquipment: EquipmentId[] = [],
   desiredFloor: FloorLevel = 2,
-  ignoreInjuredPenalty = false
+  ignoreInjuredPenalty = false,
+  ignoreHeavyMoveLimit = false
 ): MovePreview {
   // Dash on a 2-story building smoothly enters 1F instead of stalling on "Dash cannot climb 2F"
   const rawBuilding = getVantageBuildingAt(rawDestX, rawDestY, killzone);
@@ -1046,10 +1187,17 @@ export function resolveErgonomicMovePreview(
     extraMoveInches,
     teamEquipment,
     effectiveFloor,
-    ignoreInjuredPenalty
+    ignoreInjuredPenalty,
+    ignoreHeavyMoveLimit
   );
 
-  if (direct.valid || mode === 'charge' || mover.hp <= 0) {
+  if (
+    direct.valid ||
+    mode === 'charge' ||
+    mover.hp <= 0 ||
+    (mover.isCounteracting && (mover.actionsPerformedThisTurn ?? []).includes(mode)) ||
+    isMoveBlockedByHeavyShot(mover, mode, ignoreHeavyMoveLimit).blocked
+  ) {
     return direct;
   }
 
@@ -1064,6 +1212,43 @@ export function resolveErgonomicMovePreview(
     (!rawBuilding?.twoStory && startFloor === 1)
       ? [1]
       : [effectiveFloor, 1];
+
+  // Objective-center click assist: when clicking near an Objective marker whose exact center is
+  // slightly over-range (e.g. light-cover traverse penalty) or grazed by an obstacle/base edge,
+  // gently probe small radial/angular offsets (<= 1.2") around the marker biased toward the mover
+  // so players land cleanly inside the Objective's control zone!
+  const nearbyObjective = killzone.objectives.find(
+    (obj) => distPoints(rawDestX, rawDestY, obj.x, obj.y) <= 1.2
+  );
+  if (nearbyObjective) {
+    const approachAng = Math.atan2(mover.y - nearbyObjective.y, mover.x - nearbyObjective.x);
+    const probeRadii = [0.35, 0.7, 1.0, 1.2];
+    const probeAngOffsets = [0, 0.38, -0.38, 0.82, -0.82, 1.3, -1.3, 1.95, -1.95, Math.PI];
+    for (const rad of probeRadii) {
+      for (const angOff of probeAngOffsets) {
+        const px = nearbyObjective.x + Math.cos(approachAng + angOff) * rad;
+        const py = nearbyObjective.y + Math.sin(approachAng + angOff) * rad;
+        for (const fl of tryFloors) {
+          const objRes = computeFreeMovePreview(
+            mover,
+            px,
+            py,
+            mode,
+            killzone,
+            allOperatives,
+            zoneTokens,
+            extraMoveInches,
+            teamEquipment,
+            fl,
+            ignoreInjuredPenalty
+          );
+          if (objRes.valid && objRes.contestedObjectives.includes(nearbyObjective.id)) {
+            return { ...objRes, autoClamped: true };
+          }
+        }
+      }
+    }
+  }
 
   const pushed = pushPointOutOfObstaclesAndBubbles(
     rawDestX,
@@ -1125,16 +1310,15 @@ export function resolveErgonomicMovePreview(
         const uy = Math.sin(ang);
 
         for (const fl of tryFloors) {
-          let lo = 0.08;
-          let hi = maxRay;
           let bestLocal: MovePreview | null = null;
           let bestDist = 0;
 
-          // Check outer boundary first, then binary search farthest valid spot along ray
+          // Check outer boundary first; if invalid, scan descending from maxRay so intermediate
+          // traversable light cover or friendly bases never trap binary search short of valid spots!
           const edgeRes = computeFreeMovePreview(
             mover,
-            mover.x + ux * hi,
-            mover.y + uy * hi,
+            mover.x + ux * maxRay,
+            mover.y + uy * maxRay,
             mode,
             killzone,
             allOperatives,
@@ -1146,14 +1330,17 @@ export function resolveErgonomicMovePreview(
           );
           if (edgeRes.valid) {
             bestLocal = edgeRes;
-            bestDist = hi;
+            bestDist = maxRay;
           } else {
-            for (let step = 0; step < 7; step++) {
-              const mid = (lo + hi) * 0.5;
+            const stepSize = Math.max(0.22, maxRay / 16);
+            let prevInvalid = maxRay;
+            let foundValidD = 0;
+
+            for (let d = maxRay - stepSize; d >= 0.35; d -= stepSize) {
               const probe = computeFreeMovePreview(
                 mover,
-                mover.x + ux * mid,
-                mover.y + uy * mid,
+                mover.x + ux * d,
+                mover.y + uy * d,
                 mode,
                 killzone,
                 allOperatives,
@@ -1165,10 +1352,39 @@ export function resolveErgonomicMovePreview(
               );
               if (probe.valid) {
                 bestLocal = probe;
-                bestDist = mid;
-                lo = mid;
-              } else {
-                hi = mid;
+                bestDist = d;
+                foundValidD = d;
+                break;
+              }
+              prevInvalid = d;
+            }
+
+            // Locally refine [foundValidD, prevInvalid] with 5 binary-search steps
+            if (bestLocal && foundValidD > 0) {
+              let lo = foundValidD;
+              let hi = prevInvalid;
+              for (let step = 0; step < 5; step++) {
+                const mid = (lo + hi) * 0.5;
+                const probe = computeFreeMovePreview(
+                  mover,
+                  mover.x + ux * mid,
+                  mover.y + uy * mid,
+                  mode,
+                  killzone,
+                  allOperatives,
+                  zoneTokens,
+                  extraMoveInches,
+                  teamEquipment,
+                  fl,
+                  ignoreInjuredPenalty
+                );
+                if (probe.valid) {
+                  bestLocal = probe;
+                  bestDist = mid;
+                  lo = mid;
+                } else {
+                  hi = mid;
+                }
               }
             }
           }
@@ -1262,9 +1478,35 @@ export function evaluateShootingTarget(
   killzone: KillzoneMap,
   allOperatives: OperativeInstance[],
   zoneTokens: BattlefieldZoneToken[],
-  options?: { ignoreConcealCoverRestriction?: boolean; ignoreHeavyMoveLimit?: boolean }
+  options?: {
+    ignoreConcealCoverRestriction?: boolean;
+    ignoreHeavyMoveLimit?: boolean;
+    ignoreCounteractRepeatLock?: boolean;
+    blastOrigin?: { x: number; y: number };
+  }
 ): TargetingPreview {
+  const originX = options?.blastOrigin ? options.blastOrigin.x : shooter.x;
+  const originY = options?.blastOrigin ? options.blastOrigin.y : shooter.y;
   const distanceInches = Math.round(edgeDistance(shooter, target) * 10) / 10;
+
+  if (
+    !options?.ignoreCounteractRepeatLock &&
+    !options?.blastOrigin &&
+    shooter.isCounteracting &&
+    (shooter.actionsPerformedThisTurn ?? []).includes('shoot')
+  ) {
+    return {
+      valid: false,
+      distanceInches,
+      inCover: false,
+      coverType: 'none',
+      obscured: false,
+      vantageBonus: false,
+      vantageBreaksConceal: false,
+      blockedReason: '桌面规则：【反制行动 Counteract】不可重复执行本回合激活已执行过的【射击】行动！',
+      coachTip: '💡 反制行动必须选择本回合未执行过的 1AP 行动（如 2" 移动、近战或任务交互）。',
+    };
+  }
 
   if (shooter.order === 'conceal' && !weapon.rules.includes('silent')) {
     return {
@@ -1280,11 +1522,12 @@ export function evaluateShootingTarget(
     };
   }
 
-  if (
-    !options?.ignoreHeavyMoveLimit &&
-    weapon.rules.includes('heavy_dash') &&
-    (shooter.hasMovedThisActivation || shooter.hasChargedThisTurn)
-  ) {
+  const heavyBlocked = isHeavyWeaponBlockedByMove(
+    shooter,
+    weapon,
+    Boolean(options?.ignoreHeavyMoveLimit)
+  );
+  if (heavyBlocked.blocked) {
     return {
       valid: false,
       distanceInches,
@@ -1293,8 +1536,8 @@ export function evaluateShootingTarget(
       obscured: false,
       vantageBonus: false,
       vantageBreaksConceal: false,
-      blockedReason: '该武器具有「重型(仅冲刺)」：常规移动后本激活内无法射击',
-      coachTip: '💡 下次使用重型狙击枪时，请用 3"【冲刺 Dash】调整枪线再开火！',
+      blockedReason: heavyBlocked.reason,
+      coachTip: heavyBlocked.coachTip ?? '💡 重型武器与禁止移动不可同激活共用。',
     };
   }
 
@@ -1352,8 +1595,8 @@ export function evaluateShootingTarget(
   for (const t of killzone.terrains) {
     if (t.trait === 'wall' || (t.trait === 'door' && !t.isOpen)) {
       const hit = segmentIntersectsRect(
-        shooter.x,
-        shooter.y,
+        originX,
+        originY,
         target.x,
         target.y,
         t.x,
@@ -1397,11 +1640,11 @@ export function evaluateShootingTarget(
     };
   }
 
-  const shooterOnVantage = isOperativeOnVantage(shooter, killzone);
+  const shooterOnVantage = !options?.blastOrigin && isOperativeOnVantage(shooter, killzone);
   const targetOnVantage = isOperativeOnVantage(target, killzone);
   const vantageAdvantage = shooterOnVantage && !targetOnVantage;
 
-  let { inCover, coverType } = checkCoverBetween(shooter.x, shooter.y, target, killzone);
+  let { inCover, coverType } = checkCoverBetween(originX, originY, target, killzone);
 
   // Authentic Kill Team: Armageddon Ammo Runt rule:
   // A friendly Nobz Mob Grot on Conceal in cover CANNOT be selected as a valid target (>2"),
@@ -1466,12 +1709,15 @@ export function evaluateShootingTarget(
     }
   }
 
-  // Obscuring (KT3E: Heavy >1" from both shooter & target, Steam Vent, Smoke Grenade Token, Stealth Field, Storm Shroud)
+  // Obscuring (KT3E: Heavy >1" from both origin & target, Steam Vent, Smoke Grenade Token, Stealth Field, Storm Shroud)
   let obscured = false;
+  const originDistToTarget = options?.blastOrigin
+    ? Math.max(0, distPoints(originX, originY, target.x, target.y) - getBaseRadiusInches(target.template.baseSize))
+    : distanceInches;
   if (!target.omnispexScanned) {
     if (
       (target.obscuredBuff || target.template.passives.some((p) => p.id === 'stealth_field')) &&
-      distanceInches > 3.0
+      originDistToTarget > 3.0
     ) {
       obscured = true;
     }
@@ -1480,7 +1726,7 @@ export function evaluateShootingTarget(
       (target.template.sprite.startsWith('sw_') ||
         target.template.sprite === 'fenrisian_wolf') &&
       isPointInStorm(target.x, target.y, target.side, zoneTokens) &&
-      distanceInches > 2.5
+      originDistToTarget > 2.5
     ) {
       obscured = true;
     }
@@ -1488,7 +1734,7 @@ export function evaluateShootingTarget(
     if (
       target.template.sprite.startsWith('pm_') &&
       isPointInContagion(target.x, target.y, zoneTokens, target.side) &&
-      distanceInches > 2.5
+      originDistToTarget > 2.5
     ) {
       obscured = true;
     }
@@ -1496,7 +1742,7 @@ export function evaluateShootingTarget(
     // Smoke Grenade Token obscuring!
     for (const z of zoneTokens) {
       if (z.type === 'smoke') {
-        const dSeg = segmentToPointDist(shooter.x, shooter.y, target.x, target.y, z.x, z.y);
+        const dSeg = segmentToPointDist(originX, originY, target.x, target.y, z.x, z.y);
         if (dSeg <= z.radius) {
           obscured = true;
         }
@@ -1507,8 +1753,8 @@ export function evaluateShootingTarget(
       if (t.trait === 'obscuring') {
         if (
           segmentIntersectsRect(
-            shooter.x,
-            shooter.y,
+            originX,
+            originY,
             target.x,
             target.y,
             t.x,
@@ -1522,8 +1768,8 @@ export function evaluateShootingTarget(
       } else if (t.trait === 'heavy') {
         if (
           segmentIntersectsRect(
-            shooter.x,
-            shooter.y,
+            originX,
+            originY,
             target.x,
             target.y,
             t.x,
@@ -1532,13 +1778,14 @@ export function evaluateShootingTarget(
             t.height
           ).hits
         ) {
-          const dShooter =
-            pointToRectDist(shooter.x, shooter.y, t.x, t.y, t.width, t.height) -
-            getBaseRadiusInches(shooter.template.baseSize);
+          const dOrigin = options?.blastOrigin
+            ? pointToRectDist(originX, originY, t.x, t.y, t.width, t.height)
+            : pointToRectDist(shooter.x, shooter.y, t.x, t.y, t.width, t.height) -
+              getBaseRadiusInches(shooter.template.baseSize);
           const dTarget =
             pointToRectDist(target.x, target.y, t.x, t.y, t.width, t.height) -
             getBaseRadiusInches(target.template.baseSize);
-          if (dShooter > 1.0 && dTarget > 1.0) {
+          if (dOrigin > 1.0 && dTarget > 1.0) {
             obscured = true;
           }
         }

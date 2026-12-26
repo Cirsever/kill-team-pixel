@@ -17,6 +17,7 @@ import {
 
 export const MAX_BATTLE_PARTICLES = 160;
 export const MAX_AMBIENT_PARTICLES = 24;
+export const MAX_PARTICLE_UPDATE_DT_SEC = 0.1;
 
 export type ParticleShape = 'dot' | 'spark' | 'ring' | 'star' | 'rain';
 
@@ -625,7 +626,7 @@ export class BattleParticlePool {
 
   update(dtSec: number): void {
     if (!Number.isFinite(dtSec) || dtSec <= 0) return;
-    const dt = clamp(dtSec, 0, 0.1);
+    const dt = clamp(dtSec, 0, MAX_PARTICLE_UPDATE_DT_SEC);
     const frameScale = dt * 60;
 
     for (let i = 0; i < this.capacity; i++) {
@@ -633,8 +634,9 @@ export class BattleParticlePool {
       if (!p.active) continue;
 
       p.age += dt;
-      if (p.age >= p.maxAge) {
+      if (!Number.isFinite(p.age) || p.age >= p.maxAge) {
         p.active = false;
+        p.isAmbient = false;
         continue;
       }
 
@@ -644,8 +646,14 @@ export class BattleParticlePool {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+      if (
+        !Number.isFinite(p.x) ||
+        !Number.isFinite(p.y) ||
+        !Number.isFinite(p.vx) ||
+        !Number.isFinite(p.vy)
+      ) {
         p.active = false;
+        p.isAmbient = false;
       }
     }
   }

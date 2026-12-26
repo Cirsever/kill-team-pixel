@@ -308,7 +308,13 @@ function mergeLocalVaultProfiles(
     stats: {
       ...olderStats,
       ...newerStats,
-      elo: finiteNumberOr(newerStats.elo, finiteNumberOr(olderStats.elo, 1000)),
+      elo: Math.max(950, finiteNumberOr(newerStats.elo, finiteNumberOr(olderStats.elo, 1200))),
+      peakElo: Math.max(
+        950,
+        finiteNumberOr(newerStats.elo, finiteNumberOr(olderStats.elo, 1200)),
+        finiteNumberOr(leftStats.peakElo, finiteNumberOr(leftStats.elo, 1200)),
+        finiteNumberOr(rightStats.peakElo, finiteNumberOr(rightStats.elo, 1200))
+      ),
       wins: Math.max(finiteNumberOr(leftStats.wins, 0), finiteNumberOr(rightStats.wins, 0)),
       losses: Math.max(finiteNumberOr(leftStats.losses, 0), finiteNumberOr(rightStats.losses, 0)),
       draws: Math.max(finiteNumberOr(leftStats.draws, 0), finiteNumberOr(rightStats.draws, 0)),

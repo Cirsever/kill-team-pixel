@@ -6,6 +6,7 @@ interface PlatformGlobalScope {
   __wxjs_environment?: string;
   __KT_API_BASE_URL__?: string;
   __KT_WX_MINIGAME_BRIDGE__?: unknown;
+  __KT_STANDALONE_SINGLEFILE__?: boolean;
 }
 
 function getGlobalScope(): PlatformGlobalScope {
@@ -106,13 +107,33 @@ export function isStaticPagesHostWithoutApi(): boolean {
   }
   try {
     const scope = globalThis as unknown as {
-      location?: { hostname?: string };
-      window?: { location?: { hostname?: string } };
+      __KT_STANDALONE_SINGLEFILE__?: boolean;
+      location?: { hostname?: string; pathname?: string; protocol?: string };
+      window?: {
+        __KT_STANDALONE_SINGLEFILE__?: boolean;
+        location?: { hostname?: string; pathname?: string; protocol?: string };
+      };
     };
-    const hostname = (scope.location?.hostname ?? scope.window?.location?.hostname ?? '')
-      .trim()
-      .toLowerCase();
-    return hostname.endsWith('.github.io');
+    if (
+      scope.__KT_STANDALONE_SINGLEFILE__ === true ||
+      scope.window?.__KT_STANDALONE_SINGLEFILE__ === true
+    ) {
+      return true;
+    }
+    const loc = scope.window?.location ?? scope.location;
+    const protocol = (loc?.protocol ?? '').trim().toLowerCase();
+    if (protocol === 'file:') {
+      return true;
+    }
+    const hostname = (loc?.hostname ?? '').trim().toLowerCase();
+    if (hostname.endsWith('.github.io')) {
+      return true;
+    }
+    const pathname = (loc?.pathname ?? '').trim().toLowerCase();
+    if (pathname.endsWith('.html') && !/(?:^|\/)index\.html$/i.test(pathname)) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }

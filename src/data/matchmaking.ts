@@ -52,7 +52,8 @@ const DEFAULT_PROFILE: CommanderProfile = {
 };
 
 export function getRankInfoFromElo(elo: number): RankTierInfo {
-  if (elo < 1080) {
+  const safeElo = Number.isFinite(elo) ? Math.max(950, Math.round(elo)) : 950;
+  if (safeElo < 1080) {
     return {
       danLabel: '9级',
       title: '新血侦察学徒',
@@ -61,7 +62,7 @@ export function getRankInfoFromElo(elo: number): RankTierInfo {
       nextElo: 1080,
     };
   }
-  if (elo < 1160) {
+  if (safeElo < 1160) {
     return {
       danLabel: '6级',
       title: '灰猎战术尖兵',
@@ -70,7 +71,7 @@ export function getRankInfoFromElo(elo: number): RankTierInfo {
       nextElo: 1160,
     };
   }
-  if (elo < 1240) {
+  if (safeElo < 1240) {
     return {
       danLabel: '3级',
       title: '老兵小队士官',
@@ -79,7 +80,7 @@ export function getRankInfoFromElo(elo: number): RankTierInfo {
       nextElo: 1240,
     };
   }
-  if (elo < 1340) {
+  if (safeElo < 1340) {
     return {
       danLabel: '初段',
       title: '狼卫近卫精锐',
@@ -88,7 +89,7 @@ export function getRankInfoFromElo(elo: number): RankTierInfo {
       nextElo: 1340,
     };
   }
-  if (elo < 1460) {
+  if (safeElo < 1460) {
     return {
       danLabel: '三段',
       title: '战团连队冠军',
@@ -97,7 +98,7 @@ export function getRankInfoFromElo(elo: number): RankTierInfo {
       nextElo: 1460,
     };
   }
-  if (elo < 1600) {
+  if (safeElo < 1600) {
     return {
       danLabel: '五段',
       title: '芬里斯大狼主',
@@ -121,12 +122,15 @@ export function loadCommanderProfile(): CommanderProfile {
     if (!raw) return { ...DEFAULT_PROFILE };
     const parsed = JSON.parse(raw) as Partial<CommanderProfile>;
     return {
-      elo: typeof parsed.elo === 'number' ? parsed.elo : 1200,
-      wins: typeof parsed.wins === 'number' ? parsed.wins : 0,
-      losses: typeof parsed.losses === 'number' ? parsed.losses : 0,
-      draws: typeof parsed.draws === 'number' ? parsed.draws : 0,
-      winStreak: typeof parsed.winStreak === 'number' ? parsed.winStreak : 0,
-      bestStreak: typeof parsed.bestStreak === 'number' ? parsed.bestStreak : 0,
+      elo:
+        typeof parsed.elo === 'number' && Number.isFinite(parsed.elo)
+          ? Math.max(950, Math.round(parsed.elo))
+          : 1200,
+      wins: typeof parsed.wins === 'number' && Number.isFinite(parsed.wins) ? Math.max(0, Math.floor(parsed.wins)) : 0,
+      losses: typeof parsed.losses === 'number' && Number.isFinite(parsed.losses) ? Math.max(0, Math.floor(parsed.losses)) : 0,
+      draws: typeof parsed.draws === 'number' && Number.isFinite(parsed.draws) ? Math.max(0, Math.floor(parsed.draws)) : 0,
+      winStreak: typeof parsed.winStreak === 'number' && Number.isFinite(parsed.winStreak) ? Math.max(0, Math.floor(parsed.winStreak)) : 0,
+      bestStreak: typeof parsed.bestStreak === 'number' && Number.isFinite(parsed.bestStreak) ? Math.max(0, Math.floor(parsed.bestStreak)) : 0,
       clearedPuzzles: Array.isArray(parsed.clearedPuzzles)
         ? parsed.clearedPuzzles
         : [],
@@ -200,6 +204,7 @@ export function recordMatchOutcomeToProfile(
   puzzleId?: string
 ): { updated: CommanderProfile; eloDelta: number } {
   const cur = loadCommanderProfile();
+  const baseElo = Number.isFinite(cur.elo) ? Math.max(950, Math.round(cur.elo)) : 1200;
 
   if (puzzleId) {
     const nextCleared =
@@ -210,7 +215,7 @@ export function recordMatchOutcomeToProfile(
       outcome === 'win' && !cur.clearedPuzzles.includes(puzzleId) ? 15 : 0;
     const updated: CommanderProfile = {
       ...cur,
-      elo: cur.elo + bonusElo,
+      elo: baseElo + bonusElo,
       clearedPuzzles: nextCleared,
     };
     saveCommanderProfile(updated);
@@ -238,7 +243,7 @@ export function recordMatchOutcomeToProfile(
     eloDelta = 4;
   }
 
-  const nextElo = Math.max(950, cur.elo + eloDelta);
+  const nextElo = Math.max(950, baseElo + eloDelta);
   const updated: CommanderProfile = {
     ...cur,
     elo: nextElo,
@@ -249,7 +254,7 @@ export function recordMatchOutcomeToProfile(
     bestStreak: Math.max(cur.bestStreak, winStreak),
   };
   saveCommanderProfile(updated);
-  return { updated, eloDelta: nextElo - cur.elo };
+  return { updated, eloDelta: nextElo - baseElo };
 }
 
 // ==================== CHESS-STYLE QUICK CHAT PHRASES ====================

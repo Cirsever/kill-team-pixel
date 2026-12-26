@@ -20,10 +20,45 @@ import {
   createRendererImage,
 } from './canvasFactory';
 
+export const MAX_SPRITE_CACHE_ENTRIES = 256;
+export const MAX_BOARD_SPRITE_CACHE_ENTRIES = 512;
+export const MAX_TINTED_URL_CACHE_ENTRIES = 512;
+export const MAX_EMBLEM_CACHE_ENTRIES = 64;
+export const MAX_SKIN_BAKE_VARIANTS_PER_CANVAS = 32;
+
 const spriteCache = new Map<string, HTMLCanvasElement>();
 const boardSpriteCache = new Map<string, OperativeBoardSpriteInfo>();
 const tintedDataUrlCache = new Map<string, string>();
 const hdImageCache = new Map<SpriteArchetype, HTMLImageElement>();
+const skinBakedCanvasCache = new WeakMap<
+  HTMLCanvasElement,
+  Map<string, HTMLCanvasElement>
+>();
+
+function setBoundedMapEntry<K, V>(
+  cache: Map<K, V>,
+  key: K,
+  value: V,
+  maxEntries: number
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, value);
+}
+
+export interface PixelSpriteCacheStats {
+  spriteCacheSize: number;
+  boardSpriteCacheSize: number;
+  tintedDataUrlCacheSize: number;
+  hdImageCacheSize: number;
+  emblemCacheSize: number;
+}
 
 export interface OperativeBoardSpriteInfo {
   canvas: HTMLCanvasElement;
@@ -154,6 +189,12 @@ export function bakeSkinTintedCanvas(
   const h = srcCanvas.height;
   if (w <= 0 || h <= 0) return srcCanvas;
 
+  let perCanvasVariants = skinBakedCanvasCache.get(srcCanvas);
+  const cached = perCanvasVariants?.get(skin.id);
+  if (cached && cached.width === w && cached.height === h) {
+    return cached;
+  }
+
   const sCtx = srcCanvas.getContext('2d');
   if (!sCtx) return srcCanvas;
 
@@ -185,6 +226,16 @@ export function bakeSkinTintedCanvas(
   }
 
   oCtx.putImageData(imgData, 0, 0);
+  if (!perCanvasVariants) {
+    perCanvasVariants = new Map<string, HTMLCanvasElement>();
+    skinBakedCanvasCache.set(srcCanvas, perCanvasVariants);
+  }
+  setBoundedMapEntry(
+    perCanvasVariants,
+    skin.id,
+    outCanvas,
+    MAX_SKIN_BAKE_VARIANTS_PER_CANVAS
+  );
   return outCanvas;
 }
 
@@ -286,7 +337,12 @@ export function getOperativeBoardSprite(
     drawWidth,
     drawHeight,
   };
-  boardSpriteCache.set(key, info);
+  setBoundedMapEntry(
+    boardSpriteCache,
+    key,
+    info,
+    MAX_BOARD_SPRITE_CACHE_ENTRIES
+  );
   return info;
 }
 
@@ -408,7 +464,7 @@ export function getOperativePixelCanvas(
     const dx = Math.round((BOX - dw) / 2);
     const dy = Math.round(BOX - dh - 2 - (frame === 1 ? 3 : 0));
     hCtx.drawImage(hdImg, dx, dy, dw, dh);
-    spriteCache.set(key, hdCanvas);
+    setBoundedMapEntry(spriteCache, key, hdCanvas, MAX_SPRITE_CACHE_ENTRIES);
     return hdCanvas;
   }
 
@@ -475,7 +531,7 @@ export function getOperativePixelCanvas(
     px(ctx, 26, y0 + 3, 3, 1, '#ffffff'); // bared white fangs!
     px(ctx, 24, y0, 2, 1, cTrim); // glowing ice-blue or cyber-red eye!
     const finished = applyPixelOutline(raw, '#14161c', withStickerBorder ? '#f5eedc' : undefined);
-    spriteCache.set(key, finished);
+    setBoundedMapEntry(spriteCache, key, finished, MAX_SPRITE_CACHE_ENTRIES);
     return finished;
   }
 
@@ -499,7 +555,7 @@ export function getOperativePixelCanvas(
     px(ctx, 12, 23, 2, 4, shadeColor(cMain, -30));
     px(ctx, 17, 23, 2, 4, shadeColor(cMain, -30));
     const finished = applyPixelOutline(raw, '#14161c', withStickerBorder ? '#f5eedc' : undefined);
-    spriteCache.set(key, finished);
+    setBoundedMapEntry(spriteCache, key, finished, MAX_SPRITE_CACHE_ENTRIES);
     return finished;
   }
 
@@ -528,7 +584,7 @@ export function getOperativePixelCanvas(
     }
     px(ctx, 15, y0 + 9, 2, 7, '#7c8b99');
     const finished = applyPixelOutline(raw, '#14161c', withStickerBorder ? '#f5eedc' : undefined);
-    spriteCache.set(key, finished);
+    setBoundedMapEntry(spriteCache, key, finished, MAX_SPRITE_CACHE_ENTRIES);
     return finished;
   }
 
@@ -561,7 +617,7 @@ export function getOperativePixelCanvas(
       px(ctx, 22, y0 + 3, 1, 1, '#d9534f');
     }
     const finished = applyPixelOutline(raw, '#14161c', withStickerBorder ? '#f5eedc' : undefined);
-    spriteCache.set(key, finished);
+    setBoundedMapEntry(spriteCache, key, finished, MAX_SPRITE_CACHE_ENTRIES);
     return finished;
   }
 
@@ -893,7 +949,7 @@ export function getOperativePixelCanvas(
   }
 
   const finished = applyPixelOutline(raw, '#14161c', withStickerBorder ? '#f5eedc' : undefined);
-  spriteCache.set(key, finished);
+  setBoundedMapEntry(spriteCache, key, finished, MAX_SPRITE_CACHE_ENTRIES);
   return finished;
 }
 
@@ -931,7 +987,12 @@ export function getOperativeDataUrl(
   const tinted = bakeSkinTintedCanvas(baseCanvas, resolvedSkinId);
   const url = typeof tinted.toDataURL === 'function' ? tinted.toDataURL() : hdUrl || '';
   if (url) {
-    tintedDataUrlCache.set(cacheKey, url);
+    setBoundedMapEntry(
+      tintedDataUrlCache,
+      cacheKey,
+      url,
+      MAX_TINTED_URL_CACHE_ENTRIES
+    );
   }
   return url;
 }
@@ -1030,6 +1091,24 @@ export function getFactionEmblemDataUrl(
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${innerSvg}</svg>`;
   const url = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-  emblemCache.set(key, url);
+  setBoundedMapEntry(emblemCache, key, url, MAX_EMBLEM_CACHE_ENTRIES);
   return url;
+}
+
+export function getPixelSpriteCacheStats(): PixelSpriteCacheStats {
+  return {
+    spriteCacheSize: spriteCache.size,
+    boardSpriteCacheSize: boardSpriteCache.size,
+    tintedDataUrlCacheSize: tintedDataUrlCache.size,
+    hdImageCacheSize: hdImageCache.size,
+    emblemCacheSize: emblemCache.size,
+  };
+}
+
+export function clearPixelSpriteCachesForTest(): void {
+  spriteCache.clear();
+  boardSpriteCache.clear();
+  tintedDataUrlCache.clear();
+  hdImageCache.clear();
+  emblemCache.clear();
 }

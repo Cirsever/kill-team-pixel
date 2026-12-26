@@ -102,7 +102,12 @@ function installSafeAreaCssVars(): SafeAreaMetrics {
     rootStyle.setProperty('--kt-safe-top', `${metrics.safeTopPx}px`);
     rootStyle.setProperty('--kt-safe-bottom', `${metrics.safeBottomPx}px`);
     rootStyle.setProperty('--kt-capsule-pad-right', `${metrics.capsulePadRightPx}px`);
-    const capsuleBarH = Math.max(0, metrics.capsuleBottomPx - metrics.capsuleTopPx);
+    const rawCapsuleBarH =
+      metrics.capsuleBottomPx > metrics.safeTopPx
+        ? metrics.capsuleBottomPx - metrics.safeTopPx
+        : Math.max(0, metrics.capsuleBottomPx - metrics.capsuleTopPx);
+    const capsuleBarH =
+      metrics.capsulePadRightPx > 0 ? Math.max(38, rawCapsuleBarH) : rawCapsuleBarH;
     rootStyle.setProperty('--kt-capsule-bar-h', `${capsuleBarH}px`);
   }
   return metrics;

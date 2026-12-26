@@ -1,0 +1,616 @@
+{
+  "marathonId": "6h-marathon-v2",
+  "project": "kill-team-pixel",
+  "baselineCommit": "fc18b4d",
+  "startUTC": "2026-12-25T20:00:41Z",
+  "targetEndUTC": "2026-12-26T02:15:00Z",
+  "currentWave": "wave9",
+  "waves": {
+    "wave1": {
+      "name": "9x9 Roster Matchup x 9 Killzone Deterministic Battle Soak & Fuzz Harness",
+      "status": "verified",
+      "owner": "author-soak-w1",
+      "verifier": "verifier-soak-w1",
+      "completedByAuthorUTC": "2026-12-26T03:50:15Z",
+      "deliverables": [
+        "design/6h-marathon-state.json",
+        "src/engine/headlessSim.ts",
+        "src/__tests__/soak_battle_matrix.test.ts",
+        "src/data/commanderProgression.ts",
+        "src/engine/gameLogic.ts",
+        "scripts/lint-game-invariants.mjs",
+        "src/__tests__/dual_platform_invariants.test.ts"
+      ],
+      "metrics": {
+        "matrixMatches": 81,
+        "interactiveModalMatches": 9,
+        "totalSimulatedMatches": 90,
+        "matrixActivations": 2457,
+        "interactiveModalActivations": 335,
+        "totalSimulatedActivations": 2792,
+        "matrixTurns": 279,
+        "interactiveModalTurns": 27,
+        "totalSimulatedTurns": 306,
+        "totalStateStepsChecked": 3346,
+        "matrixBreakdown": {
+          "steps": 2959,
+          "counteracts": 142,
+          "reserveMaterialisations": 47,
+          "ploysCast": 547,
+          "shotsFired": 915,
+          "meleesFought": 182,
+          "objectiveActions": 107
+        },
+        "soakRuntimeMs": 11776,
+        "lintRulesPassed": "30/30",
+        "vitestPassed": "117/117 (12 files)",
+        "bugsCaught": [
+          "BUG-W1-01: applyDamageToOperative and finalizeBattle left slain operatives (hp=0) with isCounteracting=true, onGuard=true, and ap>0 (caught in lotd_spectral vs sw_strike_pack @ armageddon_2/signal_pulse step 33)",
+          "BUG-W1-02: executeSingleAiActivation (interactiveCombat=true) and resolvePostActionLifecycle (AI mid-activation resume) omitted stateVersion increments, causing stale canvas move-preview caches and zero-damage interactive combat stalls (caught in sw_wolf_scouts vs pm_bubonic @ volkus/transmission step 13)",
+          "BUG-W1-03: scoreEndOfTurningPointAndAdvance refilled ap (2-3 AP) and reset activatedThisTurn=false on slain operatives (hp=0) on Turning Points 2-4 (caught across sw_wolf_scouts, pm_bubonic, and ork_nobz_mob matchups)",
+          "BUG-W1-04: commitStrategyPhaseToFirefight selected firstCandidate without filtering !o.inReserve and did not auto-materialise a LotD reserve when firstSide entered Firefight with 0 on-board operatives",
+          "BUG-W1-05: executeSingleAiActivation returned passCounteractWindow(aiState) when candidates.length===0 outside Counteract window (silent no-op soft-lock)",
+          "BUG-W1-06: activateOrTogglePloy (ploy_nobz_get_stuck_in) did not call finalizeBattle when killing the last enemy/player operative during Strategy Phase, and PVE AI omitted signal_pulse/sequence_code Armageddon Crit Op mission actions"
+        ],
+        "bugsFixed": [
+          "BUG-W1-01 fixed in src/engine/gameLogic.ts (applyDamageToOperative + finalizeBattle) + dead-actor guards on toggleHatchwayDoor/performObjectiveMissionAction/performEquipmentAction/performUniqueActionImmediate",
+          "BUG-W1-02 fixed in src/engine/gameLogic.ts (stateVersion increments on all 3 interactive AI modal returns + resolvePostActionLifecycle AI resume)",
+          "BUG-W1-03 fixed in src/engine/gameLogic.ts (scoreEndOfTurningPointAndAdvance keeps ap=0 & clears flags for hp<=0 operatives)",
+          "BUG-W1-04 fixed in src/engine/gameLogic.ts (commitStrategyPhaseToFirefight filters !o.inReserve & auto-materialises LotD reserve)",
+          "BUG-W1-05 fixed in src/engine/gameLogic.ts (executeSingleAiActivation empty-candidates branch handles finalize/handover/advance TP cleanly)",
+          "BUG-W1-06 fixed in src/engine/gameLogic.ts (ploy_nobz_get_stuck_in wipeout finalizeBattle + AI support for signal_pulse & sequence_code)",
+          "Shift-Left rule INV-16 added in scripts/lint-game-invariants.mjs (5 static engine lifecycle guards) + negative watch-it-fail test in src/__tests__/dual_platform_invariants.test.ts + 6 targeted regression tests in src/__tests__/soak_battle_matrix.test.ts"
+        ]
+      }
+    },
+    "wave2": {
+      "name": "Wave 2b Real-Player Browser E2E UX & Gameplay Fixes",
+      "status": "verified",
+      "owner": "author-w2w3",
+      "verifier": "verifier-w2w3",
+      "completedByAuthorUTC": "2026-12-26T04:21:30Z",
+      "deliverables": [
+        "src/components/GuidedTutorialOverlay.tsx",
+        "src/engine/geometry.ts",
+        "src/types/game.ts",
+        "src/engine/gameLogic.ts",
+        "src/App.tsx",
+        "src/index.css",
+        "src/__tests__/kt3e_alignment.test.ts"
+      ],
+      "metrics": {
+        "catchesFixed": [
+          "W2-1: GuidedTutorialOverlay measures .kt-parchment-modal/.combat-modal and .dice-tray-row when shootingModal/meleeModal is active, docking cleanly outside/side/above/below so defense/defender dice pools are never occluded",
+          "W2-2: resolveErgonomicMovePreview adds Objective-center radial/angular offset assist (<= 1.2\") and replaces non-monotonic ray binary search with obstacle-aware descending bracket scan + refinement; Puzzle 3 direct click on Objective B (11.0, 15.0) now moves >= 3.0\" cleanly into B control zone (controlledBy === 'player')",
+          "W2-3: Fixed .cream-rivet-btn.subtle hover specificity bug and added WCAG AAA (>= 11:1) default/open styles for #puzzle-hint-btn (.puzzle-hint-toggle-btn & .is-open)",
+          "W2-4: Added GameState.winner populated in finalizeBattle and updated App.tsx Game-Over modal header (🎓 新兵训练营通关！) + ➡️ 下一关训练营 CTA to check Boolean(gameState.bootcampStageId && gameState.winner === 'player') (covering Stage 2 wipeout_enemy win)",
+          "W2-5a/5b: Added .underfoot-inspector-bar to GuidedTutorialOverlay bottomProtectedTop clamping; fixed empty equipment topbar pill to show 🎒 专属军备 ⓘ; upgraded #cmd-interact-btn .cmd-sub formatting to cleanly display 6-7 char action/equipment names"
+        ]
+      }
+    },
+    "wave3": {
+      "name": "Wave 3 Full Cosmetics Pixel & WCAG Contrast Audit + INV-17 + Timed CLI Soak Runner",
+      "status": "verified",
+      "owner": "author-w2w3",
+      "verifier": "verifier-w2w3",
+      "completedByAuthorUTC": "2026-12-26T04:21:30Z",
+      "deliverables": [
+        "src/__tests__/cosmetics_visual_wcag.test.ts",
+        "scripts/lint-game-invariants.mjs",
+        "src/__tests__/dual_platform_invariants.test.ts",
+        "AGENTS.md",
+        "scripts/run-timed-soak.mjs",
+        "design/6h-marathon-state.json"
+      ],
+      "metrics": {
+        "teamSkinsAudited": 17,
+        "pedestalsAudited": 6,
+        "pedestalBaseDrawsAudited": 36,
+        "vfxAndDiceSkinsAudited": 5,
+        "mapThemeKillzoneCombosAudited": 36,
+        "lintRulesPassed": "31/31",
+        "vitestPassed": "123/123 (13 files)",
+        "cliSoakBatchesPassed": "200/200 (0 failures, 27503ms, 7605 steps, 6353 activations)"
+      }
+    },
+    "wave4": {
+      "name": "Wave 4b Real-Device WeChat Modal Capsule Fixes + Rule #32 WX-15",
+      "status": "verified",
+      "owner": "author-w4w5",
+      "verifier": "verifier-w4w5",
+      "completedByAuthorUTC": "2026-12-26T04:43:30Z",
+      "deliverables": [
+        "src/platform/viewport.ts",
+        "src/index.css",
+        "src/components/hub-v2.css",
+        "src/components/AccountAuthModal.tsx",
+        "src/components/GuidedTutorialOverlay.tsx",
+        "src/__tests__/platform_sdk.test.ts",
+        "scripts/lint-game-invariants.mjs",
+        "src/__tests__/dual_platform_invariants.test.ts",
+        "AGENTS.md"
+      ],
+      "metrics": {
+        "bugsFixed": [
+          "BUG-W4-01: Enforced >=38px --kt-capsule-bar-h floor whenever capsulePadRightPx > 0 in src/platform/viewport.ts; added WeChat safe-top + capsule-bar-h padding-top/bottom & vh/dvh calc max-height to .kt-modal-backdrop, .kt-parchment-modal, .tactical-library-modal, .hub-modal-backdrop, and .hub-auth-modal; updated GuidedTutorialOverlay top docking (InitiativeModal) to clear safeTop + capsuleBarH + 8",
+          "BUG-W4-02: Fixed .hub-settings-popover at @media (max-width: 760px) to position: fixed with left/right: 12px, top: calc(safe-top + capsule-bar-h + 56px), max-width: 340px, z-index: 90 so settings never clips left",
+          "BUG-W4-03: Added phase-aware 45vh/45dvh + --kt-safe-top max-height on .battle-app-shell[data-phase=\"deployment\"|\"strategy\"] .battle-status-panels inside @media (max-width: 539px) for 375x667 deployment button visibility",
+          "Rule #32 WX-15 codified in scripts/lint-game-invariants.mjs with negative watch-it-fail assertions in src/__tests__/dual_platform_invariants.test.ts and AGENTS.md synced to 32 rules"
+        ],
+        "lintRulesPassed": "32/32"
+      }
+    },
+    "wave5": {
+      "name": "Wave 5 Dual-End API Concurrency & Security Suite + WeChat Native VM Sandbox + 400-Match Soak",
+      "status": "verified",
+      "owner": "author-w4w5",
+      "verifier": "verifier-w4w5",
+      "completedByAuthorUTC": "2026-12-26T04:43:30Z",
+      "deliverables": [
+        "server/__tests__/apiConcurrencyAndSecurity.test.ts",
+        "server/__tests__/wechatShellsSandbox.test.ts",
+        "design/6h-marathon-state.json"
+      ],
+      "metrics": {
+        "concurrentRoomLifecyclesVerified": 50,
+        "syntheticTtlRoomsPruned": 150,
+        "concurrentProfileSyncMergesVerified": 20,
+        "wxTicketConcurrentReplayBlocked": "4/5 rejected 401 (strictly 1 winner)",
+        "wechatVmModulesExecuted": 4,
+        "lintRulesPassed": "32/32",
+        "vitestPassed": "130/130 (15 files)",
+        "cliSoakBatchesPassed": "400/400 (0 failures, 49102ms, 15157 steps, 12688 activations)",
+        "cumulativeSoakMatches": 690
+      }
+    },
+    "wave6": {
+      "name": "Wave 6 Deep KT3E & Armageddon Multi-Rule Edge-Case Audit, Fixes, Rule #33 (INV-18) & Timed Soak Upgrade",
+      "status": "verified",
+      "owner": "author-w6",
+      "verifier": "verifier-w6",
+      "completedByAuthorUTC": "2026-12-26T05:11:00Z",
+      "deliverables": [
+        "src/types/game.ts",
+        "src/data/factions.ts",
+        "src/engine/geometry.ts",
+        "src/engine/combat.ts",
+        "src/engine/gameLogic.ts",
+        "src/engine/headlessSim.ts",
+        "src/App.tsx",
+        "src/__tests__/kt3e_deep_combinations.test.ts",
+        "scripts/lint-game-invariants.mjs",
+        "src/__tests__/dual_platform_invariants.test.ts",
+        "AGENTS.md",
+        "scripts/run-timed-soak.mjs",
+        "design/6h-marathon-state.json"
+      ],
+      "metrics": {
+        "ruleFamiliesAudited": 6,
+        "kt3eDeepCombinationTests": 20,
+        "lintRulesPassed": "33/33",
+        "vitestPassed": "150/150 (16 files)",
+        "cliSoakBatchesPassed": "250/250 (minSeconds=20s, 0 failures, 32716ms, 125 Step-2 fuzzed matches, 121 mixed Conceal/Engage, 6/6 equipment cards, 9611 steps, 7969 activations)",
+        "cumulativeSoakMatches": 940,
+        "bugsFixed": [
+          "BUG-W6-01: Added strict heavy & heavy_reposition WeaponRuleKey variants (plus lotd_heavy_flamer heavy_reposition tag), fixed dead lotd_burning_vanguard activePloys check to read op.template.passives via canOperativeIgnoreHeavyMoveLimit (also supporting ploy_montka/ploy_tau_montka), enforced post-Heavy-shoot movement locks in computeFreeMovePreview & App.tsx (allowing Dash after heavy_dash and Move after heavy_reposition), and enforced prior-turn movement Heavy locks during Counteract",
+          "BUG-W6-02: Fixed resolveMeleeStep Brutal normal-parry bug that previously destroyed the defender's die before rejecting; moved Obscured crit-suppression BEFORE Severe/Rending/Punishing in rollWeaponAttackPool so obscured shots never retain Crits or Punishing hits; hardened applyLuckyGrotToShooting/Melee with participant identity, alive/reserve, pre-reroll timing, and Obscured crit-cap guards; fixed 0-damage melee Riled token consumption across gameLogic.ts & headlessSim.ts",
+          "BUG-W6-03: Implemented missing Torrent 2\" secondary target resolution alongside Blast 2\" via shared collectBlastOrTorrentSecondaryTargets & resolveBlastOrTorrentSecondariesImmediate helpers (enforcing same-floor, friendly 1\" engagement safety, blastOrigin cover/LOS/obscured for Blast, shooter Conceal/Cover/LOS for Torrent, dead-operative cleanup, and immediate finalizeBattle on wipeout)",
+          "BUG-W6-04: Verified & locked 3-way Vantage (2F) + Obscured (>2\" Heavy terrain) + Conceal (Light cover) targeting & dice retention (valid target, no Accurate, Crits->Normal + 1 Normal discarded + Punishing suppressed, improved Vantage cover save preserved; Heavy cover + Conceal always blocked)",
+          "BUG-W6-05: Hardened toggleHatchwayDoor with 1\" proximity (pointToRectDist <= 1.25), 1F floor, non-reserve, non-engaged, and Counteract repeat checks; added enterGuardOverwatch engine helper; cleared onGuard = false when stunned (applyStun) in applyDamageToOperative; added wipeout finalizeBattle guard in checkTriggersAfterMoveOrDoor",
+          "BUG-W6-06: Tightened getEligibleCounteractOperatives to require Wolf Scouts Conceal Counteract inside friendly 6\" Storm (isPointInStorm) and LotD Spectral Flame Lv.2+ (pyromortisBoost >= 2 || turningPoint >= 2); added actionsPerformedThisTurn tracking & canPerformActionInCounteract repeat-lock across geometry, gameLogic, headlessSim, and App.tsx",
+          "Rule #33 INV-18 (checkInv18Kt3eCombinationGuards) added in scripts/lint-game-invariants.mjs with 8-assertion negative watch-it-fail test in src/__tests__/dual_platform_invariants.test.ts and AGENTS.md synced to 33 rules"
+        ]
+      }
+    },
+    "wave7": {
+      "name": "Wave 7 Standalone Preact Single-File Browser E2E Audit & 8m Deep Soak (3,705 Matches)",
+      "status": "verified",
+      "metrics": {
+        "deepSoakMatches": 3705,
+        "cumulativeSoakMatches": 4645,
+        "issuesIdentified": [
+          "BUG-W7-01: release/kill-team-pixel-standalone.html served via generic static HTTP emitted favicon 404 and default /api/* 403/404 before local-vault fallback (scheduled & resolved in Wave 8)"
+        ]
+      }
+    },
+    "wave8": {
+      "name": "Wave 8 Standalone Zero-404 Polish (BUG-W7-01 / Rule #34 WX-16) + 3x Retina Canvas Cache, Skin-Baking & 160-Particle Zero-GC Soak",
+      "status": "verified",
+      "owner": "author-w8",
+      "verifier": "verifier-w8",
+      "completedByAuthorUTC": "2026-12-26T05:57:00Z",
+      "deliverables": [
+        "scripts/bundle-single.mjs",
+        "src/platform/env.ts",
+        "scripts/lint-game-invariants.mjs",
+        "scripts/verify-release-system.mjs",
+        "src/renderer/staticTerrainCache.ts",
+        "src/components/BattlefieldCanvas.tsx",
+        "src/renderer/pixelSprites.ts",
+        "src/renderer/particleVfx.ts",
+        "src/__tests__/platform_sdk.test.ts",
+        "src/__tests__/dual_platform_invariants.test.ts",
+        "src/__tests__/renderer_perf_soak.test.ts",
+        "release/kill-team-pixel-standalone.html",
+        "AGENTS.md",
+        "design/6h-marathon-state.json"
+      ],
+      "metrics": {
+        "lintRulesPassed": "34/34",
+        "vitestPassed": "154/154 (17 files)",
+        "standaloneHtmlBytesKb": 1881.1,
+        "standaloneVerifierPassed": true,
+        "staticTerrainCacheCombosVerified": 144,
+        "staticTerrainPanZoomHoverFrames": 1000,
+        "staticTerrainSpuriousInvalidations": 0,
+        "skinBakingTeamSkins": 17,
+        "skinBakingRosters": 9,
+        "skinBakingCachedLookups": 5000,
+        "skinBakingCacheHitIdentityPct": 100,
+        "particlePoolCapacity": 160,
+        "particleSoakBursts": 10000,
+        "particleZeroGcSlotIdentity": "160/160",
+        "particleDrainTicksToZero": 80,
+        "bugsFixed": [
+          "BUG-W7-01: Inlined public/favicon.svg as data:image/svg+xml;base64 and injected <script>window.__KT_STANDALONE_SINGLEFILE__=true;</script> before the bundle in scripts/bundle-single.mjs; expanded isStaticPagesHostWithoutApi() in src/platform/env.ts to short-circuit relative /api/* fetches when __KT_STANDALONE_SINGLEFILE__===true or non-index *.html static pathname (unless explicit __KT_API_BASE_URL__ override is configured); codified Shift-Left Rule #34 WX-16 in scripts/lint-game-invariants.mjs and enforced inline favicon + boot flag in scripts/verify-release-system.mjs",
+          "PERF-W8-01: Extracted pure deterministic buildStaticTerrainCacheKey() in src/renderer/staticTerrainCache.ts (keyed by killzoneId, mapThemeId, floorViewMode, canvasWidthPx, canvasHeightPx, dpr, sorted openDoorIds, terrainIds) and decoupled dynamic 1F vantage X-Ray cutaways into drawDynamicVantage1FCutaways() in BattlefieldCanvas.tsx, eliminating full 1584x2160 static cache invalidations on 1F operative moves and hover cursor updates",
+          "PERF-W8-02: Added WeakMap-backed bounded per-canvas cache reuse inside bakeSkinTintedCanvas() and bounded FIFO caps across spriteCache (256), boardSpriteCache (512), tintedDataUrlCache (512), and emblemCache (64) in src/renderer/pixelSprites.ts; hardened BattleParticlePool.update() in src/renderer/particleVfx.ts with exported MAX_PARTICLE_UPDATE_DT_SEC (0.1s), clean ambient retirement, and non-finite velocity/age guards"
+        ]
+      }
+    },
+    "wave9": {
+      "name": "Wave 9 100-Player 30-Day Career Monte Carlo Economy, Progression, ELO & Anti-Farm Simulation + Rule #35 (INV-19) + Local Git Checkpoint #1",
+      "status": "awaiting_verification",
+      "owner": "author-w9",
+      "verifier": "verifier-w9",
+      "completedByAuthorUTC": "2026-12-26T06:38:00Z",
+      "deliverables": [
+        "src/data/commanderProgression.ts",
+        "src/data/matchmaking.ts",
+        "server/apiMiddleware.ts",
+        "src/platform/auth.ts",
+        "scripts/lint-game-invariants.mjs",
+        "src/__tests__/dual_platform_invariants.test.ts",
+        "src/__tests__/economy_monte_carlo.test.ts",
+        "AGENTS.md",
+        "design/6h-marathon-state.json"
+      ],
+      "metrics": {
+        "simulatedCareers": 100,
+        "simulatedDaysPerCareer": 30,
+        "archetypes": 4,
+        "casualDay1MinGold": 1550,
+        "casualDay30MinRostersUnlocked": "9/9",
+        "casualDay30MinCosmeticsOwned": 32,
+        "casualGoldTransactionsVerified": 825,
+        "grinderRankedMatchesSettled": 11250,
+        "grinderMinLevel": 30,
+        "grinderTotalPrestigeOverflows": 3480,
+        "grinderMinPrestigeOverflowsPerPlayer": 111,
+        "bootcampAndPuzzleReplaysVerified": 2250,
+        "tp1InstantResignsBlocked": 2500,
+        "outOfOrderCloudMergesVerified": 1250,
+        "kt2RoundTripRestored": "100/100",
+        "kt2BitFlipTamperRejected": "900/900",
+        "lintRulesPassed": "35/35",
+        "vitestPassed": "157/157 (18 files)",
+        "standaloneHtmlBytesKb": 1882.2,
+        "standaloneVerifierPassed": true,
+        "bugsFixed": [
+          "BUG-W9-01: Replaced unbounded while (xp >= PRESTIGE_OVERFLOW_XP) loop in applyXpAndLevelProgress with O(1) Math.floor(xp / PRESTIGE_OVERFLOW_XP) + modulo and finite clamping across all XP/level helpers (prevents infinite loop on Infinity XP and NaN propagation)",
+          "BUG-W9-02: Added sanitizeTimestampMs and clampNonNegativeInt guards across formatLocalCalendarDate, normalizeCommanderAccount, settleActivityRewards, claimDailyChestTier, and purchase helpers so NaN/negative nowMs or playerVp never produce NaN-NaN-NaN dates or NaN gold/totalVpScored",
+          "BUG-W9-03: Hardened isAntiFarmInstantResign against NaN/negative turningPoint/playerVp/enemyKills bypasses, supported 'resign' alias alongside 'resign_player', and forced effectiveOutcome='loss' when antiFarmTriggered so spoofed win+TP1 resigns strictly yield 0 Gold / 0 XP / 0 dailyWin",
+          "BUG-W9-04: Guarded getRankInfoFromElo in src/data/matchmaking.ts with Number.isFinite(elo) so NaN/Infinity ELO clamps to 9级 instead of falling through to 九段; added monotonic CommanderCareerStats.peakElo tracking across settlements and client/server/local-vault merges",
+          "BUG-W9-05: Switched nickname truncation to Unicode code-point Array.from().slice(0, 24) to prevent splitting emoji surrogate pairs at boundary index 23-24, and enforced strict lowercase hex checksum validation in importOfflineSyncCode (removing .toLowerCase() so bit-5 ASCII case flips are 100% rejected)",
+          "Rule #35 INV-19 (checkInv19ProgressionEconomySafety) codified in scripts/lint-game-invariants.mjs with 6-violation negative watch-it-fail test in src/__tests__/dual_platform_invariants.test.ts and AGENTS.md synced to 35 rules"
+        ]
+      }
+    },
+    "wave10": {
+      "name": "Wave 10",
+      "status": "pending"
+    },
+    "wave11": {
+      "name": "Wave 11",
+      "status": "pending"
+    },
+    "wave12": {
+      "name": "Wave 12",
+      "status": "pending"
+    }
+  },
+  "soakRuns": [
+    {
+      "timestampUTC": "2026-12-26T04:21:10.278Z",
+      "label": "wave3-soak-200",
+      "seedBase": 20261226,
+      "batchesRequested": 200,
+      "batchesCompleted": 200,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 27503,
+      "matchesPerSec": 7.27,
+      "interactiveModalMatches": 24,
+      "outcomes": {
+        "win": 107,
+        "loss": 85,
+        "draw": 8
+      },
+      "reasons": {
+        "wipeout_player": 63,
+        "wipeout_enemy": 79,
+        "turns_completed": 58
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6
+      },
+      "totals": {
+        "steps": 7605,
+        "activations": 6353,
+        "turns": 677,
+        "counteracts": 375,
+        "reserveMaterialisations": 103,
+        "ploysCast": 1370,
+        "shotsFired": 2681,
+        "meleesFought": 448,
+        "objectiveActions": 263
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T04:42:27.292Z",
+      "label": "wave5-soak-400",
+      "seedBase": 20261227,
+      "batchesRequested": 400,
+      "batchesCompleted": 400,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 49102,
+      "matchesPerSec": 8.15,
+      "interactiveModalMatches": 62,
+      "outcomes": {
+        "win": 214,
+        "loss": 173,
+        "draw": 13
+      },
+      "reasons": {
+        "wipeout_player": 125,
+        "wipeout_enemy": 151,
+        "turns_completed": 124
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6
+      },
+      "totals": {
+        "steps": 15157,
+        "activations": 12688,
+        "turns": 1367,
+        "counteracts": 702,
+        "reserveMaterialisations": 237,
+        "ploysCast": 2701,
+        "shotsFired": 5206,
+        "meleesFought": 969,
+        "objectiveActions": 541
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T05:10:24.641Z",
+      "label": "wave6-rules-soak",
+      "seedBase": 20260600,
+      "batchesRequested": 250,
+      "minSecondsRequested": 20,
+      "matchesAttempted": 250,
+      "batchesCompleted": 250,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 32716,
+      "matchesPerSec": 7.64,
+      "interactiveModalMatches": 33,
+      "fuzzedLoadoutMatches": 125,
+      "mixedStanceMatches": 121,
+      "outcomes": {
+        "win": 126,
+        "loss": 118,
+        "draw": 6
+      },
+      "reasons": {
+        "turns_completed": 84,
+        "wipeout_player": 84,
+        "wipeout_enemy": 82
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 9611,
+        "activations": 7969,
+        "turns": 865,
+        "counteracts": 527,
+        "reserveMaterialisations": 144,
+        "ploysCast": 1716,
+        "shotsFired": 3167,
+        "meleesFought": 606,
+        "objectiveActions": 319
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T05:37:18.228Z",
+      "label": "wave6-deep-soak-8m",
+      "seedBase": 20260602,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3705,
+      "batchesCompleted": 3705,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480051,
+      "matchesPerSec": 7.72,
+      "interactiveModalMatches": 729,
+      "fuzzedLoadoutMatches": 1852,
+      "mixedStanceMatches": 1802,
+      "outcomes": {
+        "win": 1820,
+        "loss": 1747,
+        "draw": 138
+      },
+      "reasons": {
+        "wipeout_player": 1165,
+        "turns_completed": 1239,
+        "wipeout_enemy": 1301
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 145920,
+        "activations": 121808,
+        "turns": 12871,
+        "counteracts": 7536,
+        "reserveMaterialisations": 2359,
+        "ploysCast": 25513,
+        "shotsFired": 49384,
+        "meleesFought": 9581,
+        "objectiveActions": 4782
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T06:09:16.678Z",
+      "label": "wave8-soak-8m-1",
+      "seedBase": 20260801,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 4113,
+      "batchesCompleted": 4113,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480029,
+      "matchesPerSec": 8.57,
+      "interactiveModalMatches": 1065,
+      "fuzzedLoadoutMatches": 2056,
+      "mixedStanceMatches": 1991,
+      "outcomes": {
+        "win": 2119,
+        "loss": 1863,
+        "draw": 131
+      },
+      "reasons": {
+        "wipeout_enemy": 1543,
+        "wipeout_player": 1263,
+        "turns_completed": 1307
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 164524,
+        "activations": 137709,
+        "turns": 14316,
+        "counteracts": 8386,
+        "reserveMaterialisations": 2323,
+        "ploysCast": 28327,
+        "shotsFired": 58399,
+        "meleesFought": 11192,
+        "objectiveActions": 5270
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T06:17:32.864Z",
+      "label": "wave8-soak-8m-2",
+      "seedBase": 20260802,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3991,
+      "batchesCompleted": 3991,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480168,
+      "matchesPerSec": 8.31,
+      "interactiveModalMatches": 984,
+      "fuzzedLoadoutMatches": 1995,
+      "mixedStanceMatches": 1941,
+      "outcomes": {
+        "win": 2059,
+        "loss": 1816,
+        "draw": 116
+      },
+      "reasons": {
+        "wipeout_enemy": 1462,
+        "turns_completed": 1371,
+        "wipeout_player": 1158
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 159442,
+        "activations": 133518,
+        "turns": 13881,
+        "counteracts": 8052,
+        "reserveMaterialisations": 2658,
+        "ploysCast": 27445,
+        "shotsFired": 56518,
+        "meleesFought": 10476,
+        "objectiveActions": 5099
+      }
+    },
+    {
+      "timestampUTC": "2026-12-26T06:25:52.332Z",
+      "label": "wave8-soak-8m-3",
+      "seedBase": 20260803,
+      "batchesRequested": 1000,
+      "minSecondsRequested": 480,
+      "matchesAttempted": 3909,
+      "batchesCompleted": 3909,
+      "failureCount": 0,
+      "failures": [],
+      "runtimeMs": 480165,
+      "matchesPerSec": 8.14,
+      "interactiveModalMatches": 1183,
+      "fuzzedLoadoutMatches": 1954,
+      "mixedStanceMatches": 1904,
+      "outcomes": {
+        "win": 2015,
+        "loss": 1752,
+        "draw": 142
+      },
+      "reasons": {
+        "turns_completed": 1312,
+        "wipeout_player": 1138,
+        "wipeout_enemy": 1459
+      },
+      "coverage": {
+        "rosters": 9,
+        "killzones": 9,
+        "critOps": 6,
+        "equipment": 6
+      },
+      "totals": {
+        "steps": 158917,
+        "activations": 133388,
+        "turns": 13597,
+        "counteracts": 8023,
+        "reserveMaterialisations": 2349,
+        "ploysCast": 27006,
+        "shotsFired": 56738,
+        "meleesFought": 11098,
+        "objectiveActions": 4991
+      }
+    }
+  ],
+  "cumulativeSoakMatches": 16658
+}

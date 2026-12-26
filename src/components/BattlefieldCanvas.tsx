@@ -37,6 +37,7 @@ import {
   getOperativeRenderMetrics,
   preloadOperativeHdSprites,
 } from '../renderer/pixelSprites';
+import { buildStaticTerrainCacheKey } from '../renderer/staticTerrainCache';
 
 function getBaseEllipsePx(baseSize: BaseSize): { rx: number; ry: number } {
   if (baseSize === '60x35mm') {
@@ -726,17 +727,12 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     const drawStaticGroundAndTerrains = (
       sCtx: CanvasRenderingContext2D,
       kz: KillzoneMap,
-      curState: GameState,
-      curViewMode: FloorViewMode,
-      curDesiredMoveFloor: FloorLevel,
-      curHoverInches: { x: number; y: number } | null
+      mapThemeId: string,
+      curViewMode: FloorViewMode
     ) => {
       sCtx.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
       sCtx.imageSmoothingEnabled = false;
-      const pal = applyMapThemePalette(
-        kz.groundPalette,
-        curState.cosmetics?.mapThemeId
-      );
+      const pal = applyMapThemePalette(kz.groundPalette, mapThemeId);
 
       // 1. Pixel Ground Texture (Static portion)
       sCtx.fillStyle = pal.bg;
@@ -894,29 +890,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           sCtx.fillRect(doorX + 2, ty + 1, doorW - 4, 2);
           sCtx.fillRect(doorX + 2, ty + th - 3, doorW - 4, 2);
 
-          // Step B: 2F Upper Platform according to FloorViewMode
-          const opsOn1FInside = curState.operatives.filter(
-            (o) =>
-              o.hp > 0 &&
-              !o.inReserve &&
-              getOperativeFloor(o, kz) === 1 &&
-              o.x >= t.x - 0.15 &&
-              o.x <= t.x + t.width + 0.15 &&
-              o.y >= t.y - 0.15 &&
-              o.y <= t.y + t.height + 0.15
-          );
-          const isPreviewing1FHere =
-            Boolean(curHoverInches) &&
-            curDesiredMoveFloor === 1 &&
-            (curState.actionMode === 'move' ||
-              curState.actionMode === 'dash' ||
-              curState.actionMode === 'fall_back' ||
-              curState.actionMode === 'charge') &&
-            curHoverInches!.x >= t.x - 0.2 &&
-            curHoverInches!.x <= t.x + t.width + 0.2 &&
-            curHoverInches!.y >= t.y - 0.2 &&
-            curHoverInches!.y <= t.y + t.height + 0.2;
-
+          // Step B: 2F Upper Platform according to FloorViewMode (pure static layer)
           if (curViewMode === 'floor_1') {
             sCtx.strokeStyle = 'rgba(100, 210, 255, 0.78)';
             sCtx.lineWidth = 2;
@@ -943,10 +917,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             sCtx.strokeRect(doorX, ty + th - wallDepth + 1, doorW, wallDepth);
 
             const roofY = ty - 5;
-            const roofAlpha =
-              opsOn1FInside.length > 0 || isPreviewing1FHere ? 0.56 : 0.95;
             sCtx.save();
-            sCtx.globalAlpha = roofAlpha;
+            sCtx.globalAlpha = 0.95;
             sCtx.fillStyle = t.visualStyle === 'rig_gantry' ? '#4f6375' : '#736d5e';
             sCtx.fillRect(tx, roofY, tw, th);
 
@@ -955,49 +927,6 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
               sCtx.fillRect(gx, roofY + 4, 2, th - 8);
             }
             sCtx.restore();
-
-            const cutawayPoints: Array<{ x: number; y: number; r: number }> = [
-              ...opsOn1FInside.map((o) => ({
-                x: o.x * PX_PER_INCH,
-                y: o.y * PX_PER_INCH,
-                r: 22,
-              })),
-              ...(isPreviewing1FHere && curHoverInches
-                ? [
-                    {
-                      x: curHoverInches.x * PX_PER_INCH,
-                      y: curHoverInches.y * PX_PER_INCH,
-                      r: 24,
-                    },
-                  ]
-                : []),
-            ];
-            for (const cp of cutawayPoints) {
-              sCtx.save();
-              sCtx.beginPath();
-              sCtx.arc(cp.x, cp.y, cp.r, 0, Math.PI * 2);
-              sCtx.clip();
-              sCtx.fillStyle = '#1f2833';
-              sCtx.fillRect(tx, ty, tw, th);
-              for (let iy = ty + 3; iy < ty + th - 3; iy += 10) {
-                for (let ix = tx + 3; ix < tx + tw - 3; ix += 10) {
-                  if (((ix + iy) / 10) % 2 === 0) {
-                    sCtx.fillStyle = 'rgba(100, 210, 255, 0.22)';
-                    sCtx.fillRect(ix, iy, 8, 8);
-                  }
-                }
-              }
-              sCtx.restore();
-
-              sCtx.save();
-              sCtx.strokeStyle = '#64d2ff';
-              sCtx.lineWidth = 1.6;
-              sCtx.setLineDash([3, 3]);
-              sCtx.beginPath();
-              sCtx.arc(cp.x, cp.y, cp.r, 0, Math.PI * 2);
-              sCtx.stroke();
-              sCtx.restore();
-            }
 
             const ladderX =
               t.ladderSide === 'right'
@@ -1034,9 +963,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
                 sCtx,
                 tx + tw - 44,
                 roofY + th - 10,
-                opsOn1FInside.length > 0
-                  ? `🏠1F(${opsOn1FInside.length}) · ▲2F高台`
-                  : '🏠1F / ▲2F双层楼',
+                '🏠1F / ▲2F双层楼',
                 {
                   bg: 'rgba(16, 20, 27, 0.92)',
                   border: '#d4b46a',
@@ -1143,6 +1070,174 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       }
     };
 
+    const drawDynamicVantage1FCutaways = (
+      dCtx: CanvasRenderingContext2D,
+      kz: KillzoneMap,
+      curState: GameState,
+      curViewMode: FloorViewMode,
+      curDesiredMoveFloor: FloorLevel,
+      curHoverInches: { x: number; y: number } | null
+    ) => {
+      if (curViewMode === 'floor_1') return;
+
+      for (const t of kz.terrains) {
+        if (t.trait !== 'vantage') continue;
+        const opsOn1FInside = curState.operatives.filter(
+          (o) =>
+            o.hp > 0 &&
+            !o.inReserve &&
+            getOperativeFloor(o, kz) === 1 &&
+            o.x >= t.x - 0.15 &&
+            o.x <= t.x + t.width + 0.15 &&
+            o.y >= t.y - 0.15 &&
+            o.y <= t.y + t.height + 0.15
+        );
+        const isPreviewing1FHere =
+          Boolean(curHoverInches) &&
+          curDesiredMoveFloor === 1 &&
+          (curState.actionMode === 'move' ||
+            curState.actionMode === 'dash' ||
+            curState.actionMode === 'fall_back' ||
+            curState.actionMode === 'charge') &&
+          curHoverInches!.x >= t.x - 0.2 &&
+          curHoverInches!.x <= t.x + t.width + 0.2 &&
+          curHoverInches!.y >= t.y - 0.2 &&
+          curHoverInches!.y <= t.y + t.height + 0.2;
+
+        if (opsOn1FInside.length === 0 && !isPreviewing1FHere) continue;
+
+        const tx = Math.round(t.x * PX_PER_INCH);
+        const ty = Math.round(t.y * PX_PER_INCH);
+        const tw = Math.round(t.width * PX_PER_INCH);
+        const th = Math.round(t.height * PX_PER_INCH);
+        const wallDepth = 8;
+        const roofY = ty - 5;
+        const doorW = Math.min(26, Math.max(16, Math.round(tw * 0.24)));
+        const doorX = Math.round(tx + tw / 2 - doorW / 2);
+
+        dCtx.save();
+        // Repaint 1F interior underneath translucent 2F roof for this building only
+        dCtx.fillStyle = '#252b34';
+        dCtx.fillRect(tx, ty, tw, th);
+        for (let iy = ty + 3; iy < ty + th - 3; iy += 10) {
+          for (let ix = tx + 3; ix < tx + tw - 3; ix += 10) {
+            if (((ix + iy) / 10) % 2 === 0) {
+              dCtx.fillStyle = 'rgba(120, 195, 235, 0.12)';
+              dCtx.fillRect(ix, iy, 8, 8);
+            }
+          }
+        }
+        dCtx.fillStyle = t.visualStyle === 'rig_gantry' ? '#2c3844' : '#433f36';
+        dCtx.fillRect(tx, ty + th - wallDepth, tw, wallDepth + 2);
+        dCtx.fillStyle = '#12161d';
+        dCtx.fillRect(doorX, ty + th - wallDepth + 1, doorW, wallDepth + 1);
+        dCtx.strokeStyle = '#64d2ff';
+        dCtx.lineWidth = 1.3;
+        dCtx.strokeRect(doorX, ty + th - wallDepth + 1, doorW, wallDepth);
+
+        dCtx.save();
+        dCtx.globalAlpha = 0.56;
+        dCtx.fillStyle = t.visualStyle === 'rig_gantry' ? '#4f6375' : '#736d5e';
+        dCtx.fillRect(tx, roofY, tw, th);
+        dCtx.fillStyle = 'rgba(18, 22, 28, 0.28)';
+        for (let gx = tx + 8; gx < tx + tw - 4; gx += 10) {
+          dCtx.fillRect(gx, roofY + 4, 2, th - 8);
+        }
+        dCtx.restore();
+
+        const cutawayPoints: Array<{ x: number; y: number; r: number }> = [
+          ...opsOn1FInside.map((o) => ({
+            x: o.x * PX_PER_INCH,
+            y: o.y * PX_PER_INCH,
+            r: 22,
+          })),
+          ...(isPreviewing1FHere && curHoverInches
+            ? [
+                {
+                  x: curHoverInches.x * PX_PER_INCH,
+                  y: curHoverInches.y * PX_PER_INCH,
+                  r: 24,
+                },
+              ]
+            : []),
+        ];
+        for (const cp of cutawayPoints) {
+          dCtx.save();
+          dCtx.beginPath();
+          dCtx.arc(cp.x, cp.y, cp.r, 0, Math.PI * 2);
+          dCtx.clip();
+          dCtx.fillStyle = '#1f2833';
+          dCtx.fillRect(tx, ty, tw, th);
+          for (let iy = ty + 3; iy < ty + th - 3; iy += 10) {
+            for (let ix = tx + 3; ix < tx + tw - 3; ix += 10) {
+              if (((ix + iy) / 10) % 2 === 0) {
+                dCtx.fillStyle = 'rgba(100, 210, 255, 0.22)';
+                dCtx.fillRect(ix, iy, 8, 8);
+              }
+            }
+          }
+          dCtx.restore();
+
+          dCtx.save();
+          dCtx.strokeStyle = '#64d2ff';
+          dCtx.lineWidth = 1.6;
+          dCtx.setLineDash([3, 3]);
+          dCtx.beginPath();
+          dCtx.arc(cp.x, cp.y, cp.r, 0, Math.PI * 2);
+          dCtx.stroke();
+          dCtx.restore();
+        }
+
+        const ladderX =
+          t.ladderSide === 'right'
+            ? tx + tw - 10
+            : t.ladderSide === 'north' || t.ladderSide === 'south'
+            ? tx + 8
+            : tx + 3;
+        dCtx.fillStyle = '#1b1f26';
+        dCtx.fillRect(ladderX - 1, roofY + 4, 9, Math.min(th - 4, 34));
+        dCtx.fillStyle = '#ffd54f';
+        for (let ly = roofY + 6; ly < roofY + Math.min(th - 2, 36); ly += 5) {
+          dCtx.fillRect(ladderX, ly, 7, 2.2);
+        }
+
+        dCtx.strokeStyle = curViewMode === 'floor_2' ? '#ffe066' : '#d8b768';
+        dCtx.lineWidth = curViewMode === 'floor_2' ? 2.6 : 2;
+        dCtx.strokeRect(tx + 1, roofY + 1, tw - 2, th - 2);
+
+        if (curViewMode === 'layer_debug') {
+          drawHdPill(
+            dCtx,
+            tx + tw / 2,
+            roofY + 11,
+            `🏢 双层: 1F室内 + ▲2F高台 (${t.width}"×${t.height}")`,
+            {
+              bg: 'rgba(14, 22, 32, 0.94)',
+              border: '#64d2ff',
+              color: '#e8fbff',
+              fontSize: 9.5,
+            }
+          );
+        } else {
+          drawHdPill(
+            dCtx,
+            tx + tw - 44,
+            roofY + th - 10,
+            opsOn1FInside.length > 0
+              ? `🏠1F(${opsOn1FInside.length}) · ▲2F高台`
+              : '🏠1F / ▲2F双层楼',
+            {
+              bg: 'rgba(16, 20, 27, 0.92)',
+              border: '#d4b46a',
+              color: '#ffe89e',
+              fontSize: 9.8,
+            }
+          );
+        }
+        dCtx.restore();
+      }
+    };
+
     const render = (now: number) => {
       animId = 0;
       if (destroyed) return;
@@ -1174,47 +1269,27 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       const kz = state.killzone;
 
       // 1 & 2: Static Offscreen Cache Blit for Ground + 2.5D Buildings/Terrains + Doors
-      const doorKey = kz.terrains
-        .filter((t) => t.trait === 'door')
-        .map((t) => `${t.id}:${t.isOpen ? 1 : 0}`)
-        .join(',');
-      const terrainSig = kz.terrains.map((t) => t.id).join(',');
-      const ops1FSig = state.operatives
-        .filter((o) => o.hp > 0 && !o.inReserve && getOperativeFloor(o, kz) === 1)
-        .map((o) => `${o.uid}:${o.x.toFixed(1)},${o.y.toFixed(1)}`)
-        .join(';');
-      const is1FMoveHover =
-        Boolean(hoverInches) &&
-        desiredMoveFloor === 1 &&
-        (state.actionMode === 'move' ||
-          state.actionMode === 'dash' ||
-          state.actionMode === 'fall_back' ||
-          state.actionMode === 'charge') &&
-        Boolean(getVantageBuildingAt(hoverInches!.x, hoverInches!.y, kz));
-      const preview1FSig = is1FMoveHover
-        ? `${hoverInches!.x.toFixed(1)},${hoverInches!.y.toFixed(1)}`
-        : '';
+      const openDoorIds = kz.terrains
+        .filter((t) => t.trait === 'door' && Boolean(t.isOpen))
+        .map((t) => t.id);
+      const terrainIds = kz.terrains.map((t) => t.id);
       const mapThemeId = state.cosmetics?.mapThemeId ?? 'map_theme_classic';
-      const staticCacheKey = `${kz.id}|${mapThemeId}|${viewMode}|${doorKey}|${terrainSig}|${ops1FSig}|${preview1FSig}`;
+      const staticCacheKey = buildStaticTerrainCacheKey({ killzoneId: kz.id, mapThemeId, floorViewMode: viewMode, canvasWidthPx: CANVAS_W, canvasHeightPx: CANVAS_H, dpr: RENDER_SCALE, openDoorIds, terrainIds });
 
       if (!staticTerrainCacheRef.current || staticTerrainCacheRef.current.key !== staticCacheKey) {
         const offCanvas =
           staticTerrainCacheRef.current?.canvas ??
           createRendererCanvas(CANVAS_W * RENDER_SCALE, CANVAS_H * RENDER_SCALE);
-        if (offCanvas.width !== CANVAS_W * RENDER_SCALE) {
+        if (
+          offCanvas.width !== CANVAS_W * RENDER_SCALE ||
+          offCanvas.height !== CANVAS_H * RENDER_SCALE
+        ) {
           offCanvas.width = CANVAS_W * RENDER_SCALE;
           offCanvas.height = CANVAS_H * RENDER_SCALE;
         }
         const offCtx = offCanvas.getContext('2d');
         if (offCtx) {
-          drawStaticGroundAndTerrains(
-            offCtx,
-            kz,
-            state,
-            viewMode,
-            desiredMoveFloor,
-            hoverInches
-          );
+          drawStaticGroundAndTerrains(offCtx, kz, mapThemeId, viewMode);
           staticTerrainCacheRef.current = { key: staticCacheKey, canvas: offCanvas };
         }
       }
@@ -1228,6 +1303,16 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           CANVAS_H
         );
       }
+
+      // Dynamic 1F X-Ray Cutaways (only paints buildings containing 1F ops or active 1F move hover; zero static cache invalidation)
+      drawDynamicVantage1FCutaways(
+        ctx,
+        kz,
+        state,
+        viewMode,
+        desiredMoveFloor,
+        hoverInches
+      );
 
       // Lightweight Animated Ice Floes (Fenris) & Drifting Fog (Obscuring Terrain)
       if (kz.id !== 'volkus' && kz.id !== 'gallowdark') {

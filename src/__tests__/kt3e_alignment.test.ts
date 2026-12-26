@@ -15,17 +15,22 @@ import {
   applyDamageToOperative,
   createInitialGameState,
   executeSingleAiActivation,
+  finalizeBattle,
   passCounteractWindow,
   performUniqueActionImmediate,
   scoreEndOfTurningPointAndAdvance,
 } from '../engine/gameLogic';
 import {
   computeFreeMovePreview,
+  distPoints,
   evaluateShootingTarget,
   getEffectiveMoveStat,
+  getObjectiveControlInfo,
   isValidStandingSpot,
   resolveErgonomicMovePreview,
 } from '../engine/geometry';
+import { ENDGAME_PUZZLES } from '../data/matchmaking';
+import { buildBootcampStageState } from '../data/bootcamp';
 import type { OperativeInstance } from '../types/game';
 
 function buildVolkusState() {
@@ -603,5 +608,59 @@ describe('KT3E Tabletop Rules Alignment', () => {
     expect(mPathfinder.targetH).toBeGreaterThan(mGrot.targetH);
     expect(mGrot.targetH).toBeLessThanOrEqual(24);
     expect(mKlobber.targetH).toBeGreaterThanOrEqual(45);
+  });
+
+  it('Puzzle 3 (浓烟绝杀夺旗): clicking directly on Objective B center (11.0, 15.0) lands cleanly inside Objective B control zone (>= 3.0" move, controlledBy player)', () => {
+    const puzzle3 = ENDGAME_PUZZLES.find((p) => p.meta.id === 'puzzle_smoke_clutch')!;
+    expect(puzzle3).toBeTruthy();
+    const state = puzzle3.buildState();
+    const captain = state.operatives.find((o) => o.template.templateId === 'sm_captain')!;
+    const objB = state.killzone.objectives.find((o) => o.id === 'B')!;
+    expect(objB.x).toBe(11.0);
+    expect(objB.y).toBe(15.0);
+
+    const preview = resolveErgonomicMovePreview(
+      captain,
+      11.0,
+      15.0,
+      'move',
+      state.killzone,
+      state.operatives,
+      state.zoneTokens,
+      0,
+      state.player.equipment,
+      1,
+      false
+    );
+
+    expect(preview.valid).toBe(true);
+    const displacement = distPoints(captain.x, captain.y, preview.destX, preview.destY);
+    expect(displacement).toBeGreaterThanOrEqual(3.0);
+    expect(preview.totalInches).toBeLessThanOrEqual(preview.maxInches + 0.05);
+    expect(preview.contestedObjectives).toContain('B');
+
+    const movedOps = state.operatives.map((o) =>
+      o.uid === captain.uid
+        ? { ...o, x: preview.destX, y: preview.destY, elevation: preview.destElevation }
+        : o
+    );
+    const ctrl = getObjectiveControlInfo(objB, movedOps, state.critOp.id);
+    expect(ctrl.controlledBy).toBe('player');
+  });
+
+  it('Bootcamp Stage 2 wipeout finalizes with winner === "player" so next-stage progression unlocks cleanly', () => {
+    const st2 = buildBootcampStageState('bootcamp_2_vantage_dice');
+    const enemy = st2.operatives.find((o) => o.side === 'enemy')!;
+    const wipedState = {
+      ...st2,
+      operatives: st2.operatives.map((o) =>
+        o.uid === enemy.uid ? { ...o, hp: 0, ap: 0 } : o
+      ),
+    };
+    const finalized = finalizeBattle(wipedState);
+    expect(finalized.screen).toBe('gameover');
+    expect(finalized.bootcampStageId).toBe('bootcamp_2_vantage_dice');
+    expect(finalized.gameOverReason).toBe('wipeout_enemy');
+    expect(finalized.winner).toBe('player');
   });
 });
