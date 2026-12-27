@@ -1,6 +1,6 @@
 export type Point = { x: number; y: number };
-type Size = { width: number; height: number };
-type BoardView = {
+export type Size = { width: number; height: number };
+export type BoardView = {
   viewport: Size;
   zoom: number;
   board: Size & Point;
@@ -17,6 +17,37 @@ function center(size: Size): Point {
 function place(offset: number, available: number, extent: number) {
   const gap = available - extent;
   return gap >= 0 ? gap / 2 : Math.max(gap, Math.min(0, offset));
+}
+
+// Compute the minimum zoom needed to fill both axes of the viewport with zero letterbox bars.
+export function computeMobileCoverZoom(viewport: {
+  width: number;
+  height: number;
+}): number {
+  if (!(viewport.width > 0 && viewport.height > 0)) {
+    return 1;
+  }
+  const fitUnit = Math.min(viewport.width / 22, viewport.height / 30);
+  const coverUnit = Math.max(viewport.width / 22, viewport.height / 30);
+  return Math.max(1, coverUnit / Math.max(0.001, fitUnit));
+}
+
+// Center a world inch coordinate (0..22 x 0..30) in the viewport, clamped to board edges.
+export function boardViewFocusedAtInches(
+  viewport: Size,
+  inchX: number,
+  inchY: number,
+  requestedZoom: number
+): BoardView {
+  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, requestedZoom));
+  const unit = Math.min(viewport.width / 22, viewport.height / 30) * zoom;
+  const width = unit * 22;
+  const height = unit * 30;
+  const u = Math.max(0, Math.min(1, inchX / 22));
+  const v = Math.max(0, Math.min(1, inchY / 30));
+  const x = place(viewport.width / 2 - u * width, viewport.width, width);
+  const y = place(viewport.height / 2 - v * height, viewport.height, height);
+  return { viewport, zoom, board: { x, y, width, height } };
 }
 
 // The anchor is expressed in viewport CSS pixels. Keep the same point on the

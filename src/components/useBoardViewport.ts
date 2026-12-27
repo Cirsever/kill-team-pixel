@@ -1,7 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { platformViewport } from '../platform';
-import { boardView, type Point } from './boardViewport';
+import {
+  boardView,
+  boardViewFocusedAtInches,
+  type Point,
+  type Size,
+} from './boardViewport';
+
+const FOCUS_ANIM_DURATION_MS = 220;
 
 function pinch(points: Map<number, Point>) {
   const [a, b] = points.values();
@@ -16,9 +23,20 @@ export function useBoardViewport() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const view = useRef(boardView({ width: 0, height: 0 }));
   const [zoomScale, setZoomScale] = useState(1);
+  const [viewportSize, setViewportSize] = useState<Size>({ width: 0, height: 0 });
   const pointers = useRef(new Map<number, Point>());
   const didDrag = useRef(false);
   const pinchStart = useRef<(ReturnType<typeof pinch> & { view: typeof view.current }) | null>(null);
+  const focusAnimRafRef = useRef<number | null>(null);
+
+  const cancelFocusAnim = useCallback(() => {
+    if (focusAnimRafRef.current !== null) {
+      if (typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(focusAnimRafRef.current);
+      }
+      focusAnimRafRef.current = null;
+    }
+  }, []);
 
   // Apply geometry in the same frame as resize observer and pointer events.
   // Only the percentage readout needs a React update during navigation.
@@ -33,24 +51,100 @@ export function useBoardViewport() {
     view.current = next;
   }, []);
 
+  const getViewportSize = useCallback((): Size => {
+    const cur = view.current.viewport;
+    if (cur.width > 0 && cur.height > 0) {
+      return { width: cur.width, height: cur.height };
+    }
+    const vp = viewportRef.current;
+    if (vp) {
+      const rect = vp.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return { width: rect.width, height: rect.height };
+      }
+    }
+    return { width: 0, height: 0 };
+  }, []);
+
+  const focusBoardInches = useCallback(
+    (inchX: number, inchY: number, targetZoom: number, animate = true) => {
+      cancelFocusAnim();
+      const vp = getViewportSize();
+      if (!(vp.width > 0 && vp.height > 0)) return;
+
+      const from = view.current;
+      const target = boardViewFocusedAtInches(vp, inchX, inchY, targetZoom);
+
+      if (
+        !animate ||
+        typeof globalThis.requestAnimationFrame !== 'function' ||
+        from.viewport.width <= 0 ||
+        from.viewport.height <= 0 ||
+        from.board.width <= 0 ||
+        from.board.height <= 0 ||
+        (Math.abs(from.zoom - target.zoom) < 0.004 &&
+          Math.hypot(from.board.x - target.board.x, from.board.y - target.board.y) < 1)
+      ) {
+        show(target);
+        return;
+      }
+
+      const fromU = (vp.width / 2 - from.board.x) / Math.max(1, from.board.width);
+      const fromV = (vp.height / 2 - from.board.y) / Math.max(1, from.board.height);
+      const toU = (vp.width / 2 - target.board.x) / Math.max(1, target.board.width);
+      const toV = (vp.height / 2 - target.board.y) / Math.max(1, target.board.height);
+      const fromZoom = from.zoom;
+      const toZoom = target.zoom;
+      let startMs: number | null = null;
+
+      const step = (now: number) => {
+        if (focusAnimRafRef.current === null) return;
+        if (startMs === null) startMs = now;
+        const rawT = Math.max(0, Math.min(1, (now - startMs) / FOCUS_ANIM_DURATION_MS));
+        const ease = 1 - Math.pow(1 - rawT, 3);
+        const curVp = view.current.viewport.width > 0 ? view.current.viewport : vp;
+
+        if (rawT >= 1) {
+          focusAnimRafRef.current = null;
+          show(boardViewFocusedAtInches(curVp, inchX, inchY, targetZoom));
+          return;
+        }
+
+        const curZoom = fromZoom + (toZoom - fromZoom) * ease;
+        const curU = fromU + (toU - fromU) * ease;
+        const curV = fromV + (toV - fromV) * ease;
+        show(boardViewFocusedAtInches(curVp, curU * 22, curV * 30, curZoom));
+        focusAnimRafRef.current = globalThis.requestAnimationFrame(step);
+      };
+
+      focusAnimRafRef.current = globalThis.requestAnimationFrame(step);
+    },
+    [cancelFocusAnim, getViewportSize, show]
+  );
+
   useLayoutEffect(() => {
     const vp = viewportRef.current!;
     const resize = () => {
       const { width, height } = vp.getBoundingClientRect();
       const size = view.current.viewport;
       if (!width || !height || (size.width === width && size.height === height)) return;
+      cancelFocusAnim();
       if (pointers.current.size) {
         pointers.current.clear();
         pinchStart.current = null;
         didDrag.current = true;
       }
       show(boardView({ width, height }, view.current));
+      setViewportSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height }
+      );
     };
     resize();
     const unobserveResize = platformViewport.observeResize(vp, resize);
     const onWheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaY) < 0.5) return;
       e.preventDefault();
+      cancelFocusAnim();
       const rect = vp.getBoundingClientRect();
       const at = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       const step = (e.ctrlKey || e.metaKey ? 0.14 : 0.12) * Math.sign(e.deltaY);
@@ -59,16 +153,21 @@ export function useBoardViewport() {
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
     return () => {
+      cancelFocusAnim();
       unobserveResize();
       vp.removeEventListener('wheel', onWheel);
     };
-  }, [show]);
+  }, [cancelFocusAnim, show]);
 
   const changeZoom = (step: number) => {
+    cancelFocusAnim();
     const prev = view.current;
     show(boardView(prev.viewport, prev, Math.round((prev.zoom + step) * 100) / 100));
   };
-  const resetZoom = () => show(boardView(view.current.viewport));
+  const resetZoom = () => {
+    cancelFocusAnim();
+    show(boardView(view.current.viewport));
+  };
 
   const point = (e: PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -77,6 +176,7 @@ export function useBoardViewport() {
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button > 1) return;
+    cancelFocusAnim();
     const active = pointers.current;
     didDrag.current = active.size > 0 || e.altKey || e.button === 1;
     if (e.button === 1) e.preventDefault();
@@ -114,13 +214,21 @@ export function useBoardViewport() {
     if (e.type !== 'pointerup') didDrag.current = true;
   };
 
+  const clearDragFlag = useCallback(() => {
+    didDrag.current = false;
+  }, []);
+
   return {
     viewportRef,
     canvasRef,
     didDrag,
+    clearDragFlag,
     changeZoom,
     resetZoom,
     zoomScale,
+    viewportSize,
+    getViewportSize,
+    focusBoardInches,
     handlers: {
       onPointerDown, onPointerMove, onPointerUp: endPointer,
       onPointerCancel: endPointer, onLostPointerCapture: endPointer,

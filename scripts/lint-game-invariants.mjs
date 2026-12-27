@@ -2,8 +2,8 @@
 /**
  * Kill Team: Chibi Ops — Shift-Left Engineering & Dual-Platform Invariant Linter.
  *
- * Pure Node.js (zero external npm deps). Enforces 36 hard gates:
- *   - INV-01..20: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast & cross-file parity
+ * Pure Node.js (zero external npm deps). Enforces 39 hard gates:
+ *   - INV-01..23: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast, pure TS engine layers, standalone client architecture, mobile viewport/tactical snap/anti-clipping & cross-file parity
  *   - WX-01..16 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host & Standalone Zero-404 portability & safety
  *
  * Exports every rule checker so Vitest can prove negative ("watch-it-fail") detection.
@@ -2249,7 +2249,7 @@ export function checkInv20SingleFloatingAiAndCompactCanvasBars(appSrc, indexCssS
   return violations;
 }
 
-/** INV-21: Pure TypeScript Game Engine layers (camera2d, director, spatialInput) — required exports & zero DOM/React/Storage/Cosmetics */
+/** INV-21: Pure TypeScript Game Engine layers (camera2d, director, spatialInput, tacticalSnap) — required exports & zero DOM/React/Storage/Cosmetics */
 export function checkInv21PureGameEngineLayers(gameEngineFilesMap) {
   const violations = [];
   const requiredSpecs = [
@@ -2264,6 +2264,10 @@ export function checkInv21PureGameEngineLayers(gameEngineFilesMap) {
     {
       relPath: 'src/game/spatialInput.ts',
       exports: ['computeSpatialAffordances', 'resolveSpatialBoardIntent'],
+    },
+    {
+      relPath: 'src/game/tacticalSnap.ts',
+      exports: ['computeTacticalSnapAnchors', 'quantizeAndSnapMovePoint'],
     },
   ];
 
@@ -2455,7 +2459,284 @@ export function checkInv22StandaloneGameClientArchitecture(
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 38 RULES) ====================
+/** INV-23: Mobile viewport cover zoom, tactical snap wiring, top/bottom anti-clutter, fixed .interact-tray & OnBoardDuelDock anti-squeeze */
+export function checkInv23MobileViewportAndAntiClipping(
+  boardViewportSrc,
+  canvasSrc,
+  indexCssSrc,
+  appSrc,
+  duelDockSrc
+) {
+  const violations = [];
+  const bvClean = stripJsCommentsPreservingLines(boardViewportSrc ?? '');
+  const cvClean = stripJsCommentsPreservingLines(canvasSrc ?? '');
+  const cssClean = stripCssCommentsPreservingLines(indexCssSrc ?? '');
+  const appClean = stripJsCommentsPreservingLines(appSrc ?? '');
+  const dockClean = stripJsCommentsPreservingLines(duelDockSrc ?? '');
+
+  // Sub-check A: Smart Mobile Camera & Tactical Snap Wiring
+  if (!/export\s+(?:function|const)\s+computeMobileCoverZoom\b/.test(bvClean)) {
+    violations.push({
+      file: 'src/components/boardViewport.ts',
+      line: 1,
+      detail:
+        'src/components/boardViewport.ts must export computeMobileCoverZoom() for zero-letterbox mobile cover zoom (INV-23)',
+    });
+  }
+  if (!/export\s+(?:function|const)\s+boardViewFocusedAtInches\b/.test(bvClean)) {
+    violations.push({
+      file: 'src/components/boardViewport.ts',
+      line: 1,
+      detail:
+        'src/components/boardViewport.ts must export boardViewFocusedAtInches() for smooth active-unit camera framing (INV-23)',
+    });
+  }
+  if (!/\bcomputeTacticalSnapAnchors\s*\(/.test(cvClean)) {
+    violations.push({
+      file: 'src/components/BattlefieldCanvas.tsx',
+      line: 1,
+      detail:
+        'src/components/BattlefieldCanvas.tsx must invoke computeTacticalSnapAnchors() to render tactical snap anchors (INV-23)',
+    });
+  }
+  if (!/\bquantizeAndSnapMovePoint\s*\(/.test(cvClean)) {
+    violations.push({
+      file: 'src/components/BattlefieldCanvas.tsx',
+      line: 1,
+      detail:
+        'src/components/BattlefieldCanvas.tsx must invoke quantizeAndSnapMovePoint() for magnetic snap & cover auto-docking (INV-23)',
+    });
+  }
+
+  // Sub-check B: Mobile Top/Bottom Anti-Clutter (@media (max-width: 639px))
+  const requiredMobileHidden = [
+    '.topbar-obj-dots',
+    '#battle-theme-toggle-btn',
+    '#cmd-move-btn',
+    '#cmd-dash-btn',
+    '#cmd-shoot-btn',
+    '#cmd-charge-btn',
+    '#cmd-fight-btn',
+  ];
+  const hiddenIn639 = new Set();
+  let found639Media = false;
+  const mediaRe = /@media\s*([^{]+)\{/g;
+  let mm;
+  while ((mm = mediaRe.exec(cssClean)) !== null) {
+    if (!/max-width\s*:\s*639px\b/i.test(mm[1])) continue;
+    const mediaBlock = extractBraceBlock(cssClean, mm.index);
+    if (!mediaBlock) continue;
+    found639Media = true;
+    const inner = mediaBlock.slice(1, -1);
+    const innerRuleRe = /([^{}@;]+)\{([^{}]*)\}/g;
+    let rm;
+    while ((rm = innerRuleRe.exec(inner)) !== null) {
+      if (!/display\s*:\s*none\b/i.test(rm[2])) continue;
+      const selParts = rm[1].split(',').map((s) => s.trim());
+      for (const reqSel of requiredMobileHidden) {
+        const escaped = reqSel.replace(/[.#]/g, '\\$&');
+        const re = new RegExp(`${escaped}(?![a-zA-Z0-9_-])`);
+        if (selParts.some((part) => re.test(part))) {
+          hiddenIn639.add(reqSel);
+        }
+      }
+    }
+  }
+  const missingMobileHidden = requiredMobileHidden.filter((s) => !hiddenIn639.has(s));
+  if (!found639Media || missingMobileHidden.length > 0) {
+    violations.push({
+      file: 'src/index.css',
+      line: 1,
+      detail: !found639Media
+        ? 'src/index.css must define @media (max-width: 639px) mobile anti-clutter rules hiding top/bottom redundant controls (INV-23)'
+        : `@media (max-width: 639px) must hide ${missingMobileHidden.join(', ')} with display: none to prevent mobile HUD clutter (INV-23)`,
+    });
+  }
+
+  // Sub-check C: .interact-tray Escape from .battle-action-panels Clipping (Screenshot d960013e)
+  let interactTrayHasFixed = false;
+  let interactTrayBadPosLine = 0;
+  const cssRuleRe = /([^{}@;]+)\{([^{}]*)\}/g;
+  let cm;
+  while ((cm = cssRuleRe.exec(cssClean)) !== null) {
+    const selParts = cm[1].split(',').map((s) => s.trim());
+    const targetsInteractTray = selParts.some((part) =>
+      /(?:^|[\s>~+])\.interact-tray(?::[a-z-]+)?$/i.test(part)
+    );
+    if (!targetsInteractTray) continue;
+    const body = cm[2];
+    if (/position\s*:\s*fixed\b/i.test(body)) {
+      interactTrayHasFixed = true;
+    }
+    if (/position\s*:\s*(?:absolute|relative|static|sticky)\b/i.test(body)) {
+      interactTrayBadPosLine = getLineNumberFromIndex(cssClean, cm.index);
+    }
+  }
+  if (!interactTrayHasFixed || interactTrayBadPosLine > 0) {
+    violations.push({
+      file: 'src/index.css',
+      line: interactTrayBadPosLine || 1,
+      detail:
+        '.interact-tray must use position: fixed (never absolute/relative/static) so skills/wargear tray escapes .battle-action-panels clipping (INV-23)',
+    });
+  }
+
+  const actionPanelsMatch =
+    /<div\b[^>]*className=["'][^"']*\bbattle-action-panels\b[^"']*["'][^>]*>/.exec(appClean);
+  const footerDeckMatch =
+    /<footer\b[^>]*className=["'][^"']*\bbattle-bottom-deck\b[^"']*["'][^>]*>/.exec(appClean);
+  const trayMatches = [
+    ...appClean.matchAll(/className=["'][^"']*\binteract-tray(?![a-zA-Z0-9_-])[^"']*["']/g),
+  ];
+
+  if (trayMatches.length === 0) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail: 'src/App.tsx must render .interact-tray outside .battle-action-panels (INV-23)',
+    });
+  } else {
+    let actionPanelsCloseEnd = -1;
+    if (actionPanelsMatch) {
+      const divTagRe = /<\/?div\b[^>]*>/g;
+      divTagRe.lastIndex = actionPanelsMatch.index;
+      let depth = 0;
+      let dm;
+      while ((dm = divTagRe.exec(appClean)) !== null) {
+        const tag = dm[0];
+        if (tag.startsWith('</')) {
+          depth -= 1;
+          if (depth === 0) {
+            actionPanelsCloseEnd = dm.index + tag.length;
+            break;
+          }
+        } else if (!tag.endsWith('/>')) {
+          depth += 1;
+        }
+      }
+    }
+
+    let footerCloseEnd = -1;
+    if (footerDeckMatch) {
+      const footerCloseIdx = appClean.indexOf('</footer>', footerDeckMatch.index);
+      if (footerCloseIdx !== -1) {
+        footerCloseEnd = footerCloseIdx + '</footer>'.length;
+      }
+    }
+
+    for (const tm of trayMatches) {
+      const trayIdx = tm.index ?? 0;
+      const insideFooter =
+        footerDeckMatch !== null &&
+        trayIdx > footerDeckMatch.index &&
+        (footerCloseEnd === -1 || trayIdx < footerCloseEnd);
+      const insideActionPanels =
+        actionPanelsMatch !== null &&
+        trayIdx > actionPanelsMatch.index &&
+        (actionPanelsCloseEnd === -1 || trayIdx < actionPanelsCloseEnd);
+      if (insideFooter || insideActionPanels) {
+        violations.push({
+          file: 'src/App.tsx',
+          line: getLineNumberFromIndex(appClean, trayIdx),
+          detail:
+            '.interact-tray in src/App.tsx must be rendered AFTER closing .battle-action-panels (never nested inside .battle-action-panels or <footer className="battle-bottom-deck">) (INV-23)',
+        });
+      }
+    }
+  }
+
+  // Sub-check D: OnBoardDuelDock Anti-Squeeze & Ranged Melee-Ploy Exclusion (Screenshot 5b6912a8)
+  const scopedCssMatch = /const\s+DOCK_SCOPED_CSS\s*=\s*`([\s\S]*?)`/.exec(dockClean);
+  const dockCssRaw = scopedCssMatch ? scopedCssMatch[1] : dockClean;
+  const dockCssClean = stripCssCommentsPreservingLines(dockCssRaw);
+
+  let dockHasOverflowYAuto = false;
+  let dockHasOverflowHidden = false;
+  let tacticalStripHasWrap = false;
+  let tacticalStripHasNowrap = false;
+  let pixelDiceRowHasWrap = false;
+  let pixelDiceRowHasNowrap = false;
+  let diceArenaHasTightMaxHeight = false;
+
+  const dockRuleRe = /([^{}@;]+)\{([^{}]*)\}/g;
+  let dcm;
+  while ((dcm = dockRuleRe.exec(dockCssClean)) !== null) {
+    const selParts = dcm[1].split(',').map((s) => s.trim());
+    const body = dcm[2];
+
+    if (selParts.some((p) => /(?:^|[\s>~+])\.onboard-duel-dock(?::[a-z-]+)?$/i.test(p))) {
+      if (/overflow-y\s*:\s*auto\b/i.test(body)) dockHasOverflowYAuto = true;
+      if (/\boverflow(?:-y)?\s*:\s*hidden\b/i.test(body)) dockHasOverflowHidden = true;
+    }
+    if (selParts.some((p) => /(?:^|[\s>~+])\.duel-tactical-strip(?::[a-z-]+)?$/i.test(p))) {
+      if (/flex-wrap\s*:\s*wrap\b/i.test(body)) tacticalStripHasWrap = true;
+      if (/flex-wrap\s*:\s*nowrap\b/i.test(body)) tacticalStripHasNowrap = true;
+    }
+    if (selParts.some((p) => /(?:^|[\s>~+])\.pixel-dice-row(?::[a-z-]+)?$/i.test(p))) {
+      if (/flex-wrap\s*:\s*wrap\b/i.test(body)) pixelDiceRowHasWrap = true;
+      if (/flex-wrap\s*:\s*nowrap\b/i.test(body)) pixelDiceRowHasNowrap = true;
+    }
+    if (selParts.some((p) => /(?:^|[\s>~+])\.duel-dice-arena(?::[a-z-]+)?$/i.test(p))) {
+      if (/max-height\s*:\s*7[06]px\b/i.test(body)) diceArenaHasTightMaxHeight = true;
+    }
+  }
+
+  if (!dockHasOverflowYAuto || dockHasOverflowHidden) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail:
+        '.onboard-duel-dock must use overflow-y: auto (NOT overflow: hidden) so tall combat docks never clip CTA/dice on mobile (INV-23)',
+    });
+  }
+  if (!tacticalStripHasWrap || tacticalStripHasNowrap) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail:
+        '.duel-tactical-strip must set flex-wrap: wrap (never nowrap) so combat ploy chips never squeeze or clip horizontally (INV-23)',
+    });
+  }
+  if (!pixelDiceRowHasWrap || pixelDiceRowHasNowrap) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail:
+        '.pixel-dice-row inside OnBoardDuelDock must set flex-wrap: wrap so dice rows never clip off-screen on narrow phones (INV-23)',
+    });
+  }
+  if (diceArenaHasTightMaxHeight) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail:
+        '.duel-dice-arena must NOT declare max-height: 70px/76px (clips wrapped dice captions on mobile, INV-23)',
+    });
+  }
+
+  const shootDockIdx = dockClean.search(/(?:export\s+)?(?:function|const)\s+OnBoardShootingDock\b/);
+  if (shootDockIdx === -1) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail: 'Could not locate OnBoardShootingDock component in OnBoardDuelDock.tsx (INV-23)',
+    });
+  } else {
+    const shootBody = extractFunctionBody(dockClean, shootDockIdx) ?? dockClean.slice(shootDockIdx);
+    if (!/['"]ploy_nobz_krump_em['"]/.test(shootBody)) {
+      violations.push({
+        file: 'src/game/scenes/OnBoardDuelDock.tsx',
+        line: getLineNumberFromIndex(dockClean, shootDockIdx),
+        detail:
+          "OnBoardShootingDock must explicitly exclude melee-only ploy 'ploy_nobz_krump_em' from ranged shooting ploy chips (INV-23)",
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 39 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
   const { skipWechatJsSyntaxCheck = false } = options;
@@ -2485,6 +2766,7 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
   const cssMap = loadFilesMap(repoRoot, allCss, readCache);
 
   const equipmentSrc = readRelFile(repoRoot, 'src/data/equipment.ts', readCache) ?? '';
+  const boardViewportSrc = readRelFile(repoRoot, 'src/components/boardViewport.ts', readCache) ?? '';
   const canvasSrc = readRelFile(repoRoot, 'src/components/BattlefieldCanvas.tsx', readCache) ?? '';
   const typesSrc = readRelFile(repoRoot, 'src/types/game.ts', readCache) ?? '';
   const spritesSrc = readRelFile(repoRoot, 'src/assets/hdPixelSprites.ts', readCache) ?? '';
@@ -2506,6 +2788,8 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
   const setupScreenSrc = readRelFile(repoRoot, 'src/components/SetupScreen.tsx', readCache) ?? '';
   const campDioramaSrc =
     readRelFile(repoRoot, 'src/game/scenes/CampDioramaCanvas.tsx', readCache) ?? '';
+  const duelDockSrc =
+    readRelFile(repoRoot, 'src/game/scenes/OnBoardDuelDock.tsx', readCache) ?? '';
   const gameLogicSrc = readRelFile(repoRoot, 'src/engine/gameLogic.ts', readCache) ?? '';
   const geometrySrc = readRelFile(repoRoot, 'src/engine/geometry.ts', readCache) ?? '';
   const combatSrc = readRelFile(repoRoot, 'src/engine/combat.ts', readCache) ?? '';
@@ -2518,6 +2802,7 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
       'src/game/camera2d.ts',
       'src/game/director.ts',
       'src/game/spatialInput.ts',
+      'src/game/tacticalSnap.ts',
     ]
       .map((r) => path.join(repoRoot, r))
       .filter((p) => fs.existsSync(p)),
@@ -2690,7 +2975,7 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
     },
     {
       id: 'INV-21',
-      name: 'Pure TypeScript Game Engine layers (camera2d, director, spatialInput — zero DOM/React/Storage/Cosmetics)',
+      name: 'Pure TypeScript Game Engine layers (camera2d, director, spatialInput, tacticalSnap — zero DOM/React/Storage/Cosmetics)',
       violations: checkInv21PureGameEngineLayers(gameEngineFilesMap),
     },
     {
@@ -2702,6 +2987,17 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
         setupScreenSrc,
         campDioramaSrc,
         indexHtmlSrc
+      ),
+    },
+    {
+      id: 'INV-23',
+      name: 'Mobile viewport cover zoom, tactical snap wiring, mobile anti-clutter, fixed .interact-tray & OnBoardDuelDock anti-squeeze',
+      violations: checkInv23MobileViewportAndAntiClipping(
+        boardViewportSrc,
+        canvasSrc,
+        indexCssSrc,
+        appSrc,
+        duelDockSrc
       ),
     },
     {
@@ -2821,7 +3117,7 @@ if (isMainModule) {
       : DEFAULT_REPO_ROOT;
   const report = runAllInvariantChecks(cliRoot);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (38 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (39 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);

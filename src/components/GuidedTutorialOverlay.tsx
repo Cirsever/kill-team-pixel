@@ -33,6 +33,7 @@ interface TutorialCue {
   domId?: string;
   domSelector?: string;
   canvasInchBox?: InchBox;
+  fallbackCanvasInchBox?: InchBox;
   pad?: number;
   primaryActionLabel?: string;
   onPrimaryAction?: () => void;
@@ -288,12 +289,12 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
 
       switch (progress.spotlightAction) {
         case 'move':
-          if (state.actionMode === 'move' && targetPt) {
+          if (targetPt) {
             return {
               key: `bootcamp_${progress.stageId}_move_canvas`,
               stepBadge,
               icon: '📏',
-              title: '点击高亮掩体后方完成隐蔽移动',
+              title: '直接点击高亮掩体位完成隐蔽移动',
               body: progress.activeHint,
               canvasInchBox: makeTargetBox(2.4),
               pad: 4,
@@ -303,19 +304,19 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             key: `bootcamp_${progress.stageId}_move_btn`,
             stepBadge,
             icon: '🥾',
-            title: '点击【🥾 移动】贴靠掩体推进',
+            title: '直接点击掩体后空位完成隐蔽移动',
             body: progress.activeHint,
             domId: 'cmd-move-btn',
             pad: 6,
           };
 
         case 'dash':
-          if (state.actionMode === 'dash' && targetPt) {
+          if (targetPt) {
             return {
               key: `bootcamp_${progress.stageId}_dash_canvas`,
               stepBadge,
               icon: '💨',
-              title: '点击目标点 A 掩体旁完成冲刺',
+              title: '直接点击目标点 A 掩体旁完成冲刺',
               body: progress.activeHint,
               canvasInchBox: makeTargetBox(2.3),
               pad: 4,
@@ -325,7 +326,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             key: `bootcamp_${progress.stageId}_dash_btn`,
             stepBadge,
             icon: '💨',
-            title: '点击【💨 冲刺】占领目标点 A 并保持 ▼ 隐蔽',
+            title: '点击目标点 A 掩体旁冲刺占点并保持 ▼ 隐蔽',
             body: progress.activeHint,
             domId: 'cmd-dash-btn',
             pad: 6,
@@ -343,12 +344,12 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
           };
 
         case 'climb_2f':
-          if (state.actionMode === 'move' && targetPt) {
+          if (targetPt) {
             return {
               key: `bootcamp_${progress.stageId}_climb_canvas`,
               stepBadge,
               icon: '▲',
-              title: '点击南侧废墟【▲ 2F 制高露台】登顶破隐',
+              title: '直接点击南侧废墟【▲ 2F 制高露台】登顶',
               body: progress.activeHint,
               canvasInchBox: makeTargetBox(2.5),
               pad: 4,
@@ -358,19 +359,19 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             key: `bootcamp_${progress.stageId}_climb_btn`,
             stepBadge,
             icon: '🥾',
-            title: '点击【🥾 移动】攀爬登上【▲ 2F】制高点',
+            title: '攀爬登上南侧废墟【▲ 2F 制高露台】',
             body: progress.activeHint,
             domId: 'cmd-move-btn',
             pad: 6,
           };
 
         case 'shoot':
-          if (state.actionMode === 'shoot' && targetPt) {
+          if (targetPt) {
             return {
               key: `bootcamp_${progress.stageId}_shoot_target`,
               stepBadge,
               icon: '🎯',
-              title: '点击轻掩体后的敌方枪手开火！',
+              title: '直接点击轻掩体后的敌方枪手开火！',
               body: progress.activeHint,
               canvasInchBox: makeTargetBox(2.2),
               pad: 5,
@@ -380,19 +381,19 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             key: `bootcamp_${progress.stageId}_shoot_btn`,
             stepBadge,
             icon: '🔫',
-            title: '点击【🔫 射击】俯射破隐并投骰击倒目标',
+            title: '锁定轻掩体后的敌方枪手俯射开火',
             body: progress.activeHint,
             domId: 'cmd-shoot-btn',
             pad: 6,
           };
 
         case 'charge':
-          if (state.actionMode === 'charge' && targetPt) {
+          if (targetPt) {
             return {
               key: `bootcamp_${progress.stageId}_charge_target`,
               stepBadge,
               icon: '⚔️',
-              title: '点击目标点 B 守军发起冲锋贴身！',
+              title: '直接点击目标点 B 守军发起冲锋贴身！',
               body: progress.activeHint,
               canvasInchBox: makeTargetBox(2.2),
               pad: 5,
@@ -402,19 +403,19 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             key: `bootcamp_${progress.stageId}_charge_btn`,
             stepBadge,
             icon: '⚔️',
-            title: '点击【⚔️ 冲锋】切入敌方 1" 控制区',
+            title: '发起冲锋切入目标点 B 守军 1" 控制区',
             body: progress.activeHint,
             domId: 'cmd-charge-btn',
             pad: 6,
           };
 
         case 'fight':
-          if (state.actionMode === 'fight' && targetPt) {
+          if (targetPt) {
             return {
               key: `bootcamp_${progress.stageId}_fight_target`,
               stepBadge,
               icon: '🗡️',
-              title: '点击贴身守军进入近战劈砍/格挡对决！',
+              title: '直接点击贴身守军进入近战拼刀！',
               body: progress.activeHint,
               canvasInchBox: makeTargetBox(2.2),
               pad: 5,
@@ -424,7 +425,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             key: `bootcamp_${progress.stageId}_fight_btn`,
             stepBadge,
             icon: '🗡️',
-            title: '点击【🗡️ 近战】与守军拼刀格挡',
+            title: '与贴身守军进入近战拼刀格挡',
             body: progress.activeHint,
             domId: 'cmd-fight-btn',
             pad: 6,
@@ -449,13 +450,13 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             };
           }
           if (!onObjB) {
-            if (state.actionMode === 'move' && targetPt) {
+            if (targetPt) {
               return {
                 key: `bootcamp_${progress.stageId}_obj_move_canvas`,
                 stepBadge,
                 icon: '📍',
-                title: '点击中场目标点 B 圈内站位占点',
-                body: '移动至目标点 B 控制圈内，随后打开【⚙️ 交互】执行【📡 信号上传】即可夺胜！',
+                title: '直接点击中场目标点 B 圈内站位占点',
+                body: '移动至目标点 B 控制圈内，随后打开【⚙️ 技能 / 道具】执行【📡 信号上传】即可夺胜！',
                 canvasInchBox: makeTargetBox(2.2),
                 pad: 4,
               };
@@ -464,7 +465,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
               key: `bootcamp_${progress.stageId}_obj_move_btn`,
               stepBadge,
               icon: '🥾',
-              title: '点击【🥾 移动】进入目标点 B 控制圈',
+              title: '移动进入中场目标点 B 控制圈',
               body: progress.activeHint,
               domId: 'cmd-move-btn',
               pad: 6,
@@ -474,7 +475,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             key: `bootcamp_${progress.stageId}_obj_interact`,
             stepBadge,
             icon: '📡',
-            title: '点击【⚙️ 交互】执行信号上传夺胜！',
+            title: '点击【⚙️ 技能 / 道具】执行信号上传夺胜！',
             body: progress.activeHint,
             domId: 'cmd-interact-btn',
             pad: 6,
@@ -653,22 +654,40 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       }
 
       const done = state.tutorial.completedSteps;
+      const isCompactMobileSpatial = viewport.w > 0 && viewport.w < 640;
+      const makeEnemiesBox = (enemies: OperativeInstance[]): InchBox => {
+        const xs = enemies.map((e) => e.x);
+        const ys = enemies.map((e) => e.y);
+        return {
+          x1: Math.max(0.5, Math.min(...xs) - 2.2),
+          y1: Math.max(0.5, Math.min(...ys) - 2.2),
+          x2: Math.min(21.5, Math.max(...xs) + 2.2),
+          y2: Math.min(29.5, Math.max(...ys) + 2.2),
+        };
+      };
 
       // LESSON 1: Free Inch-Ruler Movement
       if (!done.includes(1)) {
-        if (state.actionMode === 'move' && activeOp) {
-          return {
-            key: 'ff_move_canvas',
-            stepBadge: '步骤 3 / 5 · 无网格自由走位',
-            icon: '📏',
-            title: '在绿色移动圈内点击落脚点',
-            body: '在绿圈内移动鼠标，虚线标尺会实时测算英寸距离、🛡️掩体与▲制高点。点击前方掩体后任意合法位置完成移动！',
-            canvasInchBox: {
+        const moveCanvasBox = activeOp
+          ? {
               x1: Math.max(0.6, activeOp.x - 6.8),
               y1: Math.max(0.8, activeOp.y - 7.4),
               x2: Math.min(21.4, activeOp.x + 6.8),
               y2: Math.min(29.4, activeOp.y + 1.4),
-            },
+            }
+          : undefined;
+        if ((state.actionMode === 'move' || isCompactMobileSpatial) && moveCanvasBox) {
+          return {
+            key: 'ff_move_canvas',
+            stepBadge: '步骤 3 / 5 · 无网格自由走位',
+            icon: '📏',
+            title: isCompactMobileSpatial
+              ? '直接点击战场绿色移动圈内落脚点'
+              : '在绿色移动圈内点击落脚点',
+            body: isCompactMobileSpatial
+              ? '无需切换模式：直接点击前方掩体旁的发光锚点或绿圈内任意合法空位，即可一步完成自由移动！'
+              : '在绿圈内移动鼠标，虚线标尺会实时测算英寸距离、🛡️掩体与▲制高点。点击前方掩体后任意合法位置完成移动！',
+            canvasInchBox: moveCanvasBox,
             pad: 4,
           };
         }
@@ -679,6 +698,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
           title: '点击黄色【移动】按钮',
           body: '轮到你的特工行动（共 3 点 AP）！先点击下方【移动】展开桌面英寸卷尺向前推进。',
           domId: 'cmd-move-btn',
+          fallbackCanvasInchBox: moveCanvasBox,
           pad: 6,
         };
       }
@@ -689,8 +709,8 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
           key: 'ff_order_btn',
           stepBadge: '步骤 4 / 5 · 命令切换与装备交互',
           icon: '🔄',
-          title: '切换【隐蔽 / 交战】（或点⚙️交互用烟雾雷/诡雷）',
-          body: '【▼隐蔽】贴掩体无法被射击，【▲交战】可开枪冲锋；此外点下方【⚙️交互】或顶部【🎒装备】还能查看并投掷烟雾手雷、布设陷阱大师电磁雷！',
+          title: '切换【隐蔽 / 交战】（或点⚙️技能用烟雾雷/诡雷）',
+          body: '【▼隐蔽】贴掩体无法被射击，【▲交战】可开枪冲锋；此外点下方【⚙️技能】还能查看并投掷烟雾手雷、布设陷阱大师电磁雷！',
           domId: 'toggle-order-btn',
           pad: 6,
         };
@@ -701,20 +721,13 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         if (state.actionMode === 'shoot' && activeOp) {
           const validEnemies = hasAnyValidShootTarget(activeOp, state);
           if (validEnemies.length > 0) {
-            const xs = validEnemies.map((e) => e.x);
-            const ys = validEnemies.map((e) => e.y);
             return {
               key: 'ff_shoot_target',
               stepBadge: '步骤 5 / 5 · 锁定敌军开火',
               icon: '🎯',
               title: '点击脚下带【绿圈】的敌军！',
               body: '绿圈代表视线畅通且在射程内！直接点击绿圈敌军，即可进入四步手动投骰射击结算！',
-              canvasInchBox: {
-                x1: Math.max(0.5, Math.min(...xs) - 2.2),
-                y1: Math.max(0.5, Math.min(...ys) - 2.2),
-                x2: Math.min(21.5, Math.max(...xs) + 2.2),
-                y2: Math.min(29.5, Math.max(...ys) + 2.2),
-              },
+              canvasInchBox: makeEnemiesBox(validEnemies),
               pad: 6,
             };
           }
@@ -723,20 +736,13 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         if (state.actionMode === 'charge' && activeOp) {
           const chargeTargets = hasAnyValidChargeTarget(activeOp, state);
           if (chargeTargets.length > 0) {
-            const xs = chargeTargets.map((e) => e.x);
-            const ys = chargeTargets.map((e) => e.y);
             return {
               key: 'ff_charge_target',
               stepBadge: '步骤 5 / 5 · 冲锋贴身',
               icon: '⚔️',
               title: '点击射程内的敌军发起冲锋！',
               body: '直接点击高亮区域内的敌军，你的特工会自动突进贴近其底盘 1" 控制区！',
-              canvasInchBox: {
-                x1: Math.max(0.5, Math.min(...xs) - 2.2),
-                y1: Math.max(0.5, Math.min(...ys) - 2.2),
-                x2: Math.min(21.5, Math.max(...xs) + 2.2),
-                y2: Math.min(29.5, Math.max(...ys) + 2.2),
-              },
+              canvasInchBox: makeEnemiesBox(chargeTargets),
               pad: 6,
             };
           }
@@ -745,6 +751,18 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
         if (activeOp && activeOp.ap >= 1) {
           const engaged = getEnemiesInControlRange(activeOp, state.operatives);
           if (engaged.length > 0) {
+            const engagedBox = makeEnemiesBox(engaged);
+            if (isCompactMobileSpatial) {
+              return {
+                key: 'ff_fight_target_spatial',
+                stepBadge: '步骤 5 / 5 · 近战拼刀',
+                icon: '🗡️',
+                title: '已贴身锁敌！直接点击贴身敌军拼刀',
+                body: '你已突入敌军 1" 控制圈内，直接点击贴身敌军发起双方投骰劈砍/格挡对决！',
+                canvasInchBox: engagedBox,
+                pad: 6,
+              };
+            }
             return {
               key: 'ff_fight_btn',
               stepBadge: '步骤 5 / 5 · 近战拼刀',
@@ -752,12 +770,25 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
               title: '已贴身锁敌！点击【近战】拼刀',
               body: '你已突入敌军 1" 控制圈内，点击【近战】发起双方投骰劈砍/格挡对决！',
               domId: 'cmd-fight-btn',
+              fallbackCanvasInchBox: engagedBox,
               pad: 6,
             };
           }
 
           const shootTargets = hasAnyValidShootTarget(activeOp, state);
           if (shootTargets.length > 0) {
+            const shootBox = makeEnemiesBox(shootTargets);
+            if (isCompactMobileSpatial) {
+              return {
+                key: 'ff_shoot_target_spatial',
+                stepBadge: '步骤 5 / 5 · 远程开火',
+                icon: '🔫',
+                title: '发现可射击敌军！直接点击绿圈敌军开火',
+                body: '当前特工拥有清晰枪线！直接点击战场上带射界标识的敌军，即可进入四步手动投骰结算！',
+                canvasInchBox: shootBox,
+                pad: 6,
+              };
+            }
             return {
               key: 'ff_shoot_btn',
               stepBadge: '步骤 5 / 5 · 远程开火',
@@ -765,6 +796,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
               title: '发现可射击敌军！点击【射击】',
               body: '当前特工拥有清晰枪线！点击【射击】再点选绿圈敌军，体验四步手动投骰结算！',
               domId: 'cmd-shoot-btn',
+              fallbackCanvasInchBox: shootBox,
               pad: 6,
             };
           }
@@ -776,6 +808,18 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
             !activeOp.hasDashedThisActivation &&
             !activeOp.hasChargedThisTurn
           ) {
+            const chargeBox = makeEnemiesBox(chargeTargets);
+            if (isCompactMobileSpatial) {
+              return {
+                key: 'ff_charge_target_spatial',
+                stepBadge: '步骤 5 / 5 · 近战冲锋',
+                icon: '⚔️',
+                title: '敌军进入冲锋圈！直接点击敌军冲锋贴身',
+                body: '直接点击冲锋圈内的敌军即可突进贴住底盘（移动力+2"），随后紧接贴身拼刀！',
+                canvasInchBox: chargeBox,
+                pad: 6,
+              };
+            }
             return {
               key: 'ff_charge_btn',
               stepBadge: '步骤 5 / 5 · 近战冲锋',
@@ -783,6 +827,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
               title: '敌军进入冲锋圈！点击【冲锋】',
               body: '点击【冲锋】可直接突进贴住敌军（移动力+2"），随后紧接【近战】砍杀！',
               domId: 'cmd-charge-btn',
+              fallbackCanvasInchBox: chargeBox,
               pad: 6,
             };
           }
@@ -812,6 +857,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
     movedDuringDeployment,
     ackStormSkip,
     onCompleteTutorial,
+    viewport.w,
   ]);
 
   // Continuously measure target DOM rect or Canvas sub-rect so spotlight & popover stay pixel-accurate on resize/scroll/modal transitions!
@@ -850,7 +896,8 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       const isCombatModalOpen = Boolean(state.shootingModal || state.meleeModal);
       const combatModalEl = isCombatModalOpen
         ? ((document.querySelector('.kt-parchment-modal.combat-modal') ??
-            document.querySelector('.kt-parchment-modal')) as HTMLElement | null)
+            document.querySelector('.kt-parchment-modal') ??
+            document.querySelector('.combat-modal.onboard-duel-dock')) as HTMLElement | null)
         : null;
       const diceTrayEl = isCombatModalOpen
         ? (document.querySelector('.dice-tray-row') as HTMLElement | null)
@@ -946,32 +993,36 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
       };
 
       const pad = cue.pad ?? 6;
-      if (cue.canvasInchBox) {
+      const resolveCanvasInchBox = (box: InchBox): SpotlightRect | null => {
         const canvas = document.getElementById('killzone-canvas');
-        if (canvas) {
-          const cr = canvas.getBoundingClientRect();
-          if (cr.width > 0 && cr.height > 0) {
-            const bw = state.killzone.boardWidth;
-            const bh = state.killzone.boardHeight;
-            const left = cr.left + (cue.canvasInchBox.x1 / bw) * cr.width - pad;
-            const top = cr.top + (cue.canvasInchBox.y1 / bh) * cr.height - pad;
-            const right = cr.left + (cue.canvasInchBox.x2 / bw) * cr.width + pad;
-            const bottom = cr.top + (cue.canvasInchBox.y2 / bh) * cr.height + pad;
-            updateSpot({
-              left: Math.max(4, Math.round(left)),
-              top: Math.max(4, Math.round(top)),
-              width: Math.max(28, Math.round(right - left)),
-              height: Math.max(28, Math.round(bottom - top)),
-            });
-          }
-        }
+        if (!canvas) return null;
+        const cr = canvas.getBoundingClientRect();
+        if (cr.width <= 0 || cr.height <= 0) return null;
+        const bw = state.killzone.boardWidth;
+        const bh = state.killzone.boardHeight;
+        const left = cr.left + (box.x1 / bw) * cr.width - pad;
+        const top = cr.top + (box.y1 / bh) * cr.height - pad;
+        const right = cr.left + (box.x2 / bw) * cr.width + pad;
+        const bottom = cr.top + (box.y2 / bh) * cr.height + pad;
+        return {
+          left: Math.max(4, Math.round(left)),
+          top: Math.max(4, Math.round(top)),
+          width: Math.max(28, Math.round(right - left)),
+          height: Math.max(28, Math.round(bottom - top)),
+        };
+      };
+
+      if (cue.canvasInchBox) {
+        const boxRect = resolveCanvasInchBox(cue.canvasInchBox);
+        if (boxRect) updateSpot(boxRect);
       } else {
         const el = cue.domId
           ? document.getElementById(cue.domId)
           : cue.domSelector
           ? (document.querySelector(cue.domSelector) as HTMLElement | null)
           : null;
-        if (el) {
+        const isVisibleEl = Boolean(el && el.offsetWidth > 0 && el.offsetHeight > 0);
+        if (el && isVisibleEl) {
           const r = el.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) {
             updateSpot({
@@ -981,6 +1032,14 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
               height: Math.round(r.height + pad * 2),
             });
           }
+        } else if (cue.fallbackCanvasInchBox) {
+          updateSpot(resolveCanvasInchBox(cue.fallbackCanvasInchBox));
+        } else if (
+          cue.domId &&
+          /^cmd-(?:move|dash|shoot|charge|fight)-btn$/.test(cue.domId)
+        ) {
+          const canvas = document.getElementById('killzone-canvas');
+          updateSpot(toRect(canvas));
         } else {
           updateSpot(null);
         }

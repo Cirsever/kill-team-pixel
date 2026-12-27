@@ -366,7 +366,7 @@ describe('Phase 1A: BattleDirector choreography queue', () => {
     expect(hasBlockingDirectorAnimation(dir)).toBe(true);
   });
 
-  it('emits phaseBanner on phase transition and PvE activeTurnSide handover', () => {
+  it('emits phaseBanner on phase/TP transition (<=0.95s) and suppresses routine activation handover spam', () => {
     const prev = buildOpenFirefightState();
     const strategyPrev: GameState = { ...prev, phase: 'strategy', turningPoint: 2 };
     const firefightNext: GameState = { ...prev, phase: 'firefight', turningPoint: 2, activeTurnSide: 'player' };
@@ -374,11 +374,11 @@ describe('Phase 1A: BattleDirector choreography queue', () => {
     const dirPhase = ingestStateTransition(createInitialDirectorState(), strategyPrev, firefightNext);
     expect(dirPhase.phaseBanner?.title).toContain('第 2 转折点 · 交火开启');
     expect(dirPhase.phaseBanner?.tone).toBe('blue');
+    expect(dirPhase.phaseBanner?.durationSec).toBeLessThanOrEqual(0.95);
 
     const enemyTurnNext: GameState = { ...firefightNext, activeTurnSide: 'enemy' };
     const dirTurn = ingestStateTransition(createInitialDirectorState(), firefightNext, enemyTurnNext);
-    expect(dirTurn.phaseBanner?.title).toBe('敌方行动回合');
-    expect(dirTurn.phaseBanner?.tone).toBe('red');
+    expect(dirTurn.phaseBanner).toBeNull();
   });
 
   it('interpolates midpoint walk-hop pose and decaying recoil accurately', () => {

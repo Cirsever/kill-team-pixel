@@ -94,6 +94,13 @@ interface LinterModule {
     campDioramaSrc?: string,
     indexHtmlSrc?: string
   ) => Violation[];
+  checkInv23MobileViewportAndAntiClipping: (
+    boardViewportSrc: string,
+    canvasSrc: string,
+    indexCssSrc: string,
+    appSrc: string,
+    duelDockSrc: string
+  ) => Violation[];
   checkWx01NoRawStorage: (files: Record<string, string>) => Violation[];
   checkWx02NoRawAudioContext: (files: Record<string, string>) => Violation[];
   checkWx03NoRawApiFetch: (files: Record<string, string>) => Violation[];
@@ -144,14 +151,14 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 38-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 38 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 39-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 39 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(38);
+    expect(report.totalRules).toBe(39);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(38);
+    expect(report.passedCount).toBe(39);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
@@ -165,6 +172,7 @@ describe('Shift-Left 38-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('INV-20');
     expect(ruleIds).toContain('INV-21');
     expect(ruleIds).toContain('INV-22');
+    expect(ruleIds).toContain('INV-23');
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
@@ -173,7 +181,7 @@ describe('Shift-Left 38-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('WX-16');
   });
 
-  it('catches synthetic INV-01..22 regressions ("watch-it-fail")', async () => {
+  it('catches synthetic INV-01..23 regressions ("watch-it-fail")', async () => {
     const linter = await loadLinter();
 
     // INV-01: stance terminology
@@ -424,18 +432,20 @@ describe('Shift-Left 38-Rule Invariant Linter — Live Repo & Negative "Watch-It
       linter.checkInv20SingleFloatingAiAndCompactCanvasBars(goodInv20App, goodInv20Css).length
     ).toBe(0);
 
-    // INV-21: Pure TypeScript game engine layers (camera2d, director, spatialInput)
+    // INV-21: Pure TypeScript game engine layers (camera2d, director, spatialInput, tacticalSnap)
     const badGameEngineFiles = {
       'src/game/camera2d.ts': `import React from 'react'; export function focusCameraOnDuel() { return window.innerWidth; }`,
       'src/game/director.ts': `import { TEAM_SKINS } from '../data/cosmetics'; export function stepDirector() { return localStorage.getItem('x'); }`,
       'src/game/spatialInput.ts': `export function computeSpatialAffordances() { return document.body; }`,
+      'src/game/tacticalSnap.ts': `export function computeTacticalSnapAnchors() { return navigator.userAgent; }`,
     };
-    expect(linter.checkInv21PureGameEngineLayers(badGameEngineFiles).length).toBeGreaterThanOrEqual(8);
+    expect(linter.checkInv21PureGameEngineLayers(badGameEngineFiles).length).toBeGreaterThanOrEqual(10);
 
     const goodGameEngineFiles = {
       'src/game/camera2d.ts': `// Zero window/document/react/cosmetics\nexport function focusCameraOnDuel() {}\nexport function stepCamera2D() {}`,
       'src/game/director.ts': `export function ingestStateTransition() {}\nexport function stepDirector() {}\nexport function skipActiveDirectorClips() {}`,
       'src/game/spatialInput.ts': `export function computeSpatialAffordances() {}\nexport function resolveSpatialBoardIntent() {}`,
+      'src/game/tacticalSnap.ts': `export function computeTacticalSnapAnchors() {}\nexport function quantizeAndSnapMovePoint() {}`,
     };
     expect(linter.checkInv21PureGameEngineLayers(goodGameEngineFiles).length).toBe(0);
 
@@ -459,6 +469,59 @@ describe('Shift-Left 38-Rule Invariant Linter — Live Repo & Negative "Watch-It
         `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" />`
       ).length
     ).toBe(0);
+
+    // INV-23: Mobile smart cover zoom, tactical snap wiring, mobile top/bottom anti-clutter, fixed .interact-tray escape & OnBoardDuelDock anti-squeeze + ranged melee-ploy exclusion
+    const badInv23Violations = linter.checkInv23MobileViewportAndAntiClipping(
+      `export function boardView() { return null; }`,
+      `export const BattlefieldCanvas = () => <canvas />;`,
+      `.interact-tray { position: absolute; }\n@media (max-width: 639px) { .topbar-obj-dots { display: none; } }`,
+      `<div className="battle-action-panels"><footer className="battle-bottom-deck"><div className="interact-tray" /></footer></div>`,
+      [
+        `const DOCK_SCOPED_CSS = \``,
+        `.onboard-duel-dock { overflow: hidden; }`,
+        `.onboard-duel-dock .duel-dice-arena { max-height: 76px; }`,
+        `.onboard-duel-dock .duel-tactical-strip { flex-wrap: nowrap; }`,
+        `.onboard-duel-dock .pixel-dice-row { flex-wrap: nowrap; }`,
+        `\`;`,
+        `export const OnBoardShootingDock = () => { const blocked = ['ploy_nobz_duff_up']; return null; };`,
+      ].join('\n')
+    );
+    expect(badInv23Violations.length).toBe(12);
+    expect(badInv23Violations.some((v) => v.detail.includes('computeMobileCoverZoom'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('boardViewFocusedAtInches'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('computeTacticalSnapAnchors'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('quantizeAndSnapMovePoint'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('#battle-theme-toggle-btn'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('position: fixed'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('AFTER closing .battle-action-panels'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('overflow-y: auto'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('.duel-tactical-strip'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('.pixel-dice-row'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('max-height: 70px/76px'))).toBe(true);
+    expect(badInv23Violations.some((v) => v.detail.includes('ploy_nobz_krump_em'))).toBe(true);
+
+    const goodInv23Violations = linter.checkInv23MobileViewportAndAntiClipping(
+      `export function computeMobileCoverZoom() { return 1; }\nexport function boardViewFocusedAtInches() { return null; }`,
+      `export const BattlefieldCanvas = () => { const a = computeTacticalSnapAnchors(); const q = quantizeAndSnapMovePoint(); return [a, q]; };`,
+      [
+        `.interact-tray { position: fixed; }`,
+        `@media (max-width: 639px) {`,
+        `  .topbar-obj-dots, #battle-theme-toggle-btn { display: none; }`,
+        `  #cmd-move-btn, #cmd-dash-btn, #cmd-shoot-btn, #cmd-charge-btn, #cmd-fight-btn { display: none; }`,
+        `}`,
+      ].join('\n'),
+      `<div className="battle-action-panels"><footer className="battle-bottom-deck"></footer></div><div className="contextual-subtray interact-tray" />`,
+      [
+        `const DOCK_SCOPED_CSS = \``,
+        `.onboard-duel-dock { overflow-y: auto; }`,
+        `.onboard-duel-dock .duel-dice-arena { min-height: 70px; }`,
+        `.onboard-duel-dock .duel-tactical-strip { flex-wrap: wrap; }`,
+        `.onboard-duel-dock .pixel-dice-row { flex-wrap: wrap; }`,
+        `\`;`,
+        `export const OnBoardShootingDock = () => { const blocked = ['ploy_nobz_krump_em']; return blocked; };`,
+      ].join('\n')
+    );
+    expect(goodInv23Violations).toEqual([]);
   });
 
   it('catches synthetic WX-01..14 dual-platform regressions ("watch-it-fail")', async () => {

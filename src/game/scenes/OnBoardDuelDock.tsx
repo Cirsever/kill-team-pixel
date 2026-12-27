@@ -70,7 +70,8 @@ const DOCK_SCOPED_CSS = `
   bottom: calc(8px + var(--kt-safe-bottom, 0px));
   transform: translateX(-50%);
   width: min(96vw, 720px);
-  max-height: 230px;
+  max-height: min(56vh, 360px);
+  max-height: min(56dvh, 360px);
   z-index: 820;
   display: flex;
   flex-direction: column;
@@ -82,7 +83,9 @@ const DOCK_SCOPED_CSS = `
   box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(251, 191, 36, 0.25);
   color: #f1f5f9;
   pointer-events: auto;
-  overflow: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   box-sizing: border-box;
 }
 [data-kt-ui="arcade"] .onboard-duel-dock,
@@ -97,7 +100,7 @@ const DOCK_SCOPED_CSS = `
   justify-content: space-between;
   gap: 6px;
   min-height: 34px;
-  max-height: 36px;
+  flex-shrink: 0;
 }
 .onboard-duel-dock .duel-fighter-pill {
   display: flex;
@@ -147,10 +150,13 @@ const DOCK_SCOPED_CSS = `
 }
 .onboard-duel-dock .duel-fighter-sub {
   font-size: 10px;
-  color: #94a3b8;
-  white-space: nowrap;
+  color: #cbd5e1;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.2;
 }
 .onboard-duel-dock .duel-center-badge {
   display: flex;
@@ -217,18 +223,17 @@ const DOCK_SCOPED_CSS = `
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
   min-height: 70px;
-  max-height: 76px;
+  flex-shrink: 0;
 }
 .onboard-duel-dock .duel-tray-col {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 4px 6px;
+  gap: 4px;
+  padding: 5px 6px 6px;
   border-radius: 9px;
   background: rgba(15, 23, 42, 0.86);
   border: 1px solid rgba(71, 85, 105, 0.55);
   min-width: 0;
-  overflow: hidden;
 }
 .onboard-duel-dock .duel-tray-col.active-turn {
   border-color: #f59e0b;
@@ -238,11 +243,11 @@ const DOCK_SCOPED_CSS = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 3px 4px;
   font-size: 10px;
   font-weight: 800;
   color: #cbd5e1;
-  white-space: nowrap;
 }
 .onboard-duel-dock .duel-reroll-pill {
   font-size: 9px;
@@ -252,26 +257,23 @@ const DOCK_SCOPED_CSS = `
   border: 1px solid rgba(250, 204, 21, 0.65);
   border-radius: 99px;
   padding: 0 5px;
+  white-space: nowrap;
 }
 .onboard-duel-dock .duel-dice-scroll {
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  overflow: visible;
   display: flex;
-  align-items: center;
-  min-height: 48px;
-}
-.onboard-duel-dock .duel-dice-scroll::-webkit-scrollbar {
-  display: none;
+  align-items: flex-start;
+  min-height: 46px;
 }
 .onboard-duel-dock .px-dice-tray-row,
 .onboard-duel-dock .pixel-dice-row {
-  flex-wrap: nowrap;
-  gap: 5px;
-  padding: 1px 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  column-gap: 4px;
+  padding: 2px 0;
 }
 .onboard-duel-dock .px-d6-wrap {
-  min-width: 38px;
+  min-width: 36px;
   gap: 2px;
 }
 .onboard-duel-dock .px-d6-cube {
@@ -285,15 +287,18 @@ const DOCK_SCOPED_CSS = `
   height: 20px;
 }
 .onboard-duel-dock .px-d6-caption {
-  font-size: 9px;
-  line-height: 1;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #e2e8f0;
   white-space: nowrap;
 }
 .onboard-duel-dock .duel-melee-pool-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
+  row-gap: 4px;
+  column-gap: 4px;
+  flex-wrap: wrap;
 }
 .onboard-duel-dock .duel-melee-die-chip {
   display: flex;
@@ -349,20 +354,17 @@ const DOCK_SCOPED_CSS = `
 .onboard-duel-dock .duel-tactical-strip {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  max-height: 28px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 24px;
+  max-height: none;
+  overflow: visible;
   padding: 1px 0;
-}
-.onboard-duel-dock .duel-tactical-strip::-webkit-scrollbar {
-  display: none;
+  flex-shrink: 0;
 }
 .onboard-duel-dock .duel-chip-btn {
-  height: 24px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px 8px;
   border-radius: 99px;
   border: 1px solid rgba(251, 191, 36, 0.58);
   background: rgba(120, 53, 15, 0.55);
@@ -370,6 +372,9 @@ const DOCK_SCOPED_CSS = `
   font-size: 10px;
   font-weight: 800;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -383,10 +388,10 @@ const DOCK_SCOPED_CSS = `
   cursor: not-allowed;
 }
 .onboard-duel-dock .duel-chip-tag {
-  height: 22px;
+  min-height: 22px;
   display: inline-flex;
   align-items: center;
-  padding: 0 7px;
+  padding: 1px 7px;
   border-radius: 99px;
   background: rgba(30, 41, 59, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.35);
@@ -394,6 +399,7 @@ const DOCK_SCOPED_CSS = `
   font-size: 10px;
   font-weight: 700;
   white-space: nowrap;
+  max-width: 100%;
   flex-shrink: 0;
 }
 .onboard-duel-dock .duel-action-footer {
@@ -401,7 +407,7 @@ const DOCK_SCOPED_CSS = `
   align-items: center;
   gap: 6px;
   min-height: 40px;
-  max-height: 44px;
+  flex-shrink: 0;
 }
 .onboard-duel-dock .duel-cta-primary {
   flex: 1 1 auto;
@@ -439,14 +445,14 @@ const DOCK_SCOPED_CSS = `
 @media (max-width: 480px) {
   .onboard-duel-dock {
     width: min(97vw, 720px);
-    padding: 6px 6px 7px;
-    gap: 4px;
+    padding: 6px 7px 7px;
+    gap: 5px;
   }
   .onboard-duel-dock .duel-vs-header {
     gap: 4px;
   }
   .onboard-duel-dock .duel-fighter-pill {
-    gap: 3px;
+    gap: 4px;
   }
   .onboard-duel-dock .duel-header-tools {
     gap: 3px;
@@ -467,6 +473,7 @@ const DOCK_SCOPED_CSS = `
   }
   .onboard-duel-dock .duel-fighter-sub {
     font-size: 9px;
+    line-height: 1.18;
   }
   .onboard-duel-dock .duel-hp-track {
     width: 50px;
@@ -490,12 +497,11 @@ const DOCK_SCOPED_CSS = `
   }
   .onboard-duel-dock .duel-dice-arena {
     gap: 4px;
-    min-height: 64px;
-    max-height: 70px;
+    min-height: 62px;
   }
   .onboard-duel-dock .duel-tray-col {
-    padding: 3px 4px;
-    gap: 2px;
+    padding: 4px 5px 5px;
+    gap: 3px;
   }
   .onboard-duel-dock .duel-tray-head {
     font-size: 9.5px;
@@ -505,16 +511,18 @@ const DOCK_SCOPED_CSS = `
   }
   .onboard-duel-dock .px-dice-tray-row,
   .onboard-duel-dock .pixel-dice-row {
-    gap: 2.5px;
-    padding: 0;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 4px;
+    padding: 1px 0;
   }
   .onboard-duel-dock .px-d6-wrap {
-    min-width: 31px;
-    gap: 1.5px;
+    min-width: 32px;
+    gap: 2px;
   }
   .onboard-duel-dock .px-d6-cube {
-    width: 27px;
-    height: 27px;
+    width: 28px;
+    height: 28px;
     border-width: 1.5px;
     border-radius: 5px;
   }
@@ -523,8 +531,11 @@ const DOCK_SCOPED_CSS = `
     height: 17px;
   }
   .onboard-duel-dock .px-d6-caption {
-    font-size: 8px;
-    letter-spacing: -0.02em;
+    font-size: 8.5px;
+    font-weight: 800;
+    line-height: 1.15;
+    color: #e2e8f0;
+    letter-spacing: -0.01em;
   }
 }
 `;
@@ -667,6 +678,24 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
     seq.totalDamage - seq.drSavedDamage > 0 &&
     eligibleRiledNormal > 0;
 
+  const isStrictlyMeleeOnlyPloy = (fp: PloyCard): boolean => {
+    if (
+      fp.id === 'ploy_nobz_duff_up' ||
+      fp.id === 'ploy_nobz_ere_we_go' ||
+      fp.id === 'ploy_nobz_krump_em' ||
+      fp.id === 'ploy_krump_em' ||
+      fp.id === 'ploy_pack_ambush' ||
+      fp.id === 'ploy_death_howl'
+    ) {
+      return true;
+    }
+    const desc = fp.description ?? '';
+    return (
+      /(?:近战武器|肉搏中|禁止使用【格挡)/.test(desc) &&
+      !/(?:所有武器|远程|射击)/.test(desc)
+    );
+  };
+
   const castablePloys =
     onQuickActivatePloy &&
     (seq.stage === 'confirm_target' ||
@@ -674,7 +703,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
       seq.stage === 'settled')
       ? humanFirefightPloys.filter((fp) => {
           if (humanTeam.activePloys.includes(fp.id)) return false;
-          if (fp.id === 'ploy_nobz_duff_up' || fp.id === 'ploy_nobz_ere_we_go') {
+          if (isStrictlyMeleeOnlyPloy(fp)) {
             return false;
           }
           if (fp.id === 'ploy_nobz_lucky_grot') {

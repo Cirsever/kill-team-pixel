@@ -21,10 +21,12 @@ import {
   getOperativeFloor,
   getVantageBuildingAt,
   isValidStandingSpot,
+  pointToRectDist,
   resolveErgonomicMovePreview,
 } from '../engine/geometry';
-import { MAX_ZOOM, MIN_ZOOM } from './boardViewport';
+import { computeMobileCoverZoom, MAX_ZOOM, MIN_ZOOM } from './boardViewport';
 import { useBoardViewport } from './useBoardViewport';
+import { platformViewport } from '../platform';
 import { getZoneTokenRuleInfo } from '../data/equipment';
 import { applyMapThemePalette } from '../data/cosmetics';
 import { createRendererCanvas } from '../renderer/canvasFactory';
@@ -67,6 +69,11 @@ import {
   type PendingTouchMoveConfirm,
   type SpatialAffordances,
 } from '../game/spatialInput';
+import {
+  computeTacticalSnapAnchors,
+  quantizeAndSnapMovePoint,
+  type TacticalSnapAnchor,
+} from '../game/tacticalSnap';
 
 export interface CombatVisualBurstSignal {
   seq: number;
@@ -97,6 +104,64 @@ interface EnemyActionChoicePopup {
     flipToEngage: boolean;
   };
 }
+
+interface PrecisionDragMoveState {
+  active: boolean;
+  moved: boolean;
+  pointerId: number;
+  actionKind: 'move' | 'dash' | 'fall_back' | null;
+  preview: MovePreview | null;
+  snappedAnchor: TacticalSnapAnchor | null;
+  dockedToCover: boolean;
+  worldX: number;
+  worldY: number;
+  startClientX: number;
+  startClientY: number;
+  clientX: number;
+  clientY: number;
+}
+
+const MOBILE_CANVAS_SCOPED_CSS = `
+.killzone-canvas-wrap .mobile-cam-toggle-btn {
+  display: none;
+}
+@media (max-width: 639px) {
+  .killzone-canvas-wrap .floor-view-group,
+  .killzone-canvas-wrap .canvas-zoom-controls {
+    display: none !important;
+  }
+  .killzone-canvas-wrap .mobile-cam-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    z-index: 22;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(125, 211, 252, 0.58);
+    background: rgba(11, 18, 28, 0.84);
+    color: #e6f6ff;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    touch-action: manipulation;
+    user-select: none;
+  }
+  .killzone-canvas-wrap .mobile-cam-toggle-btn.is-overview {
+    border-color: rgba(251, 191, 36, 0.76);
+    color: #fef3c7;
+  }
+}
+`;
 
 function getBaseEllipsePx(baseSize: BaseSize): { rx: number; ry: number } {
   if (baseSize === '60x35mm') {
@@ -313,8 +378,19 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   onChangeTargetMoveFloor,
   onSwitchBuildingFloorInPlace,
 }) => {
-  const { viewportRef, zoomScale, changeZoom, resetZoom, canvasRef, handlers, didDrag } =
-    useBoardViewport();
+  const {
+    viewportRef,
+    zoomScale,
+    viewportSize,
+    getViewportSize,
+    focusBoardInches,
+    changeZoom,
+    resetZoom,
+    canvasRef,
+    handlers,
+    didDrag,
+    clearDragFlag,
+  } = useBoardViewport();
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -324,6 +400,9 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   const [hoveredOpId, setHoveredOpId] = useState<string | null>(null);
   const [focusedZoneId, setFocusedZoneId] = useState<string | null>(null);
   const [enemyChoicePopup, setEnemyChoicePopup] = useState<EnemyActionChoicePopup | null>(null);
+  const [mobileFollowCam, setMobileFollowCam] = useState<boolean>(true);
+  const lastAutoFocusKeyRef = useRef<string | null>(null);
+  const lastAutoVpKeyRef = useRef<string>('');
 
   // 60fps Game Camera & Battle Director state refs
   const cameraRef = useRef<Camera2DState>(createInitialCamera2D());
@@ -331,9 +410,11 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   const prevStateRef = useRef<GameState | null>(null);
   const lastBurstSeqRef = useRef<number>(0);
 
-  // One-thumb pointer type & touch 2-tap staging ref
+  // One-thumb pointer type, touch 2-tap staging, and precision operative drag refs
   const lastPointerTypeRef = useRef<'mouse' | 'touch' | 'pen'>('mouse');
   const pendingTouchConfirmRef = useRef<PendingTouchMoveConfirm | null>(null);
+  const dragMoveRef = useRef<PrecisionDragMoveState | null>(null);
+  const suppressNextClickUntilRef = useRef<number>(0);
 
   const scheduleDrawRef = useRef<() => void>(() => {});
   const staticTerrainCacheRef = useRef<{
@@ -435,15 +516,180 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     scheduleDrawRef.current();
   }, [spatialAffordances]);
 
+  // Memoized Tactical Magnetic Snap Anchors for one-thumb movement & cover docking
+  const snapAnchors = useMemo<TacticalSnapAnchor[]>(() => {
+    if (
+      !canControlActiveSide ||
+      state.phase !== 'firefight' ||
+      !selectedOp ||
+      selectedOp.hp <= 0 ||
+      Boolean(state.shootingModal) ||
+      Boolean(state.meleeModal)
+    ) {
+      return [];
+    }
+    return computeTacticalSnapAnchors(state, desiredMoveFloor);
+  }, [canControlActiveSide, state, selectedOp, desiredMoveFloor]);
+
+  const snapAnchorsRef = useRef<TacticalSnapAnchor[]>(snapAnchors);
+  useEffect(() => {
+    snapAnchorsRef.current = snapAnchors;
+    scheduleDrawRef.current();
+  }, [snapAnchors]);
+
+  const computeMobileFocusTarget = useCallback(
+    (vp: { width: number; height: number }): { x: number; y: number; zoom: number } => {
+      const coverZoom = computeMobileCoverZoom(vp);
+      if (state.shootingModal || state.meleeModal) {
+        return {
+          x: 11,
+          y: 15,
+          zoom: Math.min(coverZoom, 1.12),
+        };
+      }
+      if (state.phase === 'deployment') {
+        const deployer = state.deployingSide ?? 'player';
+        return {
+          x: 11,
+          y: deployer === 'player' ? 24.5 : 5.5,
+          zoom: Math.max(coverZoom, 1.45),
+        };
+      }
+      if (state.phase === 'strategy') {
+        return { x: 11, y: 15, zoom: coverZoom };
+      }
+      if (state.phase === 'firefight') {
+        const focusOp =
+          (selectedOp && selectedOp.hp > 0 && !selectedOp.inReserve ? selectedOp : null) ??
+          state.operatives.find(
+            (o) => o.side === state.activeTurnSide && o.hp > 0 && !o.inReserve
+          ) ??
+          null;
+        const targetZoom = Math.max(coverZoom, 1.6);
+        if (!focusOp) {
+          return { x: 11, y: 15, zoom: targetZoom };
+        }
+        const toCx = 11 - focusOp.x;
+        const toCy = 15 - focusOp.y;
+        const distC = Math.hypot(toCx, toCy);
+        const bias = distC > 0.01 ? Math.min(1.8, distC) : 0;
+        const fx = focusOp.x + (distC > 0.01 ? (toCx / distC) * bias : 0);
+        const fy = focusOp.y + (distC > 0.01 ? (toCy / distC) * bias : 0);
+        return { x: fx, y: fy, zoom: targetZoom };
+      }
+      return { x: 11, y: 15, zoom: coverZoom };
+    },
+    [
+      state.shootingModal,
+      state.meleeModal,
+      state.phase,
+      state.deployingSide,
+      state.activeTurnSide,
+      state.operatives,
+      selectedOp,
+    ]
+  );
+
+  // Mobile portrait Full-Bleed Zero-Letterbox & 1.60x Smart Follow Camera (harmonized during duels)
+  useEffect(() => {
+    const isMobilePortrait =
+      viewportSize.width > 0 && viewportSize.width <= 639 && viewportSize.height > 0;
+    if (!isMobilePortrait) {
+      lastAutoFocusKeyRef.current = null;
+      lastAutoVpKeyRef.current = '';
+      return;
+    }
+
+    const duelModal = state.shootingModal ?? state.meleeModal;
+    if (!mobileFollowCam && !duelModal) {
+      if (lastAutoFocusKeyRef.current?.startsWith('duel|')) {
+        lastAutoFocusKeyRef.current = null;
+        focusBoardInches(11, 15, 1, true);
+      }
+      return;
+    }
+
+    const focusKey = duelModal
+      ? `duel|${state.shootingModal ? 'shoot' : 'melee'}|${duelModal.attackerId}|${duelModal.defenderId}`
+      : state.phase === 'deployment'
+      ? `deploy|${state.deployingSide ?? 'player'}`
+      : state.phase === 'strategy'
+      ? `strategy|${state.turningPoint}`
+      : state.phase === 'firefight'
+      ? `firefight|${state.activeTurnSide}|${state.selectedOperativeId ?? 'none'}`
+      : state.phase;
+    const vpKey = `${Math.round(viewportSize.width)}x${Math.round(viewportSize.height)}`;
+
+    if (
+      focusKey === lastAutoFocusKeyRef.current &&
+      vpKey === lastAutoVpKeyRef.current
+    ) {
+      return;
+    }
+    const shouldAnimate = lastAutoFocusKeyRef.current !== null;
+    lastAutoFocusKeyRef.current = focusKey;
+    lastAutoVpKeyRef.current = vpKey;
+
+    const target = computeMobileFocusTarget(viewportSize);
+    focusBoardInches(target.x, target.y, target.zoom, shouldAnimate);
+  }, [
+    viewportSize,
+    mobileFollowCam,
+    state.shootingModal,
+    state.meleeModal,
+    state.phase,
+    state.deployingSide,
+    state.turningPoint,
+    state.activeTurnSide,
+    state.selectedOperativeId,
+    computeMobileFocusTarget,
+    focusBoardInches,
+  ]);
+
+  const handleToggleMobileCam = useCallback(() => {
+    const isOverviewNow = !mobileFollowCam || zoomScale <= 1.12;
+    const vp = getViewportSize();
+    if (isOverviewNow) {
+      setMobileFollowCam(true);
+      const focusKey =
+        state.phase === 'deployment'
+          ? `deploy|${state.deployingSide ?? 'player'}`
+          : state.phase === 'strategy'
+          ? `strategy|${state.turningPoint}`
+          : state.phase === 'firefight'
+          ? `firefight|${state.activeTurnSide}|${state.selectedOperativeId ?? 'none'}`
+          : state.phase;
+      lastAutoFocusKeyRef.current = focusKey;
+      lastAutoVpKeyRef.current = `${Math.round(vp.width)}x${Math.round(vp.height)}`;
+      const target = computeMobileFocusTarget(vp);
+      focusBoardInches(target.x, target.y, target.zoom, true);
+    } else {
+      setMobileFollowCam(false);
+      focusBoardInches(11, 15, 1, true);
+    }
+  }, [
+    mobileFollowCam,
+    zoomScale,
+    getViewportSize,
+    state.phase,
+    state.deployingSide,
+    state.turningPoint,
+    state.activeTurnSide,
+    state.selectedOperativeId,
+    computeMobileFocusTarget,
+    focusBoardInches,
+  ]);
+
   const choiceContextKey = `${state.stateVersion}|${state.selectedOperativeId ?? ''}|${state.actionMode}`;
   const activeEnemyChoicePopup =
     enemyChoicePopup && enemyChoicePopup.contextKey === choiceContextKey
       ? enemyChoicePopup
       : null;
 
-  // Clear staged touch confirmation & move preview cache when game state / selection changes
+  // Clear staged touch confirmation, active drag & move preview cache when game state / selection changes
   useEffect(() => {
     pendingTouchConfirmRef.current = null;
+    dragMoveRef.current = null;
     movePreviewCacheRef.current = null;
   }, [state.stateVersion, state.selectedOperativeId, state.actionMode]);
 
@@ -492,13 +738,50 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       const atk = state.operatives.find((o) => o.uid === duelModal.attackerId);
       const def = state.operatives.find((o) => o.uid === duelModal.defenderId);
       if (atk && def) {
-        cameraRef.current = focusCameraOnDuel(
+        const baseDuelCam = focusCameraOnDuel(
           cameraRef.current,
           atk.x,
           atk.y,
           def.x,
           def.y
         );
+        const vp = getViewportSize();
+        if (vp.width > 0 && vp.width <= 639 && vp.height > 0) {
+          const coverZoom = computeMobileCoverZoom(vp);
+          const duelVpZoom = Math.min(coverZoom, 1.12);
+          const pxPerInch =
+            Math.min(vp.width / 22, vp.height / 30) * duelVpZoom;
+          const dockOverlapPx = Math.max(
+            140,
+            Math.min((vp.height + 110) * 0.54, 345) - 74
+          );
+          const visibleUpperPx = Math.max(160, vp.height - dockOverlapPx);
+          const availInX = vp.width / Math.max(1, pxPerInch);
+          const availInY = visibleUpperPx / Math.max(1, pxPerInch);
+          const spanX = Math.abs(def.x - atk.x);
+          const spanY = Math.abs(def.y - atk.y);
+          const fitZoomX = availInX / Math.max(8, spanX + 4.5);
+          const fitZoomY = availInY / Math.max(8, spanY + 4.5);
+          const mobileCamZoom = Math.max(
+            0.85,
+            Math.min(1.15, fitZoomX, fitZoomY)
+          );
+          const upShiftPx = (vp.height - visibleUpperPx) * 0.5;
+          const shiftWorldY = Math.max(
+            2.2,
+            Math.min(9.5, upShiftPx / Math.max(1, pxPerInch * mobileCamZoom))
+          );
+          const mx = (atk.x + def.x) * 0.5;
+          const my = (atk.y + def.y) * 0.5;
+          cameraRef.current = {
+            ...baseDuelCam,
+            targetX: Math.max(3, Math.min(19, mx)),
+            targetY: Math.max(5, Math.min(29.5, my + shiftWorldY)),
+            targetZoom: mobileCamZoom,
+          };
+        } else {
+          cameraRef.current = baseDuelCam;
+        }
       }
     } else if (cue && cue.zoom !== undefined && state.activeTurnSide === 'enemy') {
       cameraRef.current = focusCameraOnPoint(
@@ -524,7 +807,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     }
     directorRef.current = nextDirector;
     scheduleDrawRef.current();
-  }, [state]);
+  }, [state, getViewportSize]);
 
   // Trigger live on-board tracers/slashes + camera trauma from OnBoardDuelDock bursts
   useEffect(() => {
@@ -633,23 +916,32 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   // Inverse-transform screen pointer coordinates through active Camera2D pose -> world inches
   const eventToInches = (
     clientX: number,
-    clientY: number
+    clientY: number,
+    clampToBounds = false
   ): { x: number; y: number } | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
     if (
-      !rect.width ||
-      !rect.height ||
-      clientX < rect.left ||
-      clientX > rect.right ||
-      clientY < rect.top ||
-      clientY > rect.bottom
+      !clampToBounds &&
+      (clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom)
     ) {
       return null;
     }
-    const screenX = ((clientX - rect.left) / rect.width) * state.killzone.boardWidth;
-    const screenY = ((clientY - rect.top) / rect.height) * state.killzone.boardHeight;
+    const clampedClientX = clampToBounds
+      ? Math.max(rect.left, Math.min(rect.right, clientX))
+      : clientX;
+    const clampedClientY = clampToBounds
+      ? Math.max(rect.top, Math.min(rect.bottom, clientY))
+      : clientY;
+    const screenX =
+      ((clampedClientX - rect.left) / rect.width) * state.killzone.boardWidth;
+    const screenY =
+      ((clampedClientY - rect.top) / rect.height) * state.killzone.boardHeight;
     const pose = getCameraEffectivePose(cameraRef.current);
     const safeZoom = Math.max(0.2, pose.zoom);
     const rawX =
@@ -693,6 +985,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     (ix: number, iy: number): OperativeInstance | null => {
       const px = ix * PX_PER_INCH;
       const py = iy * PX_PER_INCH;
+      const touchPadPx = lastPointerTypeRef.current === 'touch' ? 8 : 0;
       let best: OperativeInstance | null = null;
       let bestScore = Infinity;
 
@@ -707,15 +1000,15 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         const dxPx = px - vis.x;
         const dyBasePx = py - vis.y;
         const ellipNorm =
-          (dxPx * dxPx) / Math.pow(rx + 4, 2) +
-          (dyBasePx * dyBasePx) / Math.pow(ry + 4, 2);
+          (dxPx * dxPx) / Math.pow(rx + 4 + touchPadPx, 2) +
+          (dyBasePx * dyBasePx) / Math.pow(ry + 4 + touchPadPx, 2);
 
-        const halfW = metrics.maxW / 2 + 3;
+        const halfW = metrics.maxW / 2 + 3 + touchPadPx;
         const inStandeeBox =
           px >= vis.x - halfW &&
           px <= vis.x + halfW &&
-          py >= footY - metrics.targetH - 2 &&
-          py <= footY + 2;
+          py >= footY - metrics.targetH - 2 - touchPadPx &&
+          py <= footY + 2 + touchPadPx;
 
         if (ellipNorm <= 1 || inStandeeBox) {
           const centerDist = Math.hypot(dxPx, py - (vis.y - metrics.targetH * 0.25)) / PX_PER_INCH;
@@ -750,9 +1043,122 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     if (e.pointerType === 'touch' || e.pointerType === 'pen' || e.pointerType === 'mouse') {
       lastPointerTypeRef.current = e.pointerType;
     }
+    suppressNextClickUntilRef.current = 0;
+
+    // Cancel any stale drag if a second touch finger lands (allows pinch zoom)
+    if (dragMoveRef.current && dragMoveRef.current.pointerId !== e.pointerId) {
+      dragMoveRef.current = null;
+      hoverInchesRef.current = null;
+      scheduleDrawRef.current();
+      return;
+    }
+
+    if (e.button > 0 && e.pointerType !== 'touch') return;
+
+    const curAffordances = spatialAffordancesRef.current;
+    const canPrecisionDrag =
+      canControlActiveSide &&
+      state.phase === 'firefight' &&
+      !state.shootingModal &&
+      !state.meleeModal &&
+      selectedOp !== null &&
+      selectedOp.hp > 0 &&
+      selectedOp.side === state.activeTurnSide &&
+      (curAffordances.canDirectMove ||
+        curAffordances.canDirectDash ||
+        state.actionMode === 'move' ||
+        state.actionMode === 'dash' ||
+        state.actionMode === 'fall_back');
+
+    if (!canPrecisionDrag || !selectedOp) return;
+
+    const pt = eventToInches(e.clientX, e.clientY);
+    if (!pt) return;
+
+    const distToOp = distPoints(pt.x, pt.y, selectedOp.x, selectedOp.y);
+    const pending = pendingTouchConfirmRef.current;
+    const distToPending = pending
+      ? Math.min(
+          distPoints(pt.x, pt.y, pending.preview.destX, pending.preview.destY),
+          distPoints(pt.x, pt.y, pending.x, pending.y)
+        )
+      : Infinity;
+
+    if (Math.min(distToOp, distToPending) <= 1.55) {
+      // Capture operative precision drag; prevent outer viewport from panning the 1.6x camera
+      e.stopPropagation();
+      clearDragFlag();
+      platformViewport.trySetPointerCapture(e.currentTarget, e.pointerId);
+      dragMoveRef.current = {
+        active: true,
+        moved: false,
+        pointerId: e.pointerId,
+        actionKind: null,
+        preview: null,
+        snappedAnchor: null,
+        dockedToCover: false,
+        worldX: pt.x,
+        worldY: pt.y,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      };
+      scheduleDrawRef.current();
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragMoveRef.current;
+    if (drag && drag.active && drag.pointerId === e.pointerId && selectedOp) {
+      e.stopPropagation();
+      drag.clientX = e.clientX;
+      drag.clientY = e.clientY;
+      if (
+        !drag.moved &&
+        Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) >= 8
+      ) {
+        drag.moved = true;
+      }
+      if (!drag.moved) return;
+
+      const rawPt = eventToInches(e.clientX, e.clientY, true);
+      if (!rawPt) return;
+
+      const eligibleAnchors =
+        state.actionMode === 'idle'
+          ? snapAnchorsRef.current
+          : state.actionMode === 'move' || state.actionMode === 'dash'
+          ? snapAnchorsRef.current.filter((a) => a.actionKind === state.actionMode)
+          : [];
+      const quantized = quantizeAndSnapMovePoint(
+        rawPt.x,
+        rawPt.y,
+        selectedOp,
+        state.killzone,
+        eligibleAnchors,
+        desiredMoveFloor
+      );
+      hoverInchesRef.current = { x: quantized.x, y: quantized.y };
+
+      const moveRes = resolveSpatialMovePreview(
+        state,
+        selectedOp,
+        quantized.x,
+        quantized.y,
+        quantized.elevation,
+        snapAnchorsRef.current
+      );
+      drag.worldX = rawPt.x;
+      drag.worldY = rawPt.y;
+      drag.actionKind = moveRes?.actionKind ?? null;
+      drag.preview = moveRes?.preview ?? null;
+      drag.snappedAnchor = moveRes?.snappedAnchor ?? quantized.snappedAnchor ?? null;
+      drag.dockedToCover = Boolean(moveRes?.dockedToCover || quantized.dockedToCover);
+      scheduleDrawRef.current();
+      return;
+    }
+
     if (e.buttons || e.pointerType === 'touch') return;
     const pt = eventToInches(e.clientX, e.clientY);
     if (!pt) return;
@@ -771,7 +1177,66 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     }
   };
 
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragMoveRef.current;
+    if (!drag || !drag.active || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+
+    const wasMoved = drag.moved;
+    const preview = drag.preview;
+    const actionKind = drag.actionKind;
+    const dropWorldX = drag.worldX;
+    const dropWorldY = drag.worldY;
+    dragMoveRef.current = null;
+
+    if (!wasMoved) {
+      scheduleDrawRef.current();
+      return;
+    }
+
+    suppressNextClickUntilRef.current = Date.now() + 350;
+    hoverInchesRef.current = null;
+    pendingTouchConfirmRef.current = null;
+
+    if (
+      preview &&
+      preview.valid &&
+      selectedOp &&
+      distPoints(selectedOp.x, selectedOp.y, preview.destX, preview.destY) >= 0.6
+    ) {
+      if (
+        state.actionMode === 'idle' &&
+        actionKind &&
+        callbacksRef.current.onDirectCommitSpatialMove
+      ) {
+        callbacksRef.current.onDirectCommitSpatialMove(actionKind, preview);
+      } else {
+        callbacksRef.current.onCommitMove(preview);
+      }
+    } else if (preview && !preview.valid) {
+      showCanvasFeedback(
+        dropWorldX,
+        dropWorldY,
+        `⚠️ ${preview.reasonIfInvalid || '目标位置不可落脚'}`
+      );
+    }
+    scheduleDrawRef.current();
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragMoveRef.current;
+    if (!drag || !drag.active || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    dragMoveRef.current = null;
+    hoverInchesRef.current = null;
+    scheduleDrawRef.current();
+  };
+
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (Date.now() < suppressNextClickUntilRef.current) {
+      suppressNextClickUntilRef.current = 0;
+      return;
+    }
     if (didDrag.current) return;
 
     // Tap-to-skip blocking BattleDirector locomotion/tracer clips for snappy competitive cadence
@@ -923,7 +1388,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       pt.y,
       lastPointerTypeRef.current,
       pendingTouchConfirmRef.current,
-      desiredMoveFloor
+      desiredMoveFloor,
+      snapAnchorsRef.current
     );
 
     switch (intent.type) {
@@ -1571,7 +2037,9 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       const hoverInches = hoverInchesRef.current;
       const hoveredOpId = hoveredOpIdRef.current;
       const curAffordances = spatialAffordancesRef.current;
+      const curSnapAnchors = snapAnchorsRef.current;
       const curPendingTouch = pendingTouchConfirmRef.current;
+      const curDragMove = dragMoveRef.current;
 
       // Step 60fps spring-damped Camera2D & choreographed BattleDirector
       cameraRef.current = stepCamera2D(cameraRef.current, dtSec);
@@ -2117,6 +2585,136 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           activeTeam.activePloys.includes('ploy_montka') ||
           activeTeam.activePloys.includes('lotd_burning_vanguard');
 
+        // 7.0 Glowing Tactical Magnetic Snap Anchors (Objective / 2F Vantage / Cover+Shot / Stealth Cover / Flank Advance)
+        if (
+          curCanControl &&
+          selectedOp.side === state.activeTurnSide &&
+          !state.shootingModal &&
+          !state.meleeModal &&
+          (state.actionMode === 'idle' ||
+            state.actionMode === 'move' ||
+            state.actionMode === 'dash') &&
+          curSnapAnchors.length > 0
+        ) {
+          const { rx: anchorRx, ry: anchorRy } = getBaseEllipsePx(
+            selectedOp.template.baseSize
+          );
+          const snappedId = curDragMove?.moved ? curDragMove.snappedAnchor?.id ?? null : null;
+
+          curSnapAnchors.forEach((anchor, aIdx) => {
+            if (state.actionMode !== 'idle' && anchor.actionKind !== state.actionMode) {
+              return;
+            }
+            const ax = anchor.x * PX_PER_INCH;
+            const ay =
+              anchor.y * PX_PER_INCH - (anchor.elevation === 2 ? 6 : 0);
+            const pulse = 0.5 + 0.5 * Math.sin(now / 260 + aIdx * 0.75);
+            const isHighlighted = snappedId === anchor.id;
+
+            let ringStroke = 'rgba(125, 211, 252, 0.78)';
+            let ringFill = `rgba(125, 211, 252, ${(0.12 + pulse * 0.08).toFixed(2)})`;
+            let pillBorder = '#7dd3fc';
+            let pillDot = '#7dd3fc';
+            let pillBg = 'rgba(12, 22, 34, 0.90)';
+
+            if (anchor.kind === 'cover_shot') {
+              ringStroke = '#38bdf8';
+              ringFill = `rgba(56, 189, 248, ${(0.15 + pulse * 0.09).toFixed(2)})`;
+              pillBorder = '#38bdf8';
+              pillDot = '#fbbf24';
+              pillBg = 'rgba(10, 24, 38, 0.92)';
+            } else if (anchor.kind === 'objective') {
+              ringStroke = '#f59e0b';
+              ringFill = `rgba(245, 158, 11, ${(0.16 + pulse * 0.1).toFixed(2)})`;
+              pillBorder = '#f59e0b';
+              pillDot = '#fbbf24';
+              pillBg = 'rgba(34, 22, 8, 0.92)';
+            } else if (anchor.kind === 'vantage') {
+              ringStroke = '#fde047';
+              ringFill = `rgba(253, 224, 71, ${(0.16 + pulse * 0.1).toFixed(2)})`;
+              pillBorder = '#fde047';
+              pillDot = '#fde047';
+              pillBg = 'rgba(34, 28, 8, 0.92)';
+            } else if (anchor.kind === 'stealth_cover') {
+              ringStroke = '#34d399';
+              ringFill = `rgba(52, 211, 153, ${(0.15 + pulse * 0.09).toFixed(2)})`;
+              pillBorder = '#34d399';
+              pillDot = '#34d399';
+              pillBg = 'rgba(8, 30, 22, 0.92)';
+            }
+
+            ctx.save();
+            // Outer pulsing magnetic halo
+            ctx.strokeStyle = isHighlighted ? '#fbbf24' : ringStroke;
+            ctx.globalAlpha = isHighlighted ? 0.95 : 0.36 + pulse * 0.34;
+            ctx.lineWidth = isHighlighted ? 2.6 : 1.5;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.ellipse(
+              ax,
+              ay,
+              anchorRx + 2.5 + pulse * 2.5,
+              anchorRy + 2.5 + pulse * 2.5,
+              0,
+              0,
+              Math.PI * 2
+            );
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // True-base translucent magnetic landing ring
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = ringFill;
+            ctx.strokeStyle = isHighlighted ? '#fbbf24' : ringStroke;
+            ctx.lineWidth = isHighlighted ? 2.8 : 2;
+            ctx.beginPath();
+            ctx.ellipse(ax, ay, anchorRx, anchorRy, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Cover + Firing Lane anchor gold inner ticks (#fbbf24)
+            if (anchor.kind === 'cover_shot') {
+              ctx.strokeStyle = '#fbbf24';
+              ctx.lineWidth = 1.6;
+              const inRx = Math.max(4, anchorRx - 4);
+              const inRy = Math.max(4, anchorRy - 4);
+              ctx.beginPath();
+              ctx.moveTo(ax - inRx, ay);
+              ctx.lineTo(ax - inRx + 4, ay);
+              ctx.moveTo(ax + inRx - 4, ay);
+              ctx.lineTo(ax + inRx, ay);
+              ctx.moveTo(ax, ay - inRy);
+              ctx.lineTo(ax, ay - inRy + 4);
+              ctx.moveTo(ax, ay + inRy - 4);
+              ctx.lineTo(ax, ay + inRy);
+              ctx.stroke();
+              ctx.fillStyle = '#fbbf24';
+              ctx.beginPath();
+              ctx.arc(ax, ay, 2.2, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              // Subtle magnetic center pin
+              ctx.fillStyle = ringStroke;
+              ctx.beginPath();
+              ctx.arc(ax, ay, 2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+
+            const tagText = anchor.badgeText;
+            const tagY = ay + anchorRy + 9;
+            deferredTopLabels.push(() =>
+              drawHdPill(ctx, ax, tagY, tagText, {
+                bg: pillBg,
+                border: isHighlighted ? '#fbbf24' : pillBorder,
+                color: '#f8fafc',
+                dotColor: pillDot,
+                fontSize: 9.2,
+              })
+            );
+          });
+        }
+
         // 7A. Direct 1-Thumb Spatial Manipulation Affordances (Active right in actionMode === 'idle'!)
         if (
           state.actionMode === 'idle' &&
@@ -2281,80 +2879,82 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             ctx.restore();
           }
 
-          // 3) Staged Touch 2-Tap Confirmation Ghost OR Live Mouse Hover Spatial Move Preview
-          const activePreviewSource = curPendingTouch
-            ? {
-                actionKind: curPendingTouch.actionKind,
-                preview: curPendingTouch.preview,
-                sightTargets: [] as Array<{ x: number; y: number }>,
-                isTouchStaged: true,
-              }
-            : hoverInches &&
-              !hoveredOpId &&
-              (curAffordances.canDirectMove || curAffordances.canDirectDash)
-            ? (() => {
-                const idleMpKey = `idle|${state.stateVersion}|${selectedOp.uid}|${desiredMoveFloor}|${hoverInches.x}|${hoverInches.y}`;
-                let cached = movePreviewCacheRef.current;
-                if (!cached || cached.key !== idleMpKey) {
-                  const res = resolveSpatialMovePreview(
-                    state,
-                    selectedOp,
-                    hoverInches.x,
-                    hoverInches.y,
-                    desiredMoveFloor
-                  );
-                  if (!res) return null;
-                  const sightTargets: Array<{ x: number; y: number }> = [];
-                  if (res.preview.valid) {
-                    const firstRanged = selectedOp.template.weapons.find(
-                      (w) => w.type === 'ranged'
+          // 3) Staged Touch 2-Tap Confirmation Ghost OR Live Hover / Precision Drag Spatial Move Preview
+          const activePreviewSource =
+            curPendingTouch && !curDragMove?.moved
+              ? {
+                  actionKind: curPendingTouch.actionKind,
+                  preview: curPendingTouch.preview,
+                  sightTargets: [] as Array<{ x: number; y: number }>,
+                  isTouchStaged: true,
+                }
+              : hoverInches &&
+                (!hoveredOpId || Boolean(curDragMove?.moved)) &&
+                (curAffordances.canDirectMove || curAffordances.canDirectDash)
+              ? (() => {
+                  const idleMpKey = `idle|${state.stateVersion}|${selectedOp.uid}|${desiredMoveFloor}|${hoverInches.x}|${hoverInches.y}`;
+                  let cached = movePreviewCacheRef.current;
+                  if (!cached || cached.key !== idleMpKey) {
+                    const res = resolveSpatialMovePreview(
+                      state,
+                      selectedOp,
+                      hoverInches.x,
+                      hoverInches.y,
+                      desiredMoveFloor,
+                      curSnapAnchors
                     );
-                    if (firstRanged) {
-                      const ghostShooter: OperativeInstance = {
-                        ...selectedOp,
-                        x: res.preview.destX,
-                        y: res.preview.destY,
-                        elevation: res.preview.destElevation,
-                        order: firstRanged.rules.includes('silent')
-                          ? selectedOp.order
-                          : 'engage',
-                        hasMovedThisActivation: res.actionKind === 'move',
-                      };
-                      for (const en of state.operatives) {
-                        if (en.hp <= 0 || en.inReserve || en.side === selectedOp.side) {
-                          continue;
-                        }
-                        const sp = evaluateShootingTarget(
-                          ghostShooter,
-                          en,
-                          firstRanged,
-                          kz,
-                          state.operatives,
-                          state.zoneTokens,
-                          { ignoreHeavyMoveLimit }
-                        );
-                        if (sp.valid) {
-                          sightTargets.push(getOperativeVisualCenterPx(en, kz));
+                    if (!res) return null;
+                    const sightTargets: Array<{ x: number; y: number }> = [];
+                    if (res.preview.valid) {
+                      const firstRanged = selectedOp.template.weapons.find(
+                        (w) => w.type === 'ranged'
+                      );
+                      if (firstRanged) {
+                        const ghostShooter: OperativeInstance = {
+                          ...selectedOp,
+                          x: res.preview.destX,
+                          y: res.preview.destY,
+                          elevation: res.preview.destElevation,
+                          order: firstRanged.rules.includes('silent')
+                            ? selectedOp.order
+                            : 'engage',
+                          hasMovedThisActivation: res.actionKind === 'move',
+                        };
+                        for (const en of state.operatives) {
+                          if (en.hp <= 0 || en.inReserve || en.side === selectedOp.side) {
+                            continue;
+                          }
+                          const sp = evaluateShootingTarget(
+                            ghostShooter,
+                            en,
+                            firstRanged,
+                            kz,
+                            state.operatives,
+                            state.zoneTokens,
+                            { ignoreHeavyMoveLimit }
+                          );
+                          if (sp.valid) {
+                            sightTargets.push(getOperativeVisualCenterPx(en, kz));
+                          }
                         }
                       }
                     }
+                    cached = {
+                      key: idleMpKey,
+                      actionKind: res.actionKind,
+                      preview: res.preview,
+                      sightTargets,
+                    };
+                    movePreviewCacheRef.current = cached;
                   }
-                  cached = {
-                    key: idleMpKey,
-                    actionKind: res.actionKind,
-                    preview: res.preview,
-                    sightTargets,
+                  return {
+                    actionKind: cached.actionKind,
+                    preview: cached.preview,
+                    sightTargets: cached.sightTargets,
+                    isTouchStaged: false,
                   };
-                  movePreviewCacheRef.current = cached;
-                }
-                return {
-                  actionKind: cached.actionKind,
-                  preview: cached.preview,
-                  sightTargets: cached.sightTargets,
-                  isTouchStaged: false,
-                };
-              })()
-            : null;
+                })()
+              : null;
 
           if (activePreviewSource && activePreviewSource.preview.valid) {
             const { preview: prev, sightTargets, actionKind, isTouchStaged } =
@@ -2420,30 +3020,32 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             }
             ctx.restore();
 
-            const tags: string[] = [
-              isTouchStaged
-                ? `✓ 点击落子 (${prev.totalInches}")`
-                : `${actionKind === 'dash' ? '💨冲刺' : '🥾直移'} ${prev.totalInches}"`,
-            ];
-            if (prev.inCoverFromEnemies > 0) tags.push('🛡️掩体');
-            if (prev.isTwoStoryBuildingAtDest) {
-              tags.push(prev.destElevation === 2 ? '▲2F' : '🏠1F');
+            if (!curDragMove?.moved) {
+              const tags: string[] = [
+                isTouchStaged
+                  ? `✓ 点击落子 (${prev.totalInches}")`
+                  : `${actionKind === 'dash' ? '💨冲刺' : '🥾直移'} ${prev.totalInches}"`,
+              ];
+              if (prev.inCoverFromEnemies > 0) tags.push('🛡️掩体');
+              if (prev.isTwoStoryBuildingAtDest) {
+                tags.push(prev.destElevation === 2 ? '▲2F' : '🏠1F');
+              }
+              if (prev.contestedObjectives.length > 0) {
+                tags.push(`🚩${prev.contestedObjectives.join('')}`);
+              }
+              const pillText = tags.join(' · ');
+              deferredTopLabels.push(() =>
+                drawHdPill(ctx, gx, gy - gry - 18, pillText, {
+                  bg: isTouchStaged
+                    ? 'rgba(6, 46, 34, 0.96)'
+                    : 'rgba(14, 19, 27, 0.94)',
+                  border: isTouchStaged ? '#34d399' : '#7cf5a5',
+                  color: isTouchStaged ? '#d1fae5' : '#fff6d6',
+                  dotColor: isTouchStaged ? '#34d399' : '#7cf5a5',
+                  fontSize: 11,
+                })
+              );
             }
-            if (prev.contestedObjectives.length > 0) {
-              tags.push(`🚩${prev.contestedObjectives.join('')}`);
-            }
-            const pillText = tags.join(' · ');
-            deferredTopLabels.push(() =>
-              drawHdPill(ctx, gx, gy - gry - 18, pillText, {
-                bg: isTouchStaged
-                  ? 'rgba(6, 46, 34, 0.96)'
-                  : 'rgba(14, 19, 27, 0.94)',
-                border: isTouchStaged ? '#34d399' : '#7cf5a5',
-                color: isTouchStaged ? '#d1fae5' : '#fff6d6',
-                dotColor: isTouchStaged ? '#34d399' : '#7cf5a5',
-                fontSize: 11,
-              })
-            );
           }
         }
 
@@ -2500,19 +3102,32 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             const mpCacheKey = `${state.stateVersion}|${selectedOp.uid}|${state.actionMode}|${desiredMoveFloor}|${hoverInches.x}|${hoverInches.y}|${extra}`;
             let cachedMp = movePreviewCacheRef.current;
             if (!cachedMp || cachedMp.key !== mpCacheKey) {
-              const prev = resolveErgonomicMovePreview(
-                selectedOp,
-                hoverInches.x,
-                hoverInches.y,
-                state.actionMode,
-                kz,
-                state.operatives,
-                state.zoneTokens,
-                extra,
-                teamEq,
-                desiredMoveFloor,
-                ignoreInjuredPenalty
-              );
+              const spatialRes =
+                state.actionMode !== 'charge'
+                  ? resolveSpatialMovePreview(
+                      state,
+                      selectedOp,
+                      hoverInches.x,
+                      hoverInches.y,
+                      desiredMoveFloor,
+                      curSnapAnchors
+                    )
+                  : null;
+              const prev =
+                spatialRes?.preview ??
+                resolveErgonomicMovePreview(
+                  selectedOp,
+                  hoverInches.x,
+                  hoverInches.y,
+                  state.actionMode,
+                  kz,
+                  state.operatives,
+                  state.zoneTokens,
+                  extra,
+                  teamEq,
+                  desiredMoveFloor,
+                  ignoreInjuredPenalty
+                );
               const sightTargets: Array<{ x: number; y: number }> = [];
               if (prev.valid && state.actionMode !== 'charge') {
                 const firstRanged = selectedOp.template.weapons.find((w) => w.type === 'ranged');
@@ -3564,8 +4179,244 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         drawFn();
       }
 
-      // Close world-space Camera2D transform so screen-space banners stay centered & crisp
+      // Close world-space Camera2D transform so screen-space banners & magnifier loupe stay crisp
       ctx.restore();
+
+      // 10.8 Above-Thumb 2.4x Tactical Magnifier Loupe during 1-Thumb Precision Move Drag
+      if (
+        curDragMove &&
+        curDragMove.active &&
+        curDragMove.moved &&
+        selectedOp &&
+        staticTerrainCacheRef.current
+      ) {
+        const loupeRadius = 52;
+        const LOUPE_ZOOM = 2.4;
+        const fingerCanvasX =
+          ((curDragMove.worldX - camPose.x) * camPose.zoom + kz.boardWidth * 0.5) *
+          PX_PER_INCH;
+        const fingerCanvasY =
+          ((curDragMove.worldY - camPose.y) * camPose.zoom + kz.boardHeight * 0.5) *
+          PX_PER_INCH;
+        const placeBelow = fingerCanvasY < 95;
+        const rawLoupeY = placeBelow ? fingerCanvasY + 76 : fingerCanvasY - 76;
+        const loupeCx = Math.max(
+          loupeRadius + 8,
+          Math.min(CANVAS_W - loupeRadius - 8, fingerCanvasX)
+        );
+        const loupeCy = Math.max(
+          loupeRadius + 24,
+          Math.min(CANVAS_H - loupeRadius - 10, rawLoupeY)
+        );
+
+        const loupePrev = curDragMove.preview;
+        const focusInchX = loupePrev ? loupePrev.destX : curDragMove.worldX;
+        const focusInchY = loupePrev ? loupePrev.destY : curDragMove.worldY;
+        const focusElev = loupePrev?.destElevation ?? 1;
+        const focusPxX = focusInchX * PX_PER_INCH;
+        const focusPxY = focusInchY * PX_PER_INCH - (focusElev === 2 ? 6 : 0);
+
+        const isValid = Boolean(loupePrev?.valid);
+        const isSnapped = Boolean(curDragMove.snappedAnchor);
+        const ringColor = !isValid ? '#ef4444' : isSnapped ? '#fbbf24' : '#38bdf8';
+
+        // Subtle pointer connector stem from loupe rim toward finger contact point
+        ctx.save();
+        ctx.strokeStyle = ringColor;
+        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(loupeCx, loupeCy + (placeBelow ? -loupeRadius : loupeRadius));
+        ctx.lineTo(fingerCanvasX, fingerCanvasY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Circular clipped 2.4x zoomed world render
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(loupeCx, loupeCy, loupeRadius, 0, Math.PI * 2);
+        ctx.clip();
+
+        ctx.fillStyle = '#0c1118';
+        ctx.fillRect(
+          loupeCx - loupeRadius,
+          loupeCy - loupeRadius,
+          loupeRadius * 2,
+          loupeRadius * 2
+        );
+
+        ctx.translate(loupeCx, loupeCy);
+        ctx.scale(LOUPE_ZOOM, LOUPE_ZOOM);
+        ctx.translate(-focusPxX, -focusPxY);
+
+        ctx.imageSmoothingEnabled = false;
+        const offCanvas = staticTerrainCacheRef.current.canvas;
+        const halfLogical = loupeRadius / LOUPE_ZOOM + 2;
+        const cropX0 = Math.max(0, Math.floor(focusPxX - halfLogical));
+        const cropY0 = Math.max(0, Math.floor(focusPxY - halfLogical));
+        const cropX1 = Math.min(CANVAS_W, Math.ceil(focusPxX + halfLogical));
+        const cropY1 = Math.min(CANVAS_H, Math.ceil(focusPxY + halfLogical));
+        const cropW = cropX1 - cropX0;
+        const cropH = cropY1 - cropY0;
+        if (cropW > 0 && cropH > 0) {
+          const sx = Math.max(0, Math.min(offCanvas.width, cropX0 * RENDER_SCALE));
+          const sy = Math.max(0, Math.min(offCanvas.height, cropY0 * RENDER_SCALE));
+          const sw = Math.max(
+            0,
+            Math.min(offCanvas.width - sx, cropW * RENDER_SCALE)
+          );
+          const sh = Math.max(
+            0,
+            Math.min(offCanvas.height - sy, cropH * RENDER_SCALE)
+          );
+          if (sw > 0 && sh > 0) {
+            ctx.drawImage(
+              offCanvas,
+              sx,
+              sy,
+              sw,
+              sh,
+              cropX0,
+              cropY0,
+              sw / RENDER_SCALE,
+              sh / RENDER_SCALE
+            );
+          }
+        }
+
+        // Nearby objectives inside loupe
+        for (const obj of kz.objectives) {
+          const ox = obj.x * PX_PER_INCH;
+          const oy = obj.y * PX_PER_INCH;
+          if (Math.abs(ox - focusPxX) > 68 || Math.abs(oy - focusPxY) > 68) continue;
+          ctx.save();
+          ctx.translate(ox, oy);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#e6c15c';
+          ctx.fillRect(-8, -8, 16, 16);
+          ctx.strokeStyle = '#181b20';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(-8, -8, 16, 16);
+          ctx.restore();
+        }
+
+        // Nearby other operatives' true-scale bases inside loupe
+        for (const other of aliveOps) {
+          if (other.uid === selectedOp.uid) continue;
+          const ov = getOperativeVisualCenterPx(other, kz);
+          if (Math.abs(ov.x - focusPxX) > 68 || Math.abs(ov.y - focusPxY) > 68) continue;
+          const { rx: orx, ry: ory } = getBaseEllipsePx(other.template.baseSize);
+          ctx.fillStyle =
+            other.side === 'player'
+              ? 'rgba(79, 195, 247, 0.32)'
+              : 'rgba(255, 107, 99, 0.36)';
+          ctx.strokeStyle = other.side === 'player' ? '#4fc3f7' : '#ff6b63';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.ellipse(ov.x, ov.y, orx, ory, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Destination real-scale base ellipse
+        const { rx: lrx, ry: lry } = getBaseEllipsePx(selectedOp.template.baseSize);
+        ctx.fillStyle = !isValid
+          ? 'rgba(239, 68, 68, 0.32)'
+          : isSnapped
+          ? 'rgba(251, 191, 36, 0.30)'
+          : 'rgba(56, 189, 248, 0.28)';
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(focusPxX, focusPxY, lrx, lry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cover halo & LOS sightline indicators inside loupe
+        if (isValid && loupePrev) {
+          if (loupePrev.inCoverFromEnemies > 0 || curDragMove.dockedToCover) {
+            ctx.strokeStyle = '#34d399';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([3, 2]);
+            ctx.beginPath();
+            ctx.ellipse(focusPxX, focusPxY, lrx + 3.5, lry + 3.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          const loupeSightTargets = movePreviewCacheRef.current?.sightTargets ?? [];
+          if (loupeSightTargets.length > 0) {
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([3, 3]);
+            for (const st of loupeSightTargets) {
+              ctx.beginPath();
+              ctx.moveTo(focusPxX, focusPxY);
+              ctx.lineTo(st.x, st.y);
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+          }
+        }
+        ctx.restore();
+
+        // Unscaled crosshair reticle + outer bezel ring
+        ctx.save();
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(loupeCx - 16, loupeCy);
+        ctx.lineTo(loupeCx - 5, loupeCy);
+        ctx.moveTo(loupeCx + 5, loupeCy);
+        ctx.lineTo(loupeCx + 16, loupeCy);
+        ctx.moveTo(loupeCx, loupeCy - 16);
+        ctx.lineTo(loupeCx, loupeCy - 5);
+        ctx.moveTo(loupeCx, loupeCy + 5);
+        ctx.lineTo(loupeCx, loupeCy + 16);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(loupeCx, loupeCy, loupeRadius + 1, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(loupeCx, loupeCy, loupeRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(loupeCx, loupeCy, loupeRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        const loupeHeaderText = !isValid
+          ? '⚠️不可落脚'
+          : isSnapped && curDragMove.snappedAnchor
+          ? `${loupePrev!.totalInches}" · ${curDragMove.snappedAnchor.badgeText}`
+          : loupePrev!.inCoverFromEnemies > 0
+          ? `${loupePrev!.totalInches}" · 🛡️掩体`
+          : curDragMove.dockedToCover
+          ? `${loupePrev!.totalInches}" · 📏贴掩体`
+          : `${loupePrev!.totalInches}" · ✓可落位`;
+
+        drawHdPill(ctx, loupeCx, loupeCy - loupeRadius - 12, loupeHeaderText, {
+          bg: !isValid
+            ? 'rgba(42, 12, 16, 0.96)'
+            : isSnapped
+            ? 'rgba(34, 24, 8, 0.96)'
+            : 'rgba(10, 22, 36, 0.96)',
+          border: ringColor,
+          color: !isValid ? '#fecaca' : isSnapped ? '#fef3c7' : '#e0f2fe',
+          dotColor: ringColor,
+          fontSize: 10.8,
+        });
+      }
 
       // 11. Screen-Space BattleDirector Phase Sweep Banner (tap canvas to skip)
       if (director.phaseBanner) {
@@ -3641,7 +4492,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         hasBlockedNotice ||
         hasCameraMotion ||
         hasDirectorActivity ||
-        Boolean(curPendingTouch);
+        Boolean(curPendingTouch) ||
+        Boolean(curDragMove?.moved);
 
       if (needsFastRaf) {
         animId = requestAnimationFrame(render);
@@ -3681,11 +4533,28 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     ? state.operatives.find((o) => o.uid === hoveredOpId && o.hp > 0) ?? null
     : null;
   const focusUnderfootOp = hoveredOp ?? selectedOp;
+  const hasNearbyVantage = Boolean(
+    selectedOp &&
+      selectedOp.hp > 0 &&
+      (() => {
+        const team = selectedOp.side === 'player' ? state.player : state.enemy;
+        const ignoreInjured = team.activePloys.includes('ploy_and_they_shall_know');
+        const reachLimit = getEffectiveMoveStat(selectedOp, ignoreInjured) + 2;
+        return state.killzone.terrains.some(
+          (t) =>
+            t.trait === 'vantage' &&
+            pointToRectDist(selectedOp.x, selectedOp.y, t.x, t.y, t.width, t.height) <=
+              reachLimit
+        );
+      })()
+  );
   const canClimbFloorAction =
     state.phase === 'firefight' &&
+    hasNearbyVantage &&
     (state.actionMode === 'move' ||
       state.actionMode === 'fall_back' ||
-      state.actionMode === 'charge');
+      state.actionMode === 'charge' ||
+      (state.actionMode === 'idle' && spatialAffordances.canDirectMove));
   const selectedOpInTwoStory =
     selectedOp && selectedOp.hp > 0
       ? getVantageBuildingAt(selectedOp.x, selectedOp.y, state.killzone)
@@ -3697,9 +4566,11 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
   const isZoomedIn = zoomScale > 1.01;
   const isCustomZoom = Math.abs(zoomScale - 1.0) > 0.01;
+  const isMobileOverview = !mobileFollowCam || zoomScale <= 1.12;
 
   return (
     <div ref={wrapRef} className="killzone-canvas-wrap">
+      <style>{MOBILE_CANVAS_SCOPED_CSS}</style>
       {/* Floating Corner Multi-Layer View & Zoom Micro-Pills (0px layout height) */}
       <div className="floor-layer-toolbar">
         <div className="floor-toolbar-left">
@@ -3881,7 +4752,10 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           height={CANVAS_H * RENDER_SCALE}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onPointerLeave={() => {
+            if (dragMoveRef.current?.active) return;
             hoverInchesRef.current = null;
             if (hoveredOpIdRef.current !== null) {
               hoveredOpIdRef.current = null;
@@ -3894,6 +4768,19 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           className="killzone-canvas"
         />
       </div>
+
+      {/* Sleek Mobile-Only Bottom-Right Camera Toggle Pill (1.6x Close-Up <-> 1.0x Full Overview) */}
+      <button
+        type="button"
+        className={`mobile-cam-toggle-btn ${isMobileOverview ? 'is-overview' : ''}`}
+        onClick={(ev) => {
+          ev.stopPropagation();
+          handleToggleMobileCam();
+        }}
+        aria-label={isMobileOverview ? '切回 1.6x 近景跟随' : '切换 1.0x 全景总览'}
+      >
+        {isMobileOverview ? '🎯 1.6x近景' : '🗺️ 1.0x全景'}
+      </button>
 
       {/* Diegetic Radial Enemy Action Choice Pill when target is both Shootable AND Chargeable */}
       {activeEnemyChoicePopup && (

@@ -111,7 +111,7 @@ const LOCO_MAX_DURATION_SEC = 0.46;
 const PROJECTILE_DURATION_SEC = 0.28;
 const POPUP_DURATION_SEC = 0.85;
 const RECOIL_DURATION_SEC = 0.22;
-const BANNER_DURATION_SEC = 1.05;
+const BANNER_DURATION_SEC = 0.9;
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -369,7 +369,7 @@ export function ingestStateTransition(
     });
   }
 
-  // 4. Phase / Turning Point / PvE turn handover banners
+  // 4. Phase / Turning Point sweep banners (only on phase or TP changes — never on routine activation handovers)
   if (prev.phase !== next.phase || prev.turningPoint !== next.turningPoint) {
     if (next.phase === 'firefight') {
       phaseBanner = {
@@ -401,28 +401,6 @@ export function ingestStateTransition(
         durationSec: BANNER_DURATION_SEC,
       };
     }
-  } else if (
-    prev.phase === 'firefight' &&
-    next.phase === 'firefight' &&
-    prev.activeTurnSide !== next.activeTurnSide &&
-    next.mode === 'pve'
-  ) {
-    phaseBanner =
-      next.activeTurnSide === 'enemy'
-        ? {
-            title: '敌方行动回合',
-            subtitle: 'AI 指挥官战术推进',
-            tone: 'red',
-            elapsedSec: 0,
-            durationSec: BANNER_DURATION_SEC,
-          }
-        : {
-            title: '我方行动回合',
-            subtitle: '点选特工直接调遣出击',
-            tone: 'blue',
-            elapsedSec: 0,
-            durationSec: BANNER_DURATION_SEC,
-          };
   }
 
   return {

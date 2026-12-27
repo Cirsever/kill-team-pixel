@@ -37,6 +37,7 @@ import {
   getEffectiveMaxFights,
   getEffectiveMaxShoots,
 } from '../engine/gameLogic';
+import { quantizeAndSnapMovePoint, type TacticalSnapAnchor } from './tacticalSnap';
 
 export interface SpatialShootTargetInfo {
   weapon: WeaponProfile;
@@ -488,8 +489,14 @@ export function resolveSpatialMovePreview(
   selectedOp: OperativeInstance,
   worldX: number,
   worldY: number,
-  desiredFloor: FloorLevel
-): { actionKind: 'move' | 'dash' | 'fall_back'; preview: MovePreview } | null {
+  desiredFloor: FloorLevel,
+  snapAnchors?: TacticalSnapAnchor[]
+): {
+  actionKind: 'move' | 'dash' | 'fall_back';
+  preview: MovePreview;
+  snappedAnchor?: TacticalSnapAnchor | null;
+  dockedToCover?: boolean;
+} | null {
   if (!isControllableFirefightOp(state, selectedOp)) return null;
 
   let actionKind: 'move' | 'dash' | 'fall_back';
@@ -512,17 +519,51 @@ export function resolveSpatialMovePreview(
     return null;
   }
 
+  let targetX = worldX;
+  let targetY = worldY;
+  let targetFloor: FloorLevel = desiredFloor;
+  let snappedAnchor: TacticalSnapAnchor | null | undefined;
+  let dockedToCover: boolean | undefined;
+
+  if (snapAnchors !== undefined && (actionKind === 'move' || actionKind === 'dash')) {
+    const eligibleAnchors =
+      state.actionMode === 'idle'
+        ? snapAnchors
+        : snapAnchors.filter((a) => a.actionKind === actionKind);
+    const quantized = quantizeAndSnapMovePoint(
+      worldX,
+      worldY,
+      selectedOp,
+      state.killzone,
+      eligibleAnchors,
+      desiredFloor
+    );
+    if (quantized.snappedAnchor) {
+      return {
+        actionKind: quantized.snappedAnchor.actionKind,
+        preview: quantized.snappedAnchor.preview,
+        snappedAnchor: quantized.snappedAnchor,
+        dockedToCover: quantized.dockedToCover,
+      };
+    }
+    targetX = quantized.x;
+    targetY = quantized.y;
+    targetFloor = quantized.elevation;
+    snappedAnchor = null;
+    dockedToCover = quantized.dockedToCover;
+  }
+
   const activeTeam = selectedOp.side === 'player' ? state.player : state.enemy;
   const extraMove = getExtraMoveInchesForMode(selectedOp, state, actionKind);
   const ignoreInjuredPenalty = activeTeam.activePloys.includes('ploy_and_they_shall_know');
   const ignoreHeavyMoveLimit = canOperativeIgnoreHeavyMoveLimit(selectedOp, activeTeam);
   const floorForMove: FloorLevel =
-    actionKind === 'dash' ? getOperativeFloor(selectedOp, state.killzone) : desiredFloor;
+    actionKind === 'dash' ? getOperativeFloor(selectedOp, state.killzone) : targetFloor;
 
   const preview = resolveErgonomicMovePreview(
     selectedOp,
-    worldX,
-    worldY,
+    targetX,
+    targetY,
     actionKind,
     state.killzone,
     state.operatives,
@@ -534,6 +575,9 @@ export function resolveSpatialMovePreview(
     ignoreHeavyMoveLimit
   );
 
+  if (snapAnchors !== undefined) {
+    return { actionKind, preview, snappedAnchor, dockedToCover };
+  }
   return { actionKind, preview };
 }
 
@@ -577,7 +621,8 @@ export function resolveSpatialBoardIntent(
   worldY: number,
   pointerType: 'mouse' | 'touch' | 'pen',
   pendingTouchConfirm: PendingTouchMoveConfirm | null,
-  desiredFloor: FloorLevel
+  desiredFloor: FloorLevel,
+  snapAnchors?: TacticalSnapAnchor[]
 ): SpatialBoardIntent {
   const clickedOp = findOperativeAtPoint(state, worldX, worldY, pointerType);
   const selectedOp =
@@ -610,10 +655,29 @@ export function resolveSpatialBoardIntent(
 
   const canControl = canControlActiveSide(state);
 
+  // Check if player tapped directly on a Tactical Magnetic Anchor (takes priority over stale touch staging)
+  const tappedMagneticAnchor =
+    snapAnchors &&
+    snapAnchors.length > 0 &&
+    isControllableFirefightOp(state, selectedOp) &&
+    (state.actionMode === 'idle' ||
+      state.actionMode === 'move' ||
+      state.actionMode === 'dash')
+      ? snapAnchors.find(
+          (a) =>
+            (state.actionMode === 'idle' || a.actionKind === state.actionMode) &&
+            Math.min(
+              distPoints(worldX, worldY, a.x, a.y),
+              distPoints(worldX, worldY, a.preview.destX, a.preview.destY)
+            ) <= 0.75
+        ) ?? null
+      : null;
+
   // 3. Touch 2nd-tap confirmation on staged move ghost
   if (
     pointerType === 'touch' &&
     pendingTouchConfirm &&
+    !tappedMagneticAnchor &&
     isControllableFirefightOp(state, selectedOp) &&
     isWithinTouchConfirmTarget(worldX, worldY, pendingTouchConfirm) &&
     (!clickedOp || clickedOp.uid === selectedOp.uid)
@@ -777,7 +841,8 @@ export function resolveSpatialBoardIntent(
       selectedOp,
       worldX,
       worldY,
-      desiredFloor
+      desiredFloor,
+      snapAnchors
     );
     if (!moveRes) {
       return { type: 'none', blockedReason: '当前特工无法执行移动或冲刺' };
@@ -786,6 +851,15 @@ export function resolveSpatialBoardIntent(
       return {
         type: 'none',
         blockedReason: moveRes.preview.reasonIfInvalid || '目标位置不可到达',
+      };
+    }
+
+    // Critical Mobile UX: Tapping directly on a glowing Tactical Magnetic Anchor commits in 1 tap even on touch!
+    if (moveRes.snappedAnchor) {
+      return {
+        type: 'commit_move',
+        actionKind: moveRes.snappedAnchor.actionKind,
+        preview: moveRes.snappedAnchor.preview,
       };
     }
 

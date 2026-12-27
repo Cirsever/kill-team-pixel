@@ -10,7 +10,7 @@
 - **Full 8-Faction / 9-Roster & 9-Killzone Content Baseline**: All 9 playable rosters (`aod_intercession`, `sw_wolf_scouts`, `ork_kommandos`, `sw_strike_pack`, `pm_bubonic`, `admech_clade`, `tau_pathfinders`, `lotd_spectral`, `ork_nobz_mob`), 9 Killzone maps (`volkus`, `gallowdark`, `fenris_rig`, `armageddon`..`armageddon_6`), Dual D6 Roll-off, 4 EP shared+faction equipment, Chess/Go 3-stage clock (`1m+3m+10s`), Kyu/Dan ELO (`9级` ~ `九段`), 3 Tactical Endgame Puzzles, and optional LLM Commander.
 - **Locked Team Transparency & AI Variety**: Locked teams ALWAYS allow full Unit Datacard & Faction Ploy inspection (`先看图鉴再解锁`) and remain usable by AI opponents & fixed Endgame Puzzles from Match 1.
 - **Dual-End Web + WeChat Mini-Program Parity**: Unified `src/platform/` abstraction supporting Web Browser (`dist/`), Offline Single-File (`release/kill-team-pixel-standalone.html`), WeChat Mini-Program (`wechat-miniprogram/` `<web-view>` shell `< 120 KB`), and WeChat Mini-Game bridge (`wechat-minigame/` `< 4 MB`).
-- **Regression & Shift-Left Gate**: All 55 existing Vitest gameplay/rules assertions preserved & green, plus `oxlint --deny-warnings` (`0` warnings, `0` errors) and `scripts/lint-game-invariants.mjs` (`INV-01..12` + `WX-01..08`) enforced on every `npm run lint` and `npm run build`.
+- **Regression & Shift-Left Gate**: All Vitest gameplay/rules, platform SDK, progression, tactical snap, and mutation assertions preserved & green, plus `oxlint --deny-warnings` (`0` warnings, `0` errors) and `scripts/lint-game-invariants.mjs` (**39 rules**: `INV-01..23` + `WX-01..16`) enforced on every `npm run lint` and `npm run build`.
 
 ## AVOID
 - **20-knob mandatory onboarding wall**: Never dump new players into multi-screen weapon/EP/Tac-Op forms when clicking Quick Play; advanced KT3E setup must use progressive disclosure (`🔧 进阶配装与战术整备`).
@@ -40,16 +40,17 @@
 6. Hide `▲ 2F(+1.5")` floor selector when `actionMode === 'dash'`; clarify `Brutal` parry-lock labels & Riled mutual-exclusion tooltips; filter ranged-only universal ploys (`压制火力校准`) out of `MeleeModal`; add inline ploy summary text in combat chips.
 7. Restrict Nobz Boss gear (`老大战旗`/`焊铁重甲`/`咬人史古格`/`技霸特改`) away from Grots; differentiate `nobz_waaagh_bash` Boss Kultur from `WAAAGH!` Strategy Ploy; unify `▲ 交战` copy and fix `Killa Boss` passive & `Counteract` AI log wording.
 
-## v3 Standalone Game Engine Architecture (Pure Engine Layers & Direct Spatial Client)
-- **4-Layer Engine Pipeline**: Strictly separate **`规则内核 (src/engine/*)` → `动画导演队列 (src/game/director.ts)` → `镜头与手势控制器 (src/game/camera2d.ts & src/game/spatialInput.ts)` → `场景管理器 (Locked Viewport Canvas Scenes)`**. Every module under `src/game/` MUST remain **100% pure TypeScript** with zero `window.`, `document.`, `navigator.`, `localStorage`, `cosmetics`, or React imports so the exact engine runs natively on both Web Canvas and WeChat Mini-Game.
+## v3 / v3.5 Standalone Game Engine & Mobile Tactile Architecture (Pure Engine Layers & Direct Spatial Client)
+- **4-Layer Engine Pipeline**: Strictly separate **`规则内核 (src/engine/*)` → `动画导演队列 (src/game/director.ts)` → `镜头与手势/磁吸控制器 (src/game/camera2d.ts, src/game/spatialInput.ts & src/game/tacticalSnap.ts)` → `场景管理器 (Locked Viewport Canvas Scenes)`**. Every module under `src/game/` MUST remain **100% pure TypeScript** with zero `window.`, `document.`, `navigator.`, `localStorage`, `cosmetics`, or React imports so the exact engine runs natively on both Web Canvas and WeChat Mini-Game.
 - **Direct 1-Thumb Spatial Manipulation (*Fire Emblem Heroes / Into the Breach* style)**:
-  - Selecting a ready operative immediately displays reachable move/dash boundaries and attackable enemy reticles directly on the board without forcing players to click bottom HTML mode buttons first.
+  - Selecting a ready operative immediately displays reachable move/dash boundaries, magnetic tactical snap anchors (`computeTacticalSnapAnchors` / `quantizeAndSnapMovePoint`), and attackable enemy reticles directly on the board without forcing players to click bottom HTML mode buttons first.
   - Tap/drag open ground directly to move (automatically promoting to `3"` Dash after moving if AP remains; mouse commits in 1 click, touch stages a translucent ghost + `✓ 移至此` confirm ring on 1st tap and commits on 2nd tap within `1.8"`).
   - Tap an enemy directly to Fight (within `1"`), Shoot (auto-flipping `Conceal -> ▲ 交战` at full AP when needed), Charge, or pop a radial dual-choice ring when both Shoot and Charge are legal.
 - **On-Board Live Combat Choreography + Compact Bottom Duel Dice Dock**:
-  - Replace full-screen blocking HTML combat modals with live on-board tracers, melee slashes, knockback recoil, floating damage popups, and a compact bottom `OnBoardDuelDock`.
+  - Replace full-screen blocking HTML combat modals with live on-board tracers, melee slashes, knockback recoil, floating damage popups, and a compact bottom `OnBoardDuelDock` (`overflow-y: auto`, wrapping `.duel-tactical-strip` & `.pixel-dice-row`, ranged melee-ploy exclusion).
   - Spring-damped `Camera2D` duel framing (`focusCameraOnDuel`) zooms smoothly (`1.16x–1.52x`) and shifts `targetY` southward (`+2.4"`) so both duelists remain clearly framed in the **open upper-72% of the viewport** above the bottom dice dock, paired with quadratic trauma screen-shake (`<= ±0.45"`) and `0.025s–0.12s` hit-stop impact freeze.
   - `BattleDirector` diffs `prev -> next` `GameState` transitions to play smooth `0.28s–0.46s` (`<= 0.55s`) cubic-eased locomotion hops for both player and AI operatives (eliminating 0ms AI teleports) with instant `skipActiveDirectorClips()` fast-forward for zero soft-lock.
-- **Locked-Viewport Zero-Scroll Game Client**:
+- **Locked-Viewport Zero-Scroll Game Client & Mobile Anti-Clipping (`INV-23`)**:
   - Lock the client shell to `100vw × 100dvh` (preceded by `100vh` fallback) with `overflow: hidden` and a live 60fps Canvas Camp Diorama main menu so the experience feels like a native standalone tactical game rather than a scrollable HTML webpage.
+  - On portrait mobile (`@media (max-width: 639px)`), cover-zoom the board (`computeMobileCoverZoom` / `boardViewFocusedAtInches`), hide redundant topbar/bottom action buttons, and portal `.interact-tray` as `position: fixed` outside `.battle-action-panels` so specialist skills & wargear cards never clip.
 
