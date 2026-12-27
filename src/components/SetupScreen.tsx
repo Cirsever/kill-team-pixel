@@ -303,13 +303,22 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
       // Ignore restricted location access
     }
     if (typeof document !== 'undefined') {
-      const attr = document.documentElement?.getAttribute('data-ui-theme');
+      const attr =
+        document.documentElement?.getAttribute('data-ui-theme') ??
+        document.documentElement?.getAttribute('data-kt-ui');
       if (attr === 'glass' || attr === 'arcade') return attr;
     }
     return platformStorage.getItem(UI_THEME_STORAGE_KEY) === 'glass'
       ? 'glass'
       : 'arcade';
   });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.setAttribute('data-ui-theme', uiTheme);
+      document.documentElement.setAttribute('data-kt-ui', uiTheme);
+    }
+  }, [uiTheme]);
 
   useEffect(() => {
     const onThemeChange = (event: Event) => {

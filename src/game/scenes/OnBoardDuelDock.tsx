@@ -5,12 +5,39 @@ import type {
   PloyCard,
   RolledDie,
   ShootingResolutionState,
+  WeaponProfile,
 } from '../../types/game';
 import { sfx } from '../../engine/sfx';
 import { getOperativeDataUrl } from '../../renderer/pixelSprites';
 import { getCombinedPloysForRoster } from '../../data/tactics';
 import { isNobzGrot, isNonGrotNob } from '../../engine/combat';
 import { AnimatedDiceRow } from '../../components/PixelDiceRoller';
+import {
+  type KtGlossaryEntry,
+  getRangeRuleGlossaryEntry,
+  getWeaponRuleGlossaryEntry,
+  stripLeadingEmojiNoise,
+} from '../../data/ktGlossary';
+import { KtRuleFocusCard } from '../../components/KtDatacardSystem';
+import '../../components/kt-datacard.css';
+
+function buildWeaponRuleEntries(weapon: WeaponProfile): KtGlossaryEntry[] {
+  const entries: KtGlossaryEntry[] = [];
+  if (
+    weapon.type === 'ranged' &&
+    typeof weapon.range === 'number' &&
+    weapon.range > 0
+  ) {
+    entries.push(getRangeRuleGlossaryEntry(weapon.range));
+  }
+  for (const ruleKey of weapon.rules) {
+    const entry = getWeaponRuleGlossaryEntry(ruleKey);
+    if (entry) {
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
 
 export interface OnBoardShootingDockProps {
   state: GameState;
@@ -82,6 +109,19 @@ const DOCK_SCOPED_CSS = `
   border: 2px solid #d97706;
   box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(251, 191, 36, 0.25);
   color: #f1f5f9;
+  --ktcn-surface: #0f1726;
+  --ktcn-surface-alt: #131d30;
+  --ktcn-ink: #f1f5f9;
+  --ktcn-ink-muted: #cbd5e1;
+  --ktcn-ink-subtle: #94a3b8;
+  --ktcn-border: rgba(148, 163, 184, 0.32);
+  --ktcn-hairline: rgba(148, 163, 184, 0.18);
+  --ktcn-accent: #38bdf8;
+  --ktcn-accent-hover: #7dd3fc;
+  --ktcn-accent-border: #38bdf8;
+  --ktcn-accent-soft-bg: rgba(56, 189, 248, 0.16);
+  --ktcn-accent-soft-ink: #7dd3fc;
+  --ktcn-focus-bg: #0c1929;
   pointer-events: auto;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -93,6 +133,65 @@ const DOCK_SCOPED_CSS = `
   background: linear-gradient(180deg, rgba(22, 28, 40, 0.985) 0%, rgba(11, 16, 26, 0.992) 100%);
   border: 2px solid #d97706;
   box-shadow: 0 -6px 26px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(251, 191, 36, 0.3);
+}
+.onboard-duel-dock .duel-weapon-rules-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(71, 85, 105, 0.48);
+  font-size: 11px;
+  line-height: 1.4;
+  color: #cbd5e1;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-weapon-rules-group {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px;
+}
+.onboard-duel-dock .duel-weapon-rules-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.onboard-duel-dock .duel-rule-focus-card,
+.onboard-duel-dock .ktcn-rule-focus-card {
+  margin: 2px 0;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  line-height: 1.38;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-rule-focus-card .ktcn-rule-focus-topbar,
+.onboard-duel-dock .ktcn-rule-focus-card .ktcn-rule-focus-topbar {
+  margin-bottom: 2px;
+}
+.onboard-duel-dock .duel-rule-focus-card .ktcn-rule-focus-title-row,
+.onboard-duel-dock .ktcn-rule-focus-card .ktcn-rule-focus-title-row {
+  margin-bottom: 2px;
+}
+.onboard-duel-dock .duel-rule-focus-card .ktcn-rule-focus-title-zh,
+.onboard-duel-dock .ktcn-rule-focus-card .ktcn-rule-focus-title-zh {
+  font-size: 12.5px;
+}
+.onboard-duel-dock .duel-rule-focus-card .ktcn-rule-focus-body,
+.onboard-duel-dock .ktcn-rule-focus-card .ktcn-rule-focus-body {
+  font-size: 11.5px;
+  line-height: 1.38;
+}
+.onboard-duel-dock .duel-rule-focus-card .ktcn-rule-focus-detail,
+.onboard-duel-dock .ktcn-rule-focus-card .ktcn-rule-focus-detail {
+  margin-top: 3px;
+  padding-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.35;
 }
 .onboard-duel-dock .duel-vs-header {
   display: flex;
@@ -561,6 +660,11 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   const defRollKey = `def_${seq.defenseDice.length}_${seq.defenderId}_${seq.attackerId}_${seq.weapon.id}`;
   const [atkDoneKey, setAtkDoneKey] = useState<string | null>(null);
   const [defDoneKey, setDefDoneKey] = useState<string | null>(null);
+  const ruleScopeKey = `${seq.attackerId}_${seq.defenderId}_${seq.weapon.id}`;
+  const [scopedRules, setScopedRules] = useState<{
+    key: string;
+    stack: KtGlossaryEntry[];
+  }>({ key: ruleScopeKey, stack: [] });
 
   useEffect(() => {
     if (seq.attackDice.length > 0 && seq.stage === 'roll_defense') {
@@ -568,6 +672,39 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seq.attackerId, seq.defenderId, seq.weapon.id]);
+
+  const ruleStack = scopedRules.key === ruleScopeKey ? scopedRules.stack : [];
+  const weaponRuleEntries = buildWeaponRuleEntries(seq.weapon);
+  const activeRuleEntry =
+    ruleStack.length > 0 ? ruleStack[ruleStack.length - 1] : null;
+  const handleToggleRule = (entry: KtGlossaryEntry) => {
+    setScopedRules((prev) => {
+      const current = prev.key === ruleScopeKey ? prev.stack : [];
+      const top = current.length > 0 ? current[current.length - 1] : null;
+      if (top && top.id === entry.id) return { key: ruleScopeKey, stack: [] };
+      return { key: ruleScopeKey, stack: [entry] };
+    });
+  };
+  const handleSelectNestedRule = (entry: KtGlossaryEntry) => {
+    setScopedRules((prev) => {
+      const current = prev.key === ruleScopeKey ? prev.stack : [];
+      const top = current.length > 0 ? current[current.length - 1] : null;
+      if (top && top.id === entry.id) return { key: ruleScopeKey, stack: [] };
+      return { key: ruleScopeKey, stack: [...current, entry] };
+    });
+  };
+  const handleRuleBack = () => {
+    setScopedRules((prev) => {
+      const current = prev.key === ruleScopeKey ? prev.stack : [];
+      return {
+        key: ruleScopeKey,
+        stack: current.length > 1 ? current.slice(0, -1) : [],
+      };
+    });
+  };
+  const handleRuleClose = () => {
+    setScopedRules({ key: ruleScopeKey, stack: [] });
+  };
 
   const attacker = state.operatives.find((o) => o.uid === seq.attackerId);
   const defender = state.operatives.find((o) => o.uid === seq.defenderId);
@@ -798,7 +935,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
           <div className="duel-fighter-meta">
             <span className="duel-fighter-name">{attacker.template.shortName}</span>
             <span className="duel-fighter-sub">
-              {seq.weapon.name} ({seq.expectedAttackDice}骰 {seq.expectedHit}+ 伤
+              {stripLeadingEmojiNoise(seq.weapon.name)} ({seq.expectedAttackDice}骰 {seq.expectedHit}+ 伤
               {seq.weapon.dmgNormal}/{seq.weapon.dmgCrit})
             </span>
           </div>
@@ -863,6 +1000,43 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
           </div>
         )}
       </div>
+
+      {/* 1b. Zero-Icon Clickable Weapon Rules Row + Inline Rule Focus Card */}
+      {weaponRuleEntries.length > 0 && (
+        <div className="duel-weapon-rules-row" aria-label="武器规则词条">
+          <span className="duel-weapon-rules-group">
+            {weaponRuleEntries.map((entry, idx) => (
+              <React.Fragment key={`${seq.weapon.id}-rule-${entry.id}-${idx}`}>
+                {idx > 0 && <span className="ktcn-rule-sep">，</span>}
+                <button
+                  type="button"
+                  className={`kt-term-link${
+                    activeRuleEntry?.id === entry.id ? ' is-active' : ''
+                  }`}
+                  data-glossary-id={entry.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleRule(entry);
+                  }}
+                >
+                  {entry.titleZh}
+                </button>
+              </React.Fragment>
+            ))}
+          </span>
+        </div>
+      )}
+
+      {activeRuleEntry && (
+        <KtRuleFocusCard
+          entry={activeRuleEntry}
+          canGoBack={ruleStack.length > 1}
+          onBack={handleRuleBack}
+          onClose={handleRuleClose}
+          onSelectTerm={handleSelectNestedRule}
+          className="duel-rule-focus-card"
+        />
+      )}
 
       {/* 2. Side-by-Side Live Dice Clash Arena (72px) */}
       <div className="duel-dice-arena dice-tray-row">
@@ -1154,6 +1328,11 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
   const mdefRollKey = `mdef_${duel.defenderRawRolls.length}_${duel.defenderId}_${duel.attackerId}_${duel.defenderWeapon.id}`;
   const [atkDoneKey, setAtkDoneKey] = useState<string | null>(null);
   const [defDoneKey, setDefDoneKey] = useState<string | null>(null);
+  const ruleScopeKey = `${duel.attackerId}_${duel.defenderId}_${duel.attackerWeapon.id}_${duel.defenderWeapon.id}`;
+  const [scopedRules, setScopedRules] = useState<{
+    key: string;
+    stack: KtGlossaryEntry[];
+  }>({ key: ruleScopeKey, stack: [] });
 
   useEffect(() => {
     if (duel.attackerRawRolls.length > 0 && duel.stage === 'roll_defender') {
@@ -1161,6 +1340,40 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [duel.attackerId, duel.defenderId, duel.attackerWeapon.id]);
+
+  const ruleStack = scopedRules.key === ruleScopeKey ? scopedRules.stack : [];
+  const atkWeaponRuleEntries = buildWeaponRuleEntries(duel.attackerWeapon);
+  const defWeaponRuleEntries = buildWeaponRuleEntries(duel.defenderWeapon);
+  const activeRuleEntry =
+    ruleStack.length > 0 ? ruleStack[ruleStack.length - 1] : null;
+  const handleToggleRule = (entry: KtGlossaryEntry) => {
+    setScopedRules((prev) => {
+      const current = prev.key === ruleScopeKey ? prev.stack : [];
+      const top = current.length > 0 ? current[current.length - 1] : null;
+      if (top && top.id === entry.id) return { key: ruleScopeKey, stack: [] };
+      return { key: ruleScopeKey, stack: [entry] };
+    });
+  };
+  const handleSelectNestedRule = (entry: KtGlossaryEntry) => {
+    setScopedRules((prev) => {
+      const current = prev.key === ruleScopeKey ? prev.stack : [];
+      const top = current.length > 0 ? current[current.length - 1] : null;
+      if (top && top.id === entry.id) return { key: ruleScopeKey, stack: [] };
+      return { key: ruleScopeKey, stack: [...current, entry] };
+    });
+  };
+  const handleRuleBack = () => {
+    setScopedRules((prev) => {
+      const current = prev.key === ruleScopeKey ? prev.stack : [];
+      return {
+        key: ruleScopeKey,
+        stack: current.length > 1 ? current.slice(0, -1) : [],
+      };
+    });
+  };
+  const handleRuleClose = () => {
+    setScopedRules({ key: ruleScopeKey, stack: [] });
+  };
 
   const attacker = state.operatives.find((o) => o.uid === duel.attackerId);
   const defender = state.operatives.find((o) => o.uid === duel.defenderId);
@@ -1487,7 +1700,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               {attacker.template.shortName}
             </span>
             <span className="duel-fighter-sub">
-              HP {duel.attackerHp}/{attacker.maxHp} · {duel.attackerWeapon.name} ({duel.atkExpectedDice}骰 {duel.atkExpectedHit}+)
+              HP {duel.attackerHp}/{attacker.maxHp} · {stripLeadingEmojiNoise(duel.attackerWeapon.name)} ({duel.atkExpectedDice}骰 {duel.atkExpectedHit}+)
             </span>
             <div className="duel-hp-track left">
               <div
@@ -1518,7 +1731,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               {defender.template.shortName}
             </span>
             <span className="duel-fighter-sub">
-              HP {duel.defenderHp}/{defender.maxHp} · {duel.defenderWeapon.name} ({duel.defExpectedDice}骰 {duel.defExpectedHit}+)
+              HP {duel.defenderHp}/{defender.maxHp} · {stripLeadingEmojiNoise(duel.defenderWeapon.name)} ({duel.defExpectedDice}骰 {duel.defExpectedHit}+)
             </span>
             <div className="duel-hp-track">
               <div
@@ -1564,6 +1777,69 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
           </div>
         )}
       </div>
+
+      {/* 1b. Zero-Icon Clickable Melee Weapon Rules Row + Inline Rule Focus Card */}
+      {(atkWeaponRuleEntries.length > 0 || defWeaponRuleEntries.length > 0) && (
+        <div className="duel-weapon-rules-row" aria-label="近战武器规则词条">
+          {atkWeaponRuleEntries.length > 0 && (
+            <span className="duel-weapon-rules-group">
+              <span className="duel-weapon-rules-label">攻</span>
+              {atkWeaponRuleEntries.map((entry, idx) => (
+                <React.Fragment key={`atk-${duel.attackerWeapon.id}-${entry.id}-${idx}`}>
+                  {idx > 0 && <span className="ktcn-rule-sep">，</span>}
+                  <button
+                    type="button"
+                    className={`kt-term-link${
+                      activeRuleEntry?.id === entry.id ? ' is-active' : ''
+                    }`}
+                    data-glossary-id={entry.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleRule(entry);
+                    }}
+                  >
+                    {entry.titleZh}
+                  </button>
+                </React.Fragment>
+              ))}
+            </span>
+          )}
+          {defWeaponRuleEntries.length > 0 && (
+            <span className="duel-weapon-rules-group">
+              <span className="duel-weapon-rules-label">守</span>
+              {defWeaponRuleEntries.map((entry, idx) => (
+                <React.Fragment key={`def-${duel.defenderWeapon.id}-${entry.id}-${idx}`}>
+                  {idx > 0 && <span className="ktcn-rule-sep">，</span>}
+                  <button
+                    type="button"
+                    className={`kt-term-link${
+                      activeRuleEntry?.id === entry.id ? ' is-active' : ''
+                    }`}
+                    data-glossary-id={entry.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleRule(entry);
+                    }}
+                  >
+                    {entry.titleZh}
+                  </button>
+                </React.Fragment>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+
+      {activeRuleEntry && (
+        <KtRuleFocusCard
+          entry={activeRuleEntry}
+          canGoBack={ruleStack.length > 1}
+          onBack={handleRuleBack}
+          onClose={handleRuleClose}
+          onSelectTerm={handleSelectNestedRule}
+          className="duel-rule-focus-card"
+        />
+      )}
 
       {/* 2. Side-by-Side Live Dice Clash Arena (72px) */}
       <div className="duel-dice-arena dice-tray-row">

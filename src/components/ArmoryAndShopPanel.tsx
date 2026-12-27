@@ -6,6 +6,7 @@ import type {
   RosterDefinition,
   RosterVariantId,
   SquadCustomConfig,
+  WeaponProfile,
 } from '../types/game';
 import { ALL_ROSTERS, FACTION_GROUPS } from '../data/factions';
 import {
@@ -45,8 +46,34 @@ import {
   getFactionEmblemDataUrl,
   getOperativeDataUrl,
 } from '../renderer/pixelSprites';
+import {
+  type KtGlossaryEntry,
+  getRangeRuleGlossaryEntry,
+  getWeaponRuleGlossaryEntry,
+  stripLeadingEmojiNoise,
+} from '../data/ktGlossary';
+import { KtRuleFocusCard, KtTermText } from './KtDatacardSystem';
+import './kt-datacard.css';
 import { PixelD6Cube } from './PixelDiceRoller';
 import { sfx } from '../engine/sfx';
+
+function buildWeaponRuleEntries(weapon: WeaponProfile): KtGlossaryEntry[] {
+  const entries: KtGlossaryEntry[] = [];
+  if (
+    weapon.type === 'ranged' &&
+    typeof weapon.range === 'number' &&
+    weapon.range > 0
+  ) {
+    entries.push(getRangeRuleGlossaryEntry(weapon.range));
+  }
+  for (const ruleKey of weapon.rules) {
+    const entry = getWeaponRuleGlossaryEntry(ruleKey);
+    if (entry) {
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
 
 export type ArmorySubTab = 'recruit' | 'cosmetics' | 'loadouts';
 
@@ -151,6 +178,18 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
   // Sub-tab 1: Expanded Datacards & Ploys preview drawer (works for locked teams!)
   const [previewPloysRosterId, setPreviewPloysRosterId] =
     useState<RosterVariantId | null>(null);
+  const [armoryRuleStack, setArmoryRuleStack] = useState<KtGlossaryEntry[]>([]);
+  const activeArmoryRule =
+    armoryRuleStack.length > 0
+      ? armoryRuleStack[armoryRuleStack.length - 1]
+      : null;
+  const handleSelectArmoryTerm = (entry: KtGlossaryEntry) => {
+    setArmoryRuleStack((prev) => {
+      const top = prev.length > 0 ? prev[prev.length - 1] : null;
+      if (top && top.id === entry.id) return [];
+      return [...prev, entry];
+    });
+  };
 
   // Sub-tab 2: Cosmetics Shop category & live preview state
   const [cosmeticCat, setCosmeticCat] = useState<CosmeticCategory>('team_skin');
@@ -358,6 +397,7 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
             className={`hub-subtab-btn ${subTab === 'recruit' ? 'active' : ''}`}
             onClick={() => {
               sfx.playClick();
+              setArmoryRuleStack([]);
               setSubTab('recruit');
             }}
           >
@@ -371,6 +411,7 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
             className={`hub-subtab-btn ${subTab === 'cosmetics' ? 'active' : ''}`}
             onClick={() => {
               sfx.playClick();
+              setArmoryRuleStack([]);
               setSubTab('cosmetics');
             }}
           >
@@ -384,6 +425,7 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
             className={`hub-subtab-btn ${subTab === 'loadouts' ? 'active' : ''}`}
             onClick={() => {
               sfx.playClick();
+              setArmoryRuleStack([]);
               setSubTab('loadouts');
             }}
           >
@@ -501,10 +543,11 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                     className="hub-btn-slate"
                     onClick={() => {
                       sfx.playClick();
+                      setArmoryRuleStack([]);
                       setPreviewPloysRosterId(isPloysOpen ? null : meta.rosterId);
                     }}
                   >
-                    📋 {isPloysOpen ? '收起数据卡与团策' : '查看完整数据卡与团策'}
+                    {isPloysOpen ? '收起数据卡与团策' : '查看完整数据卡与团策'}
                   </button>
 
                   {unlocked ? (
@@ -547,7 +590,7 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                   <div className="hub-roster-preview-drawer">
                     <div className="hub-rpd-head">
                       <strong>
-                        🏳️ {roster.factionRuleTitle}（先看图鉴再解锁）
+                        {stripLeadingEmojiNoise(roster.factionRuleTitle)}（先看图鉴再解锁）
                       </strong>
                       <button
                         type="button"
@@ -557,18 +600,40 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                           onOpenRosterInLibrary(roster.id);
                         }}
                       >
-                        📖 在战术馆打开 ▸
+                        查看完整数据卡与计谋 ▸
                       </button>
                     </div>
-                    <p className="hub-rpd-rule">{roster.factionRuleDesc}</p>
+                    <p className="hub-rpd-rule">
+                      <KtTermText
+                        text={stripLeadingEmojiNoise(roster.factionRuleDesc)}
+                        onSelectTerm={handleSelectArmoryTerm}
+                        activeEntryId={activeArmoryRule?.id ?? null}
+                      />
+                    </p>
+
+                    {activeArmoryRule && (
+                      <KtRuleFocusCard
+                        entry={activeArmoryRule}
+                        canGoBack={armoryRuleStack.length > 1}
+                        onBack={() =>
+                          setArmoryRuleStack((prev) =>
+                            prev.length > 1 ? prev.slice(0, -1) : []
+                          )
+                        }
+                        onClose={() => setArmoryRuleStack([])}
+                        onSelectTerm={handleSelectArmoryTerm}
+                      />
+                    )}
 
                     {roster.subOptions && roster.subOptions.length > 0 && (
                       <div className="hub-rpd-subopts">
-                        <strong>⚙️ {roster.subOptionsTitle || '阵营教条'}：</strong>
+                        <strong>
+                          {stripLeadingEmojiNoise(roster.subOptionsTitle || '阵营教条')}：
+                        </strong>
                         <div className="hub-rpd-tags">
                           {roster.subOptions.map((opt) => (
                             <span key={opt.id} className="hub-rpd-tag" title={opt.description}>
-                              {opt.name}
+                              {stripLeadingEmojiNoise(opt.name)}
                             </span>
                           ))}
                         </div>
@@ -579,18 +644,24 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                       {roster.ploys.map((p) => (
                         <div key={p.id} className={`hub-rpd-ploy ${p.type}`}>
                           <div className="hub-rpd-ploy-top">
-                            <strong>{p.name}</strong>
+                            <strong>{stripLeadingEmojiNoise(p.name)}</strong>
                             <span>
                               {p.type === 'strategy' ? '战略' : '交火'} · {p.cpCost}CP
                             </span>
                           </div>
-                          <p>{p.description}</p>
+                          <p>
+                            <KtTermText
+                              text={stripLeadingEmojiNoise(p.description)}
+                              onSelectTerm={handleSelectArmoryTerm}
+                              activeEntryId={activeArmoryRule?.id ?? null}
+                            />
+                          </p>
                         </div>
                       ))}
                     </div>
 
                     <div className="hub-rpd-ops-hint">
-                      💡 点击上方任意特工头像即可查看<strong>完整的特工武器与技能数据卡</strong>！
+                      点击上方任意特工头像即可查看<strong>完整的特工武器与技能数据卡</strong>。
                     </div>
                   </div>
                 )}
@@ -1223,6 +1294,16 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                 className="hub-btn-subtle"
                 onClick={() => {
                   sfx.playClick();
+                  onOpenRosterInLibrary(presetBaseRoster.id);
+                }}
+              >
+                查看完整数据卡与计谋 ▸
+              </button>
+              <button
+                type="button"
+                className="hub-btn-subtle"
+                onClick={() => {
+                  sfx.playClick();
                   setDraftLoadouts((prev) => ({
                     ...prev,
                     [presetBaseRoster.id]: getQuickPlayPresetForRoster(
@@ -1257,6 +1338,20 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
             </div>
           </div>
 
+          {activeArmoryRule && (
+            <KtRuleFocusCard
+              entry={activeArmoryRule}
+              canGoBack={armoryRuleStack.length > 1}
+              onBack={() =>
+                setArmoryRuleStack((prev) =>
+                  prev.length > 1 ? prev.slice(0, -1) : []
+                )
+              }
+              onClose={() => setArmoryRuleStack([])}
+              onSelectTerm={handleSelectArmoryTerm}
+            />
+          )}
+
           <div className="hub-preset-ops-grid">
             {presetBaseRoster.operatives.map((origOp, idx) => {
               const custOp = presetCustomizedRoster.operatives[idx] || origOp;
@@ -1289,9 +1384,9 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                         className="kt-chibi-img hub-preset-avatar"
                       />
                       <div>
-                        <strong>{custOp.name}</strong>
+                        <strong>{stripLeadingEmojiNoise(custOp.name)}</strong>
                         <small>
-                          HP {custOp.wounds} · 移 {custOp.move}&quot; · APL {custOp.apl}
+                          耐伤 {custOp.wounds} · 移动 {custOp.move}&quot; · 豁免 {custOp.save}+ · APL {custOp.apl}
                         </small>
                       </div>
                     </button>
@@ -1330,9 +1425,55 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                     </div>
                   </div>
 
+                  {/* Clean Zero-Icon Equipped Weapon Summary + Clickable Weapon Rules */}
+                  {custOp.weapons.length > 0 && (
+                    <div className="hub-preset-row">
+                      {custOp.weapons.map((w) => {
+                        const ruleEntries = buildWeaponRuleEntries(w);
+                        return (
+                          <div
+                            key={w.id}
+                            style={{
+                              fontSize: '11.5px',
+                              lineHeight: 1.45,
+                              color: 'var(--ktcn-ink, inherit)',
+                            }}
+                          >
+                            <strong>{stripLeadingEmojiNoise(w.name)}</strong>{' '}
+                            <span style={{ opacity: 0.78 }}>
+                              ({w.attacks}A · {w.hit}+ · {w.dmgNormal}/{w.dmgCrit})
+                            </span>
+                            {ruleEntries.length > 0 && (
+                              <span style={{ marginLeft: '6px' }}>
+                                {ruleEntries.map((entry, rIdx) => (
+                                  <React.Fragment key={`${w.id}-r-${entry.id}-${rIdx}`}>
+                                    {rIdx > 0 && <span className="ktcn-rule-sep">，</span>}
+                                    <button
+                                      type="button"
+                                      className={`kt-term-link${
+                                        activeArmoryRule?.id === entry.id ? ' is-active' : ''
+                                      }`}
+                                      data-glossary-id={entry.id}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleSelectArmoryTerm(entry);
+                                      }}
+                                    >
+                                      {entry.titleZh}
+                                    </button>
+                                  </React.Fragment>
+                                ))}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {weaponOptions.length > 1 && (
                     <div className="hub-preset-row">
-                      <small>⚔️ 武备：</small>
+                      <small>武备切换：</small>
                       <div className="hub-preset-pills">
                         {weaponOptions.map((wOpt) => (
                           <button
@@ -1358,7 +1499,7 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                               }));
                             }}
                           >
-                            {wOpt.label}
+                            {stripLeadingEmojiNoise(wOpt.label)}
                           </button>
                         ))}
                       </div>
@@ -1367,7 +1508,7 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
 
                   {availableGear.length > 0 && (
                     <div className="hub-preset-row">
-                      <small>🎒 专属装备：</small>
+                      <small>专属装备：</small>
                       <div className="hub-preset-pills">
                         {availableGear.map((gItem) => {
                           const isOn = equippedIds.includes(gItem.id);
@@ -1397,11 +1538,11 @@ export const ArmoryAndShopPanel: React.FC<ArmoryAndShopPanelProps> = ({
                               title={
                                 cantAfford
                                   ? `超出 ${MAX_PERSONAL_EP} EP 预算或单兵上限 (2件)`
-                                  : gItem.detailDesc
+                                  : stripLeadingEmojiNoise(gItem.detailDesc)
                               }
                             >
-                              {isOn ? '✅ ' : ''}
-                              {gItem.icon} {gItem.name} ({gItem.epCost}EP)
+                              {isOn ? '已配 · ' : ''}
+                              {stripLeadingEmojiNoise(gItem.name)} ({gItem.epCost}EP)
                             </button>
                           );
                         })}

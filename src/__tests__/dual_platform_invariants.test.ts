@@ -101,6 +101,15 @@ interface LinterModule {
     appSrc: string,
     duelDockSrc: string
   ) => Violation[];
+  checkInv24CompactDatacardAndZeroIconKeywords: (
+    typesSrc: string,
+    ktGlossarySrc: string,
+    ktDatacardSrc: string,
+    operativeDetailSrc: string,
+    tacticalLibrarySrc: string,
+    wargearGuideSrc: string,
+    duelDockSrc: string
+  ) => Violation[];
   checkWx01NoRawStorage: (files: Record<string, string>) => Violation[];
   checkWx02NoRawAudioContext: (files: Record<string, string>) => Violation[];
   checkWx03NoRawApiFetch: (files: Record<string, string>) => Violation[];
@@ -151,14 +160,14 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 39-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 39 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 40-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 40 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(39);
+    expect(report.totalRules).toBe(40);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(39);
+    expect(report.passedCount).toBe(40);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
@@ -173,6 +182,7 @@ describe('Shift-Left 39-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('INV-21');
     expect(ruleIds).toContain('INV-22');
     expect(ruleIds).toContain('INV-23');
+    expect(ruleIds).toContain('INV-24');
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
@@ -181,7 +191,7 @@ describe('Shift-Left 39-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('WX-16');
   });
 
-  it('catches synthetic INV-01..23 regressions ("watch-it-fail")', async () => {
+  it('catches synthetic INV-01..24 regressions ("watch-it-fail")', async () => {
     const linter = await loadLinter();
 
     // INV-01: stance terminology
@@ -522,6 +532,61 @@ describe('Shift-Left 39-Rule Invariant Linter — Live Repo & Negative "Watch-It
       ].join('\n')
     );
     expect(goodInv23Violations).toEqual([]);
+
+    // INV-24: Compact killteam.cn datacards, 100% WeaponRuleKey zero-emoji glossary & cross-modal adoption
+    const badInv24Violations = linter.checkInv24CompactDatacardAndZeroIconKeywords(
+      `export type WeaponRuleKey = 'piercing_1' | 'brutal';`,
+      [
+        `export const KT_GLOSSARY_ENTRIES = {`,
+        `  piercing_1: { id: 'piercing_1', titleZh: '🔥 穿甲 1', summaryZh: '降防' },`,
+        `};`,
+      ].join('\n'),
+      `export const KtOperativeCard = () => <table><thead><tr><th>武器</th></tr></thead></table>;`,
+      `import { WingedSkullCrest } from './Ui';\nconst x = WEAPON_RULE_META[k]; return <span>{meta.desc}</span>;`,
+      `export const TacticalLibraryModal = () => <div />;`,
+      `import { WingedSkullCrest } from './Ui';\nexport const WargearGuideModal = () => <div />;`,
+      `export const OnBoardShootingDock = () => <div />;`
+    );
+    expect(badInv24Violations.length).toBe(17);
+    expect(badInv24Violations.some((v) => v.detail.includes('brutal'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('zero decorative emoji'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('.ktcn-stat-strip'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('missing required stat labels'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('4-column weapon table'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('.kt-term-link'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('KtRuleFocusCard'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('WingedSkullCrest'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('WEAPON_RULE_META'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('全收'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.detail.includes('我方小队'))).toBe(true);
+    expect(badInv24Violations.some((v) => v.file === 'src/game/scenes/OnBoardDuelDock.tsx')).toBe(true);
+
+    const goodInv24Violations = linter.checkInv24CompactDatacardAndZeroIconKeywords(
+      `export type WeaponRuleKey = 'piercing_1' | 'brutal';`,
+      [
+        `export const KT_GLOSSARY_ENTRIES = {`,
+        `  piercing_1: { id: 'piercing_1', titleZh: '穿甲 1', summaryZh: '防御方少投 1 颗防御骰。' },`,
+        `  brutal: { id: 'brutal', titleZh: '残暴', summaryZh: '仅能用暴击成功格挡。' },`,
+        `};`,
+        `// Helper outside KT_GLOSSARY_ENTRIES mentioning emoji stripping stays allowed`,
+        `export function stripLeadingEmojiNoise(t: string) { return t.replace(/^🔥+/, ''); }`,
+      ].join('\n'),
+      [
+        `export const KtRuleFocusCard = () => <section />;`,
+        `export const KtOperativeCard = () => (`,
+        `  <div>`,
+        `    <dl className="ktcn-stat-strip"><dt>APL</dt><dt>移动</dt><dt>豁免</dt><dt>耐伤</dt><dt>底座</dt></dl>`,
+        `    <table><thead><tr><th>武器</th><th>攻击</th><th>命中</th><th>伤害</th></tr></thead></table>`,
+        `    <button className="kt-term-link">穿甲 1</button>`,
+        `  </div>`,
+        `);`,
+      ].join('\n'),
+      `export const OperativeDetailModal = () => <KtOperativeCard />;`,
+      `export const TacticalLibraryModal = () => <div><button>全收</button><button>全展</button><KtOperativeCard /></div>;`,
+      `export const WargearGuideModal = () => <div><button>我方小队</button><button>对方小队</button><KtOperativeCard /></div>;`,
+      `export const OnBoardShootingDock = () => <div><button className="kt-term-link">穿甲 1</button><KtRuleFocusCard /></div>;`
+    );
+    expect(goodInv24Violations).toEqual([]);
   });
 
   it('catches synthetic WX-01..14 dual-platform regressions ("watch-it-fail")', async () => {

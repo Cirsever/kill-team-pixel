@@ -2,8 +2,8 @@
 /**
  * Kill Team: Chibi Ops — Shift-Left Engineering & Dual-Platform Invariant Linter.
  *
- * Pure Node.js (zero external npm deps). Enforces 39 hard gates:
- *   - INV-01..23: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast, pure TS engine layers, standalone client architecture, mobile viewport/tactical snap/anti-clipping & cross-file parity
+ * Pure Node.js (zero external npm deps). Enforces 40 hard gates:
+ *   - INV-01..24: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast, pure TS engine layers, standalone client architecture, mobile viewport/tactical snap/anti-clipping, compact killteam.cn datacards/zero-icon glossary & cross-file parity
  *   - WX-01..16 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host & Standalone Zero-404 portability & safety
  *
  * Exports every rule checker so Vitest can prove negative ("watch-it-fail") detection.
@@ -2736,7 +2736,221 @@ export function checkInv23MobileViewportAndAntiClipping(
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 39 RULES) ====================
+/** INV-24: Compact killteam.cn-inspired Datacard System, 100% WeaponRuleKey Glossary (Zero Emoji), & Cross-Modal Adoption */
+export function checkInv24CompactDatacardAndZeroIconKeywords(
+  typesSrc,
+  ktGlossarySrc,
+  ktDatacardSrc,
+  operativeDetailSrc,
+  tacticalLibrarySrc,
+  wargearGuideSrc,
+  duelDockSrc
+) {
+  const violations = [];
+  const typesClean = stripJsCommentsPreservingLines(typesSrc ?? '');
+  const glossaryClean = stripJsCommentsPreservingLines(ktGlossarySrc ?? '');
+  const datacardClean = stripJsCommentsPreservingLines(ktDatacardSrc ?? '');
+  const opDetailClean = stripJsCommentsPreservingLines(operativeDetailSrc ?? '');
+  const libraryClean = stripJsCommentsPreservingLines(tacticalLibrarySrc ?? '');
+  const wargearClean = stripJsCommentsPreservingLines(wargearGuideSrc ?? '');
+  const duelClean = stripJsCommentsPreservingLines(duelDockSrc ?? '');
+
+  // Sub-check A: src/data/ktGlossary.ts — 100% WeaponRuleKey coverage + zero decorative emoji inside KT_GLOSSARY_ENTRIES
+  const weaponTypeMatch = /export\s+type\s+WeaponRuleKey\s*=([\s\S]*?);/.exec(typesClean);
+  if (!weaponTypeMatch) {
+    violations.push({
+      file: 'src/types/game.ts',
+      line: 1,
+      detail: 'Could not locate export type WeaponRuleKey union in src/types/game.ts (INV-24)',
+    });
+  } else {
+    const ruleKeys = [];
+    const litRe = /['"]([a-zA-Z0-9_]+)['"]/g;
+    let lm;
+    while ((lm = litRe.exec(weaponTypeMatch[1])) !== null) {
+      ruleKeys.push(lm[1]);
+    }
+    if (ruleKeys.length === 0) {
+      violations.push({
+        file: 'src/types/game.ts',
+        line: getLineNumberFromIndex(typesClean, weaponTypeMatch.index),
+        detail: 'WeaponRuleKey union parsed 0 entries (INV-24)',
+      });
+    } else {
+      const entriesDeclIdx = glossaryClean.search(
+        /export\s+const\s+KT_GLOSSARY_ENTRIES\b/
+      );
+      const entriesBlock =
+        entriesDeclIdx !== -1
+          ? extractAfterEqualsBraceBlock(glossaryClean, entriesDeclIdx)
+          : null;
+      if (!entriesBlock) {
+        violations.push({
+          file: 'src/data/ktGlossary.ts',
+          line: 1,
+          detail:
+            'Could not locate export const KT_GLOSSARY_ENTRIES = { ... } block in src/data/ktGlossary.ts (INV-24)',
+        });
+      } else {
+        const entriesBlockStart = glossaryClean.indexOf(entriesBlock, entriesDeclIdx);
+        const missingKeys = ruleKeys.filter(
+          (k) => !new RegExp(`(?:^|[\\s{,])['"]?${k}['"]?\\s*:\\s*\\{`).test(entriesBlock)
+        );
+        if (missingKeys.length > 0) {
+          violations.push({
+            file: 'src/data/ktGlossary.ts',
+            line: getLineNumberFromIndex(glossaryClean, entriesBlockStart),
+            detail: `KT_GLOSSARY_ENTRIES is missing WeaponRuleKey entries: ${missingKeys.join(', ')} (INV-24)`,
+          });
+        }
+
+        const emojiRe = /\p{Extended_Pictographic}/gu;
+        const em = emojiRe.exec(entriesBlock);
+        if (em) {
+          violations.push({
+            file: 'src/data/ktGlossary.ts',
+            line: getLineNumberFromIndex(glossaryClean, entriesBlockStart + em.index),
+            detail: `KT_GLOSSARY_ENTRIES must contain zero decorative emoji pictographs (found "${em[0]}", INV-24)`,
+          });
+        }
+      }
+    }
+  }
+
+  // Sub-check B: src/components/KtDatacardSystem.tsx — .ktcn-stat-strip (5 stats), 4-col weapon headers, .kt-term-link, KtRuleFocusCard
+  if (!/\bktcn-stat-strip\b/.test(datacardClean)) {
+    violations.push({
+      file: 'src/components/KtDatacardSystem.tsx',
+      line: 1,
+      detail: 'KtDatacardSystem.tsx must render .ktcn-stat-strip compact stat bar (INV-24)',
+    });
+  }
+  const requiredStatLabels = ['APL', '移动', '豁免', '耐伤', '底座'];
+  const missingStatLabels = requiredStatLabels.filter(
+    (label) => !new RegExp(`>\\s*${label}\\s*<`).test(datacardClean)
+  );
+  if (missingStatLabels.length > 0) {
+    violations.push({
+      file: 'src/components/KtDatacardSystem.tsx',
+      line: 1,
+      detail: `KtDatacardSystem.tsx .ktcn-stat-strip is missing required stat labels: ${missingStatLabels.join(', ')} (INV-24)`,
+    });
+  }
+
+  const requiredWeaponHeaders = ['武器', '攻击', '命中', '伤害'];
+  const missingWeaponHeaders = requiredWeaponHeaders.filter(
+    (hdr) => !new RegExp(`<th\\b[^>]*>\\s*${hdr}\\s*</th>`).test(datacardClean)
+  );
+  if (missingWeaponHeaders.length > 0) {
+    violations.push({
+      file: 'src/components/KtDatacardSystem.tsx',
+      line: 1,
+      detail: `KtDatacardSystem.tsx 4-column weapon table is missing headers: ${missingWeaponHeaders.join(', ')} (INV-24)`,
+    });
+  }
+
+  if (!/\bkt-term-link\b/.test(datacardClean)) {
+    violations.push({
+      file: 'src/components/KtDatacardSystem.tsx',
+      line: 1,
+      detail: 'KtDatacardSystem.tsx must render clickable .kt-term-link glossary term buttons (INV-24)',
+    });
+  }
+  if (!/export\s+(?:const|function)\s+KtRuleFocusCard\b/.test(datacardClean)) {
+    violations.push({
+      file: 'src/components/KtDatacardSystem.tsx',
+      line: 1,
+      detail: 'KtDatacardSystem.tsx must export KtRuleFocusCard for in-place rule focus cards (INV-24)',
+    });
+  }
+
+  // Sub-check C: Cross-Modal Adoption & Zero Crest/Emoji-Wall Regression
+  // C1. OperativeDetailModal.tsx
+  if (!/<KtOperativeCard\b/.test(opDetailClean)) {
+    violations.push({
+      file: 'src/components/OperativeDetailModal.tsx',
+      line: 1,
+      detail: 'OperativeDetailModal.tsx must mount <KtOperativeCard /> (INV-24)',
+    });
+  }
+  const opCrestMatch = /\b(?:WingedSkullCrest|PurityWaxSeal)\b/.exec(opDetailClean);
+  if (opCrestMatch) {
+    violations.push({
+      file: 'src/components/OperativeDetailModal.tsx',
+      line: getLineNumberFromIndex(opDetailClean, opCrestMatch.index),
+      detail: `OperativeDetailModal.tsx must NOT import or render decorative ${opCrestMatch[0]} (INV-24)`,
+    });
+  }
+  const opRawRuleWallMatch =
+    /\bWEAPON_RULE_META\b/.exec(opDetailClean) || /\{\s*meta\.desc\s*\}/.exec(opDetailClean);
+  if (opRawRuleWallMatch) {
+    violations.push({
+      file: 'src/components/OperativeDetailModal.tsx',
+      line: getLineNumberFromIndex(opDetailClean, opRawRuleWallMatch.index),
+      detail: `OperativeDetailModal.tsx must NOT render raw WEAPON_RULE_META / inline {meta.desc} walls (found "${opRawRuleWallMatch[0]}", INV-24)`,
+    });
+  }
+
+  // C2. TacticalLibraryModal.tsx
+  if (!/<KtOperativeCard\b/.test(libraryClean)) {
+    violations.push({
+      file: 'src/components/TacticalLibraryModal.tsx',
+      line: 1,
+      detail: 'TacticalLibraryModal.tsx must mount <KtOperativeCard /> for faction operative datacards (INV-24)',
+    });
+  }
+  if (!/全收/.test(libraryClean) || !/全展/.test(libraryClean)) {
+    violations.push({
+      file: 'src/components/TacticalLibraryModal.tsx',
+      line: 1,
+      detail: 'TacticalLibraryModal.tsx must include 全收 and 全展 accordion controls (INV-24)',
+    });
+  }
+
+  // C3. WargearGuideModal.tsx
+  if (!/<KtOperativeCard\b/.test(wargearClean)) {
+    violations.push({
+      file: 'src/components/WargearGuideModal.tsx',
+      line: 1,
+      detail: 'WargearGuideModal.tsx must mount <KtOperativeCard /> for live squad inspection (INV-24)',
+    });
+  }
+  if (!/我方小队/.test(wargearClean) || !/对方小队/.test(wargearClean)) {
+    violations.push({
+      file: 'src/components/WargearGuideModal.tsx',
+      line: 1,
+      detail: 'WargearGuideModal.tsx must provide 我方小队 and 对方小队 tabs (INV-24)',
+    });
+  }
+  const wgCrestMatch = /\bWingedSkullCrest\b/.exec(wargearClean);
+  if (wgCrestMatch) {
+    violations.push({
+      file: 'src/components/WargearGuideModal.tsx',
+      line: getLineNumberFromIndex(wargearClean, wgCrestMatch.index),
+      detail: 'WargearGuideModal.tsx must NOT import or render WingedSkullCrest (INV-24)',
+    });
+  }
+
+  // C4. OnBoardDuelDock.tsx
+  if (!/\bkt-term-link\b/.test(duelClean)) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail: 'OnBoardDuelDock.tsx must render clickable .kt-term-link weapon rule links (INV-24)',
+    });
+  }
+  if (!/<KtRuleFocusCard\b/.test(duelClean)) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail: 'OnBoardDuelDock.tsx must mount <KtRuleFocusCard /> for in-duel weapon rule lookups (INV-24)',
+    });
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 40 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
   const { skipWechatJsSyntaxCheck = false } = options;
@@ -2790,6 +3004,15 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
     readRelFile(repoRoot, 'src/game/scenes/CampDioramaCanvas.tsx', readCache) ?? '';
   const duelDockSrc =
     readRelFile(repoRoot, 'src/game/scenes/OnBoardDuelDock.tsx', readCache) ?? '';
+  const ktGlossarySrc = readRelFile(repoRoot, 'src/data/ktGlossary.ts', readCache) ?? '';
+  const ktDatacardSrc =
+    readRelFile(repoRoot, 'src/components/KtDatacardSystem.tsx', readCache) ?? '';
+  const operativeDetailSrc =
+    readRelFile(repoRoot, 'src/components/OperativeDetailModal.tsx', readCache) ?? '';
+  const tacticalLibrarySrc =
+    readRelFile(repoRoot, 'src/components/TacticalLibraryModal.tsx', readCache) ?? '';
+  const wargearGuideSrc =
+    readRelFile(repoRoot, 'src/components/WargearGuideModal.tsx', readCache) ?? '';
   const gameLogicSrc = readRelFile(repoRoot, 'src/engine/gameLogic.ts', readCache) ?? '';
   const geometrySrc = readRelFile(repoRoot, 'src/engine/geometry.ts', readCache) ?? '';
   const combatSrc = readRelFile(repoRoot, 'src/engine/combat.ts', readCache) ?? '';
@@ -3001,6 +3224,19 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
       ),
     },
     {
+      id: 'INV-24',
+      name: 'Compact killteam.cn datacards, 100% WeaponRuleKey zero-emoji glossary & cross-modal adoption',
+      violations: checkInv24CompactDatacardAndZeroIconKeywords(
+        typesSrc,
+        ktGlossarySrc,
+        ktDatacardSrc,
+        operativeDetailSrc,
+        tacticalLibrarySrc,
+        wargearGuideSrc,
+        duelDockSrc
+      ),
+    },
+    {
       id: 'WX-01',
       name: 'No raw localStorage/sessionStorage outside src/platform/**',
       violations: checkWx01NoRawStorage(nonPlatformMap),
@@ -3117,7 +3353,7 @@ if (isMainModule) {
       : DEFAULT_REPO_ROOT;
   const report = runAllInvariantChecks(cliRoot);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (39 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (40 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);

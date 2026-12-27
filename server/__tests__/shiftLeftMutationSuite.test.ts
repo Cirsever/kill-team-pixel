@@ -64,7 +64,7 @@ interface ReleaseVerifierModule {
   }) => ReleaseVerificationReport;
 }
 
-const ALL_39_RULE_IDS = [
+const ALL_40_RULE_IDS = [
   'INV-01',
   'INV-02',
   'INV-03',
@@ -88,6 +88,7 @@ const ALL_39_RULE_IDS = [
   'INV-21',
   'INV-22',
   'INV-23',
+  'INV-24',
   'WX-01',
   'WX-02',
   'WX-03',
@@ -106,7 +107,7 @@ const ALL_39_RULE_IDS = [
   'WX-16',
 ] as const;
 
-type RuleId = (typeof ALL_39_RULE_IDS)[number];
+type RuleId = (typeof ALL_40_RULE_IDS)[number];
 
 function copyTree(srcDir: string, destDir: string, excludeDirNames = new Set<string>()): void {
   if (!fs.existsSync(srcDir)) return;
@@ -140,7 +141,7 @@ async function loadReleaseVerifier(): Promise<ReleaseVerifierModule> {
   return (await import(url)) as ReleaseVerifierModule;
 }
 
-describe('Shift-Left 39-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
+describe('Shift-Left 40-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
   let tmpRoot = '';
   let linter: LinterModule;
 
@@ -181,13 +182,13 @@ describe('Shift-Left 39-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     }
   }
 
-  it('passes 39/39 rules with 0 violations on unmodified temp workspace baseline', () => {
+  it('passes 40/40 rules with 0 violations on unmodified temp workspace baseline', () => {
     const report = linter.runInvariantLinter({ rootDir: tmpRoot });
     expect(report.ok).toBe(true);
-    expect(report.totalRules).toBe(39);
-    expect(report.passedCount).toBe(39);
+    expect(report.totalRules).toBe(40);
+    expect(report.passedCount).toBe(40);
     expect(report.totalViolations).toBe(0);
-    expect(report.results.map((r) => r.id)).toEqual([...ALL_39_RULE_IDS]);
+    expect(report.results.map((r) => r.id)).toEqual([...ALL_40_RULE_IDS]);
   }, 15_000);
 
   interface MutationCase {
@@ -372,6 +373,15 @@ describe('Shift-Left 39-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
           .replaceAll("'ploy_nobz_krump_em'", "'ploy_removed_melee'"),
     },
     {
+      ruleId: 'INV-24',
+      relPath: 'src/data/ktGlossary.ts',
+      description: 'inject decorative emoji into KT_GLOSSARY_ENTRIES and remove brutal entry key',
+      mutate: (raw) =>
+        raw
+          .replace("titleZh: '穿甲 1'", "titleZh: '🔥 穿甲 1'")
+          .replace(/\bbrutal:\s*\{/, 'brutal_removed: {'),
+    },
+    {
       ruleId: 'WX-01',
       relPath: 'src/App.tsx',
       description: 'access raw localStorage outside src/platform/**',
@@ -476,8 +486,8 @@ describe('Shift-Left 39-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     },
   ];
 
-  it('covers every single one of the 39 rule IDs with 100% mutation kill rate', () => {
-    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_39_RULE_IDS]);
+  it('covers every single one of the 40 rule IDs with 100% mutation kill rate', () => {
+    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_40_RULE_IDS]);
 
     let killedCount = 0;
     for (const mc of mutationCases) {
@@ -500,7 +510,7 @@ describe('Shift-Left 39-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
       });
     }
 
-    expect(killedCount).toBe(39);
+    expect(killedCount).toBe(40);
   }, 30_000);
 });
 

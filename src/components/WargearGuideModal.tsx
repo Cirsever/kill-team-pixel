@@ -1,18 +1,33 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import type { GameState, TeamSide } from '../types/game';
 import {
   getEquipmentRichMeta,
-  getUniqueActionRichMeta,
   getZoneTokenRuleInfo,
 } from '../data/equipment';
-import { getOperativeDataUrl } from '../renderer/pixelSprites';
-import { WingedSkullCrest } from './ImperialCrests';
+import {
+  type KtGlossaryEntry,
+  stripLeadingEmojiNoise,
+} from '../data/ktGlossary';
+import {
+  KtOperativeCard,
+  KtRuleFocusCard,
+  KtTermText,
+} from './KtDatacardSystem';
 
 interface WargearGuideModalProps {
   state: GameState;
   focusSide?: TeamSide;
   onSelectOperative?: (uid: string) => void;
   onClose: () => void;
+}
+
+type MatchRefTab = 'my' | 'opp' | 'equipment';
+
+function stripInlineEmojis(text: string): string {
+  return text
+    .replace(/[\p{Extended_Pictographic}\uFE0E\uFE0F]/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 export const WargearGuideModal: React.FC<WargearGuideModalProps> = ({
@@ -28,260 +43,764 @@ export const WargearGuideModal: React.FC<WargearGuideModalProps> = ({
       ? 'enemy'
       : 'player');
 
+  const oppSide: TeamSide = activeSide === 'player' ? 'enemy' : 'player';
   const myTeam = activeSide === 'player' ? state.player : state.enemy;
   const oppTeam = activeSide === 'player' ? state.enemy : state.player;
-  const myOps = state.operatives.filter((o) => o.side === activeSide);
+  const myOps = useMemo(
+    () => state.operatives.filter((o) => o.side === activeSide),
+    [state.operatives, activeSide]
+  );
+  const oppOps = useMemo(
+    () => state.operatives.filter((o) => o.side === oppSide),
+    [state.operatives, oppSide]
+  );
+
+  const [subTab, setSubTab] = useState<MatchRefTab>('my');
+  const [showEn, setShowEn] = useState(false);
+  const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    const selectedInMy = myOps.find((o) => o.uid === state.selectedOperativeId);
+    const defaultMy =
+      selectedInMy ?? myOps.find((o) => o.hp > 0) ?? myOps[0];
+    if (defaultMy) initial[defaultMy.uid] = true;
+    const defaultOpp = oppOps.find((o) => o.hp > 0) ?? oppOps[0];
+    if (defaultOpp) initial[defaultOpp.uid] = true;
+    return initial;
+  });
+  const [eqRuleStack, setEqRuleStack] = useState<KtGlossaryEntry[]>([]);
+
+  const activeEqRule =
+    eqRuleStack.length > 0 ? eqRuleStack[eqRuleStack.length - 1] : null;
+
+  const handleSelectEqTerm = (entry: KtGlossaryEntry) => {
+    setEqRuleStack((prev) => {
+      const top = prev.length > 0 ? prev[prev.length - 1] : null;
+      if (top && top.id === entry.id) return [];
+      return [...prev, entry];
+    });
+  };
+
+  const currentOps = subTab === 'my' ? myOps : subTab === 'opp' ? oppOps : [];
+  const currentTeam = subTab === 'opp' ? oppTeam : myTeam;
+
+  const setAllCurrentOpsExpanded = (expanded: boolean) => {
+    setExpandedMap((prev) => {
+      const next = { ...prev };
+      for (const op of currentOps) {
+        next[op.uid] = expanded;
+      }
+      return next;
+    });
+  };
+
+  const toggleOpExpanded = (uid: string) => {
+    setExpandedMap((prev) => ({ ...prev, [uid]: !prev[uid] }));
+  };
+
+  const cleanMyRosterName = stripLeadingEmojiNoise(myTeam.roster.name);
+  const cleanOppRosterName = stripLeadingEmojiNoise(oppTeam.roster.name);
 
   return (
     <div className="kt-modal-backdrop" onClick={onClose}>
       <div
         id="wargear-guide-modal"
-        className="kt-parchment-modal wargear-guide-modal"
+        className="kt-parchment-modal wargear-guide-modal ktcn-modal-shell"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="装备与特工专长说明"
+        style={{
+          background: 'var(--ktcn-surface)',
+          color: 'var(--ktcn-ink)',
+          border: '1px solid var(--ktcn-border)',
+          outline: 'none',
+          padding: '10px 12px 12px',
+          maxWidth: 620,
+        }}
       >
-        <button
-          id="close-wargear-guide-btn"
-          type="button"
-          className="kt-modal-close-x"
-          onClick={onClose}
-          title="关闭"
+        {/* Top bar */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            paddingBottom: 8,
+            marginBottom: 8,
+            borderBottom: '1px solid var(--ktcn-hairline)',
+          }}
         >
-          ✕
-        </button>
-
-        <WingedSkullCrest variant="wargear" />
-        <div className="kt-crimson-banner">
-          <span className="kt-rivet-dot" />
-          <span>装备 · 诡雷与专长说明 · WARGEAR INTEL</span>
-          <span className="kt-rivet-dot" />
-        </div>
-
-        <p className="codex-lead" style={{ marginBottom: 10 }}>
-          战锤 Kill Team 的道具分为两类：<strong>① 小队共享通用装备</strong>（如全队任意人形特工均可投掷 1 次的<strong>烟雾手雷</strong>）与<strong>② 特工专属装备特技</strong>（如仅限<strong>陷阱大师</strong>本人布设的<strong>电磁脉冲雷</strong>）。在交火阶段点击底部<strong>【⚙️ 交互】</strong>即可调用。
-        </p>
-
-        {/* 1. My Squad Universal Equipment (2 Cards) */}
-        <div className="wg-section-header">
-          🎒 我方携带通用装备（{myTeam.roster.name.split(' · ')[0]} · 共 {myTeam.equipment.length} 件）
-        </div>
-        <div className="kt-datacard-section">
-          {myTeam.equipment.map((eqId) => {
-            const meta = getEquipmentRichMeta(eqId);
-            const used = myTeam.usedEquipmentIds.includes(eqId);
-            return (
-              <div key={eqId} className="kt-ability-box wargear-detail-card">
-                <div className="kt-ability-head">
-                  <span>
-                    {meta.card.icon} <strong>{meta.card.name}</strong>{' '}
-                    <span className="kt-weapon-en">({meta.card.nameEn})</span>
-                  </span>
-                  <span
-                    className={`wg-status-pill ${
-                      !meta.isActive
-                        ? 'passive'
-                        : used
-                        ? 'used'
-                        : 'ready'
-                    }`}
-                  >
-                    {!meta.isActive
-                      ? '🟢 常驻生效'
-                      : used
-                      ? '✓ 本局已用完'
-                      : '✅ 可用 (1AP)'}
-                  </span>
-                </div>
-                <div className="wg-spec-chips">
-                  <span className="wg-spec-chip">{meta.tagLabel}</span>
-                  <span className="wg-spec-chip accent">{meta.shortSpec}</span>
-                </div>
-                <p className="kt-ability-desc">{meta.card.summary}</p>
-                <div className="wg-howto-box">
-                  <strong>🕹️ 实战释放方式：</strong>
-                  {meta.howToUse}
-                </div>
-                <div className="kt-coach-note">
-                  📖 桌面规则：{meta.card.tabletopNote}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* 2. Squad Operatives' Specialist Wargear / Traps / Skills */}
-        <div className="wg-section-header">
-          ⚡ 我方特工专属装备 · 诡雷与核心被动
-        </div>
-        <div className="kt-datacard-section">
-          {myOps.map((op) => {
-            const tpl = op.template;
-            const hasSilent = tpl.weapons.some((w) => w.rules.includes('silent'));
-            if (
-              tpl.uniqueActions.length === 0 &&
-              tpl.passives.length === 0 &&
-              !hasSilent
-            ) {
-              return null;
-            }
-            const canJumpSelect =
-              onSelectOperative &&
-              op.hp > 0 &&
-              !op.activatedThisTurn &&
-              state.phase === 'firefight' &&
-              state.activeTurnSide === activeSide;
-
-            return (
-              <div key={op.uid} className="kt-ability-box specialist-wg-card">
-                <div className="specialist-wg-top">
-                  <div className="specialist-wg-who">
-                    <img
-                      src={getOperativeDataUrl(tpl, true)}
-                      alt={tpl.shortName}
-                      className="kt-pixel-img specialist-wg-avatar"
-                    />
-                    <div>
-                      <div className="specialist-wg-name">
-                        <strong>{tpl.name}</strong>{' '}
-                        <span className="kt-weapon-en">({tpl.roleTag})</span>
-                      </div>
-                      <div className="specialist-wg-state">
-                        {op.hp <= 0
-                          ? '💀 已阵亡'
-                          : `HP ${op.hp}/${op.maxHp} · ${
-                              op.activatedThisTurn ? '本轮已行动' : '待命可激活'
-                            }`}
-                      </div>
-                    </div>
-                  </div>
-                  {canJumpSelect && (
-                    <button
-                      type="button"
-                      className="ploy-cast-btn"
-                      onClick={() => {
-                        onSelectOperative(op.uid);
-                        onClose();
-                      }}
-                    >
-                      🎯 选中该特工
-                    </button>
-                  )}
-                </div>
-
-                {tpl.uniqueActions.map((ua) => {
-                  const uaMeta = getUniqueActionRichMeta(ua);
-                  const usedBattle = op.usedOnceBattleActions.includes(ua.id);
-                  const usedTurn = op.usedOnceTurnActions.includes(ua.id);
-                  return (
-                    <div key={ua.id} className="specialist-sub-item active-ua">
-                      <div className="kt-ability-head">
-                        <span>
-                          {uaMeta.icon} <strong>专属动作：{ua.name}</strong> ({ua.apCost} AP)
-                        </span>
-                        <span
-                          className={`wg-status-pill ${
-                            usedBattle || usedTurn || op.hp <= 0 ? 'used' : 'ready'
-                          }`}
-                        >
-                          {op.hp <= 0
-                            ? '不可用'
-                            : usedBattle
-                            ? '✓ 本局已用完'
-                            : usedTurn
-                            ? '✓ 本轮已用'
-                            : `✅ ${uaMeta.limitLabel}`}
-                        </span>
-                      </div>
-                      <div className="wg-spec-chips">
-                        <span className="wg-spec-chip accent">{uaMeta.rangeLabel}</span>
-                        <span className="wg-spec-chip">底部【⚙️ 交互】释放</span>
-                      </div>
-                      <p className="kt-ability-desc">{ua.description}</p>
-                      <div className="kt-coach-note">📖 {ua.tabletopNote}</div>
-                    </div>
-                  );
-                })}
-
-                {tpl.passives.map((pas) => (
-                  <div key={pas.id} className="specialist-sub-item">
-                    <div className="kt-ability-head">
-                      <span>
-                        🛡️ <strong>专属被动：{pas.name}</strong>
-                      </span>
-                      <span className="kt-trigger-red">{pas.triggerLabel}</span>
-                    </div>
-                    <p className="kt-ability-desc">{pas.description}</p>
-                  </div>
-                ))}
-
-                {!tpl.isBeastOrDrone &&
-                  myTeam.equipment.some((e) => getEquipmentRichMeta(e).isActive) && (
-                    <div className="specialist-shared-eq-hint">
-                      🎒 该特工可调用小队共享装备：
-                      {myTeam.equipment
-                        .filter((e) => getEquipmentRichMeta(e).isActive)
-                        .map((e) => {
-                          const m = getEquipmentRichMeta(e);
-                          const isUsed = myTeam.usedEquipmentIds.includes(e);
-                          return `${m.card.icon}${m.card.name}${isUsed ? '(已用)' : '(可用)'}`;
-                        })
-                        .join('、')}
-                    </div>
-                  )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* 3. Active Battlefield Zones / Mines + Enemy Equipment Intel */}
-        <div className="wg-section-header">
-          🗺️ 当前战场机关光环 & 敌方携带装备情报
-        </div>
-        <div className="kt-datacard-section">
-          {state.zoneTokens.length > 0 &&
-            state.zoneTokens.map((z) => {
-              const zi = getZoneTokenRuleInfo(z);
-              return (
-                <div key={z.id} className="kt-ability-box">
-                  <div className="kt-ability-head">
-                    <strong>{zi.title}</strong>
-                    <span className="kt-trigger-blue">
-                      坐标({z.x.toFixed(1)}", {z.y.toFixed(1)}") · {zi.badge}
-                    </span>
-                  </div>
-                  <p className="kt-ability-desc">{zi.desc}</p>
-                </div>
-              );
-            })}
-
-          <div className="kt-ability-box">
-            <div className="kt-ability-head">
-              <strong>🔴 敌方携带通用装备（{oppTeam.roster.name.split(' · ')[0]}）</strong>
-              <span className="kt-trigger-red">公开军备情报</span>
+          <div style={{ minWidth: 0 }}>
+            <div
+              style={{
+                fontSize: 15,
+                fontWeight: 800,
+                color: 'var(--ktcn-ink)',
+                lineHeight: 1.25,
+              }}
+            >
+              战局参考 · 双方数据卡与装备
             </div>
-            {oppTeam.equipment.map((eqId) => {
-              const meta = getEquipmentRichMeta(eqId);
-              const used = oppTeam.usedEquipmentIds.includes(eqId);
-              return (
-                <div key={eqId} style={{ marginTop: 6 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 800 }}>
-                    {meta.card.icon} {meta.card.name}{' '}
-                    <span style={{ color: used ? '#7b715e' : '#a82830' }}>
-                      [{!meta.isActive ? '常驻生效' : used ? '已消耗' : '尚未使用'}]
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: '#474033', marginTop: 2 }}>
-                    {meta.shortSpec} —— {meta.card.summary}
-                  </div>
-                </div>
-              );
-            })}
+            <div
+              style={{
+                fontSize: 11.5,
+                color: 'var(--ktcn-ink-subtle)',
+                marginTop: 2,
+              }}
+            >
+              点击武器规则或规则词条可原地展开释义
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              flexShrink: 0,
+            }}
+          >
+            {subTab !== 'equipment' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setAllCurrentOpsExpanded(false)}
+                  style={{
+                    height: 26,
+                    padding: '0 7px',
+                    borderRadius: 4,
+                    border: '1px solid var(--ktcn-border)',
+                    background: 'var(--ktcn-surface-alt)',
+                    color: 'var(--ktcn-ink-muted)',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  全收
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllCurrentOpsExpanded(true)}
+                  style={{
+                    height: 26,
+                    padding: '0 7px',
+                    borderRadius: 4,
+                    border: '1px solid var(--ktcn-border)',
+                    background: 'var(--ktcn-surface-alt)',
+                    color: 'var(--ktcn-ink-muted)',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  全展
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              aria-pressed={showEn}
+              onClick={() => setShowEn((v) => !v)}
+              style={{
+                height: 26,
+                padding: '0 8px',
+                borderRadius: 4,
+                border: showEn
+                  ? '1px solid var(--ktcn-accent-border)'
+                  : '1px solid var(--ktcn-border)',
+                background: showEn
+                  ? 'var(--ktcn-accent-soft-bg)'
+                  : 'var(--ktcn-surface-alt)',
+                color: showEn
+                  ? 'var(--ktcn-accent-soft-ink)'
+                  : 'var(--ktcn-ink-muted)',
+                fontSize: 11.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+              title="切换中英对照显示"
+            >
+              {showEn ? '中' : 'EN'}
+            </button>
+
+            <button
+              id="close-wargear-guide-btn"
+              type="button"
+              onClick={onClose}
+              title="关闭"
+              aria-label="关闭战局参考"
+              style={{
+                width: 26,
+                height: 26,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: 4,
+                border: '1px solid var(--ktcn-border)',
+                background: 'var(--ktcn-surface-alt)',
+                color: 'var(--ktcn-ink)',
+                fontSize: 13,
+                fontWeight: 800,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            >
+              ✕
+            </button>
           </div>
         </div>
 
-        <button type="button" className="kt-yellow-cta" onClick={onClose}>
-          <span>✓ 明晰装备与诡雷机制 · 返回战场</span>
+        {/* Segmented bar: 我方小队 | 对方小队 | 携带装备 */}
+        <div
+          role="tablist"
+          aria-label="战局参考分页"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: 4,
+            padding: 3,
+            borderRadius: 6,
+            background: 'var(--ktcn-surface-alt)',
+            border: '1px solid var(--ktcn-hairline)',
+            marginBottom: 10,
+          }}
+        >
+          {(
+            [
+              { id: 'my' as const, label: `我方小队 (${myOps.length})` },
+              { id: 'opp' as const, label: `对方小队 (${oppOps.length})` },
+              { id: 'equipment' as const, label: '携带装备' },
+            ] as const
+          ).map((item) => {
+            const active = subTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSubTab(item.id)}
+                style={{
+                  padding: '6px 8px',
+                  borderRadius: 4,
+                  border: active
+                    ? '1px solid var(--ktcn-accent-border)'
+                    : '1px solid transparent',
+                  background: active ? 'var(--ktcn-surface)' : 'transparent',
+                  color: active ? 'var(--ktcn-accent)' : 'var(--ktcn-ink-muted)',
+                  fontSize: 12.5,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* MY / OPP SQUAD LIVE DATACARDS */}
+        {(subTab === 'my' || subTab === 'opp') && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 6,
+                padding: '6px 10px',
+                borderRadius: 6,
+                background: 'var(--ktcn-surface-alt)',
+                border: '1px solid var(--ktcn-hairline)',
+                fontSize: 12,
+                color: 'var(--ktcn-ink-muted)',
+              }}
+            >
+              <strong style={{ color: 'var(--ktcn-ink)', fontWeight: 800 }}>
+                {subTab === 'my' ? cleanMyRosterName : cleanOppRosterName}
+              </strong>
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                存活 {currentOps.filter((o) => o.hp > 0).length}/
+                {currentOps.length} · 指令点 {currentTeam.cp} CP
+              </span>
+            </div>
+
+            {currentOps.map((op) => {
+              const canJumpSelect =
+                subTab === 'my' &&
+                Boolean(onSelectOperative) &&
+                op.hp > 0 &&
+                !op.activatedThisTurn &&
+                state.phase === 'firefight' &&
+                state.activeTurnSide === activeSide;
+
+              return (
+                <KtOperativeCard
+                  key={op.uid}
+                  template={op.template}
+                  liveInstance={op}
+                  factionLabel={
+                    subTab === 'my' ? cleanMyRosterName : cleanOppRosterName
+                  }
+                  showEn={showEn}
+                  collapsible
+                  expanded={Boolean(expandedMap[op.uid])}
+                  onToggleExpand={() => toggleOpExpanded(op.uid)}
+                  headerAction={
+                    canJumpSelect ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectOperative?.(op.uid);
+                          onClose();
+                        }}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 4,
+                          border: '1px solid var(--ktcn-accent-border)',
+                          background: 'var(--ktcn-accent-soft-bg)',
+                          color: 'var(--ktcn-accent-soft-ink)',
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        选中激活
+                      </button>
+                    ) : undefined
+                  }
+                />
+              );
+            })}
+          </div>
+        )}
+
+        {/* EQUIPMENT & ACTIVE BATTLEFIELD ZONES */}
+        {subTab === 'equipment' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {activeEqRule && (
+              <KtRuleFocusCard
+                entry={activeEqRule}
+                canGoBack={eqRuleStack.length > 1}
+                onBack={() =>
+                  setEqRuleStack((prev) =>
+                    prev.length > 1 ? prev.slice(0, -1) : []
+                  )
+                }
+                onClose={() => setEqRuleStack([])}
+                onSelectTerm={handleSelectEqTerm}
+              />
+            )}
+
+            {/* My Team Equipment */}
+            <section
+              style={{
+                border: '1px solid var(--ktcn-border)',
+                borderRadius: 6,
+                overflow: 'hidden',
+                background: 'var(--ktcn-surface)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '6px 10px',
+                  background: 'var(--ktcn-surface-alt)',
+                  borderBottom: '1px solid var(--ktcn-hairline)',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  color: 'var(--ktcn-ink)',
+                }}
+              >
+                <span>我方携带装备 · {cleanMyRosterName}</span>
+                <span style={{ color: 'var(--ktcn-ink-subtle)' }}>
+                  {myTeam.equipment.length} 件
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  padding: '8px 10px',
+                }}
+              >
+                {myTeam.equipment.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--ktcn-ink-subtle)',
+                    }}
+                  >
+                    未携带通用装备
+                  </div>
+                ) : (
+                  myTeam.equipment.map((eqId) => {
+                    const meta = getEquipmentRichMeta(eqId);
+                    const used = myTeam.usedEquipmentIds.includes(eqId);
+                    const cleanName = stripLeadingEmojiNoise(meta.card.name);
+                    return (
+                      <div
+                        key={eqId}
+                        style={{
+                          paddingBottom: 8,
+                          borderBottom: '1px solid var(--ktcn-hairline)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: 6,
+                            marginBottom: 3,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'baseline',
+                              gap: 5,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <strong
+                              style={{
+                                fontSize: 13,
+                                fontWeight: 800,
+                                color: 'var(--ktcn-ink)',
+                              }}
+                            >
+                              {cleanName}
+                            </strong>
+                            {showEn && meta.card.nameEn && (
+                              <span className="ktcn-en-sub">
+                                {meta.card.nameEn}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            {meta.isActive ? (
+                              <span className="ktcn-ap-badge">1AP</span>
+                            ) : (
+                              <span className="ktcn-usage-tag is-available">
+                                常驻
+                              </span>
+                            )}
+                            {meta.isActive && (
+                              <span
+                                className={`ktcn-usage-tag ${
+                                  used ? 'is-used' : 'is-available'
+                                }`}
+                              >
+                                {used ? '已用' : '可用'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            color: 'var(--ktcn-ink-subtle)',
+                            marginBottom: 3,
+                          }}
+                        >
+                          {meta.tagLabel} · {meta.shortSpec}
+                        </div>
+
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: 12.5,
+                            lineHeight: 1.5,
+                            color: 'var(--ktcn-ink)',
+                          }}
+                        >
+                          <KtTermText
+                            text={stripInlineEmojis(meta.card.summary)}
+                            onSelectTerm={handleSelectEqTerm}
+                            activeEntryId={activeEqRule?.id ?? null}
+                          />
+                        </p>
+
+                        <p
+                          style={{
+                            margin: '4px 0 0',
+                            fontSize: 11.5,
+                            lineHeight: 1.48,
+                            color: 'var(--ktcn-ink-muted)',
+                          }}
+                        >
+                          使用方式：
+                          <KtTermText
+                            text={stripInlineEmojis(meta.howToUse)}
+                            onSelectTerm={handleSelectEqTerm}
+                            activeEntryId={activeEqRule?.id ?? null}
+                          />
+                        </p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* Opponent Team Equipment */}
+            <section
+              style={{
+                border: '1px solid var(--ktcn-border)',
+                borderRadius: 6,
+                overflow: 'hidden',
+                background: 'var(--ktcn-surface)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '6px 10px',
+                  background: 'var(--ktcn-surface-alt)',
+                  borderBottom: '1px solid var(--ktcn-hairline)',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  color: 'var(--ktcn-ink)',
+                }}
+              >
+                <span>对方携带装备 · {cleanOppRosterName}</span>
+                <span style={{ color: 'var(--ktcn-ink-subtle)' }}>
+                  {oppTeam.equipment.length} 件
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  padding: '8px 10px',
+                }}
+              >
+                {oppTeam.equipment.length === 0 ? (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--ktcn-ink-subtle)',
+                    }}
+                  >
+                    对方未携带通用装备
+                  </div>
+                ) : (
+                  oppTeam.equipment.map((eqId) => {
+                    const meta = getEquipmentRichMeta(eqId);
+                    const used = oppTeam.usedEquipmentIds.includes(eqId);
+                    const cleanName = stripLeadingEmojiNoise(meta.card.name);
+                    return (
+                      <div
+                        key={eqId}
+                        style={{
+                          paddingBottom: 8,
+                          borderBottom: '1px solid var(--ktcn-hairline)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: 6,
+                            marginBottom: 3,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'baseline',
+                              gap: 5,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <strong
+                              style={{
+                                fontSize: 13,
+                                fontWeight: 800,
+                                color: 'var(--ktcn-ink)',
+                              }}
+                            >
+                              {cleanName}
+                            </strong>
+                            {showEn && meta.card.nameEn && (
+                              <span className="ktcn-en-sub">
+                                {meta.card.nameEn}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            {meta.isActive ? (
+                              <span className="ktcn-ap-badge">1AP</span>
+                            ) : (
+                              <span className="ktcn-usage-tag is-available">
+                                常驻
+                              </span>
+                            )}
+                            {meta.isActive && (
+                              <span
+                                className={`ktcn-usage-tag ${
+                                  used ? 'is-used' : 'is-available'
+                                }`}
+                              >
+                                {used ? '已用' : '未用'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            color: 'var(--ktcn-ink-subtle)',
+                            marginBottom: 3,
+                          }}
+                        >
+                          {meta.shortSpec}
+                        </div>
+
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: 12.5,
+                            lineHeight: 1.5,
+                            color: 'var(--ktcn-ink)',
+                          }}
+                        >
+                          <KtTermText
+                            text={stripInlineEmojis(meta.card.summary)}
+                            onSelectTerm={handleSelectEqTerm}
+                            activeEntryId={activeEqRule?.id ?? null}
+                          />
+                        </p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* Active Battlefield Zone Tokens */}
+            {state.zoneTokens.length > 0 && (
+              <section
+                style={{
+                  border: '1px solid var(--ktcn-border)',
+                  borderRadius: 6,
+                  overflow: 'hidden',
+                  background: 'var(--ktcn-surface)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '6px 10px',
+                    background: 'var(--ktcn-surface-alt)',
+                    borderBottom: '1px solid var(--ktcn-hairline)',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    color: 'var(--ktcn-ink)',
+                  }}
+                >
+                  <span>当前战场区域与信标</span>
+                  <span style={{ color: 'var(--ktcn-ink-subtle)' }}>
+                    {state.zoneTokens.length} 处
+                  </span>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    padding: '8px 10px',
+                  }}
+                >
+                  {state.zoneTokens.map((z) => {
+                    const zi = getZoneTokenRuleInfo(z);
+                    return (
+                      <div
+                        key={z.id}
+                        style={{
+                          paddingBottom: 6,
+                          borderBottom: '1px solid var(--ktcn-hairline)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: 6,
+                            marginBottom: 2,
+                          }}
+                        >
+                          <strong style={{ fontSize: 13, fontWeight: 800 }}>
+                            {stripLeadingEmojiNoise(zi.title)}
+                          </strong>
+                          <span className="ktcn-usage-tag is-available">
+                            ({z.x.toFixed(1)}&quot;, {z.y.toFixed(1)}&quot;) ·{' '}
+                            {zi.badge}
+                          </span>
+                        </div>
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: 12.5,
+                            lineHeight: 1.5,
+                            color: 'var(--ktcn-ink)',
+                          }}
+                        >
+                          <KtTermText
+                            text={stripInlineEmojis(zi.desc)}
+                            onSelectTerm={handleSelectEqTerm}
+                            activeEntryId={activeEqRule?.id ?? null}
+                          />
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onClose}
+          style={{
+            marginTop: 10,
+            width: '100%',
+            padding: '8px 12px',
+            borderRadius: 6,
+            border: '1px solid var(--ktcn-border)',
+            background: 'var(--ktcn-surface-alt)',
+            color: 'var(--ktcn-ink)',
+            fontSize: 13,
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          返回战场
         </button>
       </div>
     </div>

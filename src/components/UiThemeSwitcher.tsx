@@ -48,6 +48,7 @@ function syncUiThemeQueryParam(theme: UiThemeVariant): void {
 function applyUiThemeToDocument(theme: UiThemeVariant): void {
   if (typeof document !== 'undefined' && document.documentElement) {
     document.documentElement.setAttribute('data-ui-theme', theme);
+    document.documentElement.setAttribute('data-kt-ui', theme);
   }
   platformStorage.setItem(UI_THEME_STORAGE_KEY, theme);
 }
