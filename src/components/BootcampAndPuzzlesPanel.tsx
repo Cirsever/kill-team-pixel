@@ -10,6 +10,7 @@ import {
   buildMatchCosmeticsFromProfile,
 } from '../data/commanderProgression';
 import { ENDGAME_PUZZLES } from '../data/matchmaking';
+import { stripLeadingEmojiNoise } from '../data/ktGlossary';
 import { platformStorage } from '../platform';
 import { sfx } from '../engine/sfx';
 
@@ -74,10 +75,13 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
       {/* Top Veteran Fast-Track & Progress Header */}
       <div className="hub-section-header hub-bootcamp-header">
         <div>
-          <h2>🎓 新兵训练营 &amp; 实战残局闯关</h2>
+          <span className="hub-terminal-kicker">TACTICAL TRIALS</span>
+          <h2>新兵训练营与实战残局</h2>
           <p className="hub-section-sub">
-            训练营与残局采用官方固定剧本，零队伍解锁门槛！首通 3 关训练营直领{' '}
-            <strong>+{totalBootcampGold} 🪙 + {totalBootcampXp} XP + 专属【神圣双头鹰金环底座】</strong>。
+            官方固定演练剧本，零队伍解锁门槛。首通 3 课直领{' '}
+            <strong>
+              +{totalBootcampGold} 金币 · +{totalBootcampXp} XP · 专属【神圣双头鹰金环底座】
+            </strong>
           </p>
         </div>
 
@@ -86,8 +90,8 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
             <strong>跳过引导 (老兵直通)</strong>
             <small>
               {profile.tutorialSkippedByVeteran
-                ? '已开启：普通对局不再弹出新手聚光灯（仍可随时打训练营领满奖励）'
-                : '关闭中：首次标准对战将提供非阻断式新手聚光灯提示'}
+                ? '已开启：常规对局不再弹出新手引导提示（仍可随时完成训练营领奖）'
+                : '关闭中：首次标准对战提供非阻断式新手引导提示'}
             </small>
           </div>
           <button
@@ -100,7 +104,7 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
             }`}
             onClick={handleToggleVeteranSkip}
           >
-            {profile.tutorialSkippedByVeteran ? '已开启 ✓' : '点击开启'}
+            {profile.tutorialSkippedByVeteran ? '已开启' : '未开启'}
           </button>
         </div>
       </div>
@@ -109,9 +113,9 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
       <section className="hub-card-section">
         <div className="hub-card-sec-head">
           <div>
-            <h3>🎖️ 三阶段交互式新兵训练营（每课约 90 秒）</h3>
+            <h3>三阶段交互式新兵训练营（每课约 90 秒）</h3>
             <p>
-              从自由英寸掩体潜行 → ▲ 2F 制高点破隐四步投骰 → 冲锋拼刀夺点，6 分钟掌握 KT3E 全核心规则。
+              自由英寸掩体潜行 → 2F 制高点破隐四步投骰 → 冲锋白刃夺点，快速掌握 KT3E 核心战术闭环。
             </p>
           </div>
           <span className="hub-progress-badge">
@@ -130,33 +134,37 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
               >
                 <div className="hub-sc-top">
                   <span className="hub-sc-order">
-                    {stage.badgeIcon} 第 {stage.orderIndex} 课 · {stage.estimatedTimeLabel}
+                    第 {stage.orderIndex} 课 · {stage.estimatedTimeLabel}
                   </span>
                   {cleared ? (
-                    <span className="hub-cleared-pill">✅ 已首通</span>
+                    <span className="hub-cleared-pill">已首通</span>
                   ) : (
                     <span className="hub-reward-pill">
-                      首通 +{stage.firstClearGold} 🪙 · +{stage.firstClearXp} XP
+                      +{stage.firstClearGold} 金币 · +{stage.firstClearXp} XP
                     </span>
                   )}
                 </div>
 
-                <h4>{stage.title}</h4>
+                <h4>{stripLeadingEmojiNoise(stage.title)}</h4>
                 <div className="hub-sc-en">{stage.subtitleEn}</div>
                 <div className="hub-sc-matchup">
-                  🔵 {stage.playerFactionLabel} vs 🔴 {stage.enemyFactionLabel}
+                  <span className="hub-side-dot blue" aria-hidden="true" />
+                  <span>{stripLeadingEmojiNoise(stage.playerFactionLabel)}</span>
+                  <span className="hub-vs-sep">VS</span>
+                  <span className="hub-side-dot red" aria-hidden="true" />
+                  <span>{stripLeadingEmojiNoise(stage.enemyFactionLabel)}</span>
                 </div>
                 <p className="hub-sc-summary">{stage.summary}</p>
 
                 <ul className="hub-sc-objectives">
                   {stage.objectivesSummary.map((obj, idx) => (
-                    <li key={idx}>{obj}</li>
+                    <li key={idx}>{stripLeadingEmojiNoise(obj)}</li>
                   ))}
                 </ul>
 
                 {stage.bonusCosmeticLabel && (
                   <div className="hub-bonus-cosmetic-strip">
-                    💎 毕业限定赠送：<strong>{stage.bonusCosmeticLabel}</strong>
+                    毕业限定奖励：<strong>{stripLeadingEmojiNoise(stage.bonusCosmeticLabel)}</strong>
                   </div>
                 )}
 
@@ -167,12 +175,12 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
                   onClick={() => handleLaunchBootcamp(stage.id)}
                 >
                   {cleared ? (
-                    `🔄 重温教学 (+${stage.replayXp} XP)`
+                    `重温训练 (+${stage.replayXp} XP)`
                   ) : (
                     <>
-                      <span>🎓 开始训练 · 领</span>
+                      <span>开始训练</span>
                       <span className="hub-gold-cta-chip">
-                        +{stage.firstClearGold} 🪙
+                        +{stage.firstClearGold} 金币
                       </span>
                       <span>▸</span>
                     </>
@@ -188,9 +196,10 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
       <section className="hub-card-section">
         <div className="hub-card-sec-head">
           <div>
-            <h3>🧩 实战残局闯关（象棋式一回合杀局）</h3>
+            <h3>实战残局闯关（一回合战术破局）</h3>
             <p>
-              精选 3 大绝境名局，首次破局每关奖励 <strong>+150 🪙 + 90 XP + 15 ELO</strong>，助你速通进阶诡计连招！
+              3 局高强度定式残局，首次破局每关奖励{' '}
+              <strong>+150 金币 · +90 XP · +15 ELO</strong>，锤炼连招与计谋时机。
             </p>
           </div>
           <span className="hub-progress-badge">
@@ -208,21 +217,25 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
                 className={`hub-stage-card puzzle ${cleared ? 'cleared' : ''}`}
               >
                 <div className="hub-sc-top">
-                  <span className="hub-sc-order">{pz.meta.difficultyLabel}</span>
+                  <span className="hub-sc-order">
+                    {stripLeadingEmojiNoise(pz.meta.difficultyLabel)}
+                  </span>
                   {cleared ? (
-                    <span className="hub-cleared-pill">✅ 已破局</span>
+                    <span className="hub-cleared-pill">已破局</span>
                   ) : (
                     <span className="hub-reward-pill">
-                      首破 +150 🪙 · +90 XP · +15 ELO
+                      +150 金币 · +90 XP · +15 ELO
                     </span>
                   )}
                 </div>
 
-                <h4>
-                  {pz.badgeIcon} {pz.meta.title}
-                </h4>
+                <h4>{stripLeadingEmojiNoise(pz.meta.title)}</h4>
                 <div className="hub-sc-matchup">
-                  🔵 {pz.playerFactionLabel} vs 🔴 {pz.enemyFactionLabel}
+                  <span className="hub-side-dot blue" aria-hidden="true" />
+                  <span>{stripLeadingEmojiNoise(pz.playerFactionLabel)}</span>
+                  <span className="hub-vs-sep">VS</span>
+                  <span className="hub-side-dot red" aria-hidden="true" />
+                  <span>{stripLeadingEmojiNoise(pz.enemyFactionLabel)}</span>
                 </div>
                 <p className="hub-sc-summary">{pz.meta.goalDesc}</p>
 
@@ -250,7 +263,7 @@ export const BootcampAndPuzzlesPanel: React.FC<BootcampAndPuzzlesPanelProps> = (
                     });
                   }}
                 >
-                  {cleared ? '♟️ 再次演练破局 ▸' : '♟️ 摆盘闯关 · 领 +150 🪙 ▸'}
+                  {cleared ? '再次演练破局 ▸' : '进入残局 · 领 +150 金币 ▸'}
                 </button>
               </article>
             );

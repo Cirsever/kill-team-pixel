@@ -572,7 +572,7 @@ export function evaluateBootcampProgress(
         id: 'climb_vantage_2f',
         label: '攀爬登上南侧废墟【▲ 2F 制高露台】',
         completed: anyOnVantage,
-        hint: '点击【🥾 移动】并保持目标楼层为【▲ 2F】，登上南侧双层废墟露台 (8.2", 21.2") 获得俯射破隐优势！',
+        hint: '保持目标楼层为【▲ 2F】，直接点击南侧双层废墟露台 (8.2", 21.2") 登顶获得俯射破隐优势！',
         spotlightAction: 'climb_2f',
         targetInchCoords: { x: 8.2, y: 21.2 },
       },

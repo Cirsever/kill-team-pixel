@@ -286,9 +286,13 @@ describe('W3-2 Home Hub, Armory & Cosmetics Shop, Daily Chests & Bootcamp', () =
         onAccountProfileChange: noop,
       })
     );
-    expect(setupHtml).toContain('⚡ 快速开战');
-    expect(setupHtml).toContain('每日三胜战备箱');
-    expect(setupHtml).toContain('进阶配装与战术整备');
+    expect(setupHtml).toContain('小队');
+    expect(setupHtml).toContain('对战');
+    expect(setupHtml).toContain('试炼');
+    expect(setupHtml).toContain('百科');
+    expect(setupHtml).toContain('开始对战');
+    expect(setupHtml).toContain('好友 / 自定义对局');
+    expect(setupHtml).not.toContain('每日三胜战备箱');
     expect(setupHtml).not.toContain('3 张战区地图');
     expect(setupHtml).not.toContain('3 张杀戮区');
     expect(setupHtml).not.toContain('▲ 进攻');

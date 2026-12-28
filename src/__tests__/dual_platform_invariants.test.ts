@@ -110,6 +110,15 @@ interface LinterModule {
     wargearGuideSrc: string,
     duelDockSrc: string
   ) => Violation[];
+  checkInv25TacticalTerminalAndThreeFormFactorSplit: (
+    setupScreenSrc: string,
+    tokenRendererSrc: string,
+    canvasSrc: string,
+    duelDockSrc: string,
+    splitPaneSrc: string,
+    appSrc: string,
+    indexCssSrc: string
+  ) => Violation[];
   checkWx01NoRawStorage: (files: Record<string, string>) => Violation[];
   checkWx02NoRawAudioContext: (files: Record<string, string>) => Violation[];
   checkWx03NoRawApiFetch: (files: Record<string, string>) => Violation[];
@@ -160,14 +169,14 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 40-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 40 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 41-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 41 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(40);
+    expect(report.totalRules).toBe(41);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(40);
+    expect(report.passedCount).toBe(41);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
@@ -183,6 +192,7 @@ describe('Shift-Left 40-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('INV-22');
     expect(ruleIds).toContain('INV-23');
     expect(ruleIds).toContain('INV-24');
+    expect(ruleIds).toContain('INV-25');
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
@@ -191,7 +201,7 @@ describe('Shift-Left 40-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('WX-16');
   });
 
-  it('catches synthetic INV-01..24 regressions ("watch-it-fail")', async () => {
+  it('catches synthetic INV-01..25 regressions ("watch-it-fail")', async () => {
     const linter = await loadLinter();
 
     // INV-01: stance terminology
@@ -442,20 +452,28 @@ describe('Shift-Left 40-Rule Invariant Linter — Live Repo & Negative "Watch-It
       linter.checkInv20SingleFloatingAiAndCompactCanvasBars(goodInv20App, goodInv20Css).length
     ).toBe(0);
 
-    // INV-21: Pure TypeScript game engine layers (camera2d, director, spatialInput, tacticalSnap)
+    // INV-21: Pure TypeScript game engine layers (camera2d, director, spatialInput, tacticalSnap, threatTelemetry, smartCombatDice)
     const badGameEngineFiles = {
       'src/game/camera2d.ts': `import React from 'react'; export function focusCameraOnDuel() { return window.innerWidth; }`,
       'src/game/director.ts': `import { TEAM_SKINS } from '../data/cosmetics'; export function stepDirector() { return localStorage.getItem('x'); }`,
       'src/game/spatialInput.ts': `export function computeSpatialAffordances() { return document.body; }`,
       'src/game/tacticalSnap.ts': `export function computeTacticalSnapAnchors() { return navigator.userAgent; }`,
+      'src/game/threatTelemetry.ts': `import { platformStorage } from '../platform'; export function helper() { return platformStorage; }`,
+      'src/game/smartCombatDice.ts': `export function evaluateShootingDecisionStep() { return window.location; }`,
     };
-    expect(linter.checkInv21PureGameEngineLayers(badGameEngineFiles).length).toBeGreaterThanOrEqual(10);
+    const badInv21 = linter.checkInv21PureGameEngineLayers(badGameEngineFiles);
+    expect(badInv21.length).toBeGreaterThanOrEqual(14);
+    expect(badInv21.some((v) => v.file === 'src/game/threatTelemetry.ts' && v.detail.includes('computeSpotThreatTelemetry'))).toBe(true);
+    expect(badInv21.some((v) => v.file === 'src/game/threatTelemetry.ts' && v.detail.includes('../platform'))).toBe(true);
+    expect(badInv21.some((v) => v.file === 'src/game/smartCombatDice.ts' && v.detail.includes('evaluateMeleeDecisionStep'))).toBe(true);
 
     const goodGameEngineFiles = {
-      'src/game/camera2d.ts': `// Zero window/document/react/cosmetics\nexport function focusCameraOnDuel() {}\nexport function stepCamera2D() {}`,
+      'src/game/camera2d.ts': `// Zero window/document/react/platform/cosmetics\nexport function focusCameraOnDuel() {}\nexport function stepCamera2D() {}`,
       'src/game/director.ts': `export function ingestStateTransition() {}\nexport function stepDirector() {}\nexport function skipActiveDirectorClips() {}`,
       'src/game/spatialInput.ts': `export function computeSpatialAffordances() {}\nexport function resolveSpatialBoardIntent() {}`,
       'src/game/tacticalSnap.ts': `export function computeTacticalSnapAnchors() {}\nexport function quantizeAndSnapMovePoint() {}`,
+      'src/game/threatTelemetry.ts': `export function computeSpotThreatTelemetry() {}`,
+      'src/game/smartCombatDice.ts': `export function evaluateShootingDecisionStep() {}\nexport function evaluateMeleeDecisionStep() {}`,
     };
     expect(linter.checkInv21PureGameEngineLayers(goodGameEngineFiles).length).toBe(0);
 
@@ -587,6 +605,50 @@ describe('Shift-Left 40-Rule Invariant Linter — Live Repo & Negative "Watch-It
       `export const OnBoardShootingDock = () => <div><button className="kt-term-link">穿甲 1</button><KtRuleFocusCard /></div>;`
     );
     expect(goodInv24Violations).toEqual([]);
+
+    // INV-25: v4 Dark Tactical Terminal zero-chest lobby, 1:1 token renderer + threat telemetry + smart dice & 3-form-factor split-screen
+    const badInv25Violations = linter.checkInv25TacticalTerminalAndThreeFormFactorSplit(
+      `<div id="toggle-daily-chest-btn">每日三胜战备箱</div>`,
+      `export function readSavedPieceRenderStyle() { return 'chibi'; }`,
+      `export const BattlefieldCanvas = () => <canvas />;`,
+      `export const OnBoardShootingDock = () => <div className="onboard-duel-dock" />;`,
+      `export const SplitStub = () => <div />;`,
+      `export const App = () => <><OnBoardShootingDock state={s} /><OnBoardMeleeDock state={s} /></>;`,
+      `@media (max-width: 639px) { .battle-main-grid { display: block; } }`
+    );
+    expect(badInv25Violations.length).toBe(21);
+    expect(badInv25Violations.some((v) => v.detail.includes('每日三胜战备箱'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('toggle-daily-chest-btn'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('开始对战'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('好友 / 自定义对局'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('drawLegendKillzoneTerrain'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('drawTacticalTokenOperative'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('readSavedPieceRenderStyle'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('computeSpotThreatTelemetry'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('evaluateShootingDecisionStep'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('evaluateMeleeDecisionStep'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('is-embedded'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('TacticalSplitLeftPane'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('TacticalSplitRightPane'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('<KtOperativeCard'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('embedded='))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('max-width: 1079px'))).toBe(true);
+    expect(badInv25Violations.some((v) => v.detail.includes('min-width: 1080px'))).toBe(true);
+
+    const goodInv25Violations = linter.checkInv25TacticalTerminalAndThreeFormFactorSplit(
+      `// 每日三胜战备箱 removed in v4\nexport const SetupScreen = () => <><button>开始对战</button><button>好友 / 自定义对局</button></>;`,
+      [
+        `export function drawLegendKillzoneTerrain() {}`,
+        `export function drawTacticalTokenOperative() {}`,
+        `export function readSavedPieceRenderStyle() { const saved = get(); if (saved === 'chibi') return 'chibi'; return 'token'; }`,
+      ].join('\n'),
+      `export const BattlefieldCanvas = () => { const t = computeSpotThreatTelemetry(); drawTacticalTokenOperative(); return t; };`,
+      `export const OnBoardDuelDock = () => { const a = evaluateShootingDecisionStep(); const b = evaluateMeleeDecisionStep(); return <div className="onboard-duel-dock is-embedded">{a}{b}</div>; };`,
+      `export const TacticalSplitLeftPane = () => <aside />;\nexport const TacticalSplitRightPane = () => <aside><KtOperativeCard /></aside>;`,
+      `export const App = () => <><TacticalSplitLeftPane /><TacticalSplitRightPane /><OnBoardShootingDock embedded={true} /><OnBoardMeleeDock embedded={true} /></>;`,
+      `@media (min-width: 640px) and (max-width: 1079px) { .battle-main-grid { display: grid; } }\n@media (min-width: 1080px) { .battle-main-grid { display: grid; } }`
+    );
+    expect(goodInv25Violations).toEqual([]);
   });
 
   it('catches synthetic WX-01..14 dual-platform regressions ("watch-it-fail")', async () => {

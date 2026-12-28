@@ -24,7 +24,7 @@ function resolveInitialUiTheme(): UiThemeVariant {
   const queryTheme = parseThemeFromQuery(globalThis.location?.search);
   if (queryTheme) return queryTheme;
   const stored = platformStorage.getItem(UI_THEME_STORAGE_KEY);
-  return stored === 'glass' ? 'glass' : 'arcade';
+  return stored === 'arcade' ? 'arcade' : 'glass';
 }
 
 function syncUiThemeQueryParam(theme: UiThemeVariant): void {
@@ -117,17 +117,8 @@ export const UiThemeSwitcher: React.FC<UiThemeSwitcherProps> = ({
       role="group"
       aria-label="界面视觉风格切换"
     >
-      {!compact && <span className="ui-theme-kicker">🎨 风格切换</span>}
+      {!compact && <span className="ui-theme-kicker">界面风格</span>}
       <div className="ui-theme-pill-track">
-        <button
-          id="ui-theme-arcade-btn"
-          type="button"
-          className={`ui-theme-pill-btn ${theme === 'arcade' ? 'active' : ''}`}
-          aria-pressed={theme === 'arcade'}
-          onClick={() => handleSelect('arcade')}
-        >
-          {compact ? '☀️ 方案A·明快' : '☀️ 方案A · 明快手游'}
-        </button>
         <button
           id="ui-theme-glass-btn"
           type="button"
@@ -135,7 +126,16 @@ export const UiThemeSwitcher: React.FC<UiThemeSwitcherProps> = ({
           aria-pressed={theme === 'glass'}
           onClick={() => handleSelect('glass')}
         >
-          {compact ? '🌙 方案B·极简' : '🌙 方案B · 极简悬浮'}
+          {compact ? '暗夜终端' : '暗夜战术终端'}
+        </button>
+        <button
+          id="ui-theme-arcade-btn"
+          type="button"
+          className={`ui-theme-pill-btn ${theme === 'arcade' ? 'active' : ''}`}
+          aria-pressed={theme === 'arcade'}
+          onClick={() => handleSelect('arcade')}
+        >
+          {compact ? '明快' : '明快模式'}
         </button>
       </div>
     </div>

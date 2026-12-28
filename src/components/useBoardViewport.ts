@@ -164,10 +164,10 @@ export function useBoardViewport() {
     const prev = view.current;
     show(boardView(prev.viewport, prev, Math.round((prev.zoom + step) * 100) / 100));
   };
-  const resetZoom = () => {
+  const resetZoom = useCallback(() => {
     cancelFocusAnim();
     show(boardView(view.current.viewport));
-  };
+  }, [cancelFocusAnim, show]);
 
   const point = (e: PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

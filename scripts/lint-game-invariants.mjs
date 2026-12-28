@@ -2,8 +2,8 @@
 /**
  * Kill Team: Chibi Ops — Shift-Left Engineering & Dual-Platform Invariant Linter.
  *
- * Pure Node.js (zero external npm deps). Enforces 40 hard gates:
- *   - INV-01..24: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast, pure TS engine layers, standalone client architecture, mobile viewport/tactical snap/anti-clipping, compact killteam.cn datacards/zero-icon glossary & cross-file parity
+ * Pure Node.js (zero external npm deps). Enforces 41 hard gates:
+ *   - INV-01..25: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast, 6 pure TS engine layers, standalone client architecture, mobile viewport/tactical snap/anti-clipping, compact killteam.cn datacards/zero-icon glossary, v4 dark tactical terminal lobby + 1:1 token renderer + threat telemetry + smart dice + 3-form-factor split-screen & cross-file parity
  *   - WX-01..16 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host & Standalone Zero-404 portability & safety
  *
  * Exports every rule checker so Vitest can prove negative ("watch-it-fail") detection.
@@ -2249,7 +2249,7 @@ export function checkInv20SingleFloatingAiAndCompactCanvasBars(appSrc, indexCssS
   return violations;
 }
 
-/** INV-21: Pure TypeScript Game Engine layers (camera2d, director, spatialInput, tacticalSnap) — required exports & zero DOM/React/Storage/Cosmetics */
+/** INV-21: Pure TypeScript Game Engine layers (camera2d, director, spatialInput, tacticalSnap, threatTelemetry, smartCombatDice) — required exports & zero DOM/React/Storage/Platform/Cosmetics */
 export function checkInv21PureGameEngineLayers(gameEngineFilesMap) {
   const violations = [];
   const requiredSpecs = [
@@ -2269,10 +2269,18 @@ export function checkInv21PureGameEngineLayers(gameEngineFilesMap) {
       relPath: 'src/game/tacticalSnap.ts',
       exports: ['computeTacticalSnapAnchors', 'quantizeAndSnapMovePoint'],
     },
+    {
+      relPath: 'src/game/threatTelemetry.ts',
+      exports: ['computeSpotThreatTelemetry'],
+    },
+    {
+      relPath: 'src/game/smartCombatDice.ts',
+      exports: ['evaluateShootingDecisionStep', 'evaluateMeleeDecisionStep'],
+    },
   ];
 
   const forbiddenRe =
-    /\b(?:window|document|navigator)\.|(?:\b(?:localStorage|sessionStorage|cosmetics)\b)|from\s+['"]react['"]/g;
+    /\b(?:window|document|navigator)\.|(?:\b(?:localStorage|sessionStorage|cosmetics)\b)|from\s+['"]react['"]|from\s+['"][^'"]*\/platform(?:\/[^'"]*)?['"]/g;
 
   for (const spec of requiredSpecs) {
     const raw = gameEngineFilesMap?.[spec.relPath];
@@ -2303,7 +2311,7 @@ export function checkInv21PureGameEngineLayers(gameEngineFilesMap) {
       violations.push({
         file: spec.relPath,
         line: getLineNumberFromIndex(clean, m.index),
-        detail: `Pure game engine module ${spec.relPath} must not reference "${m[0]}" (zero DOM/React/Storage/Cosmetics, INV-21)`,
+        detail: `Pure game engine module ${spec.relPath} must not reference "${m[0]}" (zero DOM/React/Storage/Platform/Cosmetics, INV-21)`,
       });
     }
   }
@@ -2950,7 +2958,282 @@ export function checkInv24CompactDatacardAndZeroIconKeywords(
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 40 RULES) ====================
+function hasJsxOpeningProp(source, tagName, propName) {
+  const tagRe = new RegExp(`<${tagName}\\b`, 'g');
+  let m;
+  while ((m = tagRe.exec(source)) !== null) {
+    let i = m.index + m[0].length;
+    let braceDepth = 0;
+    let inQuote = null;
+    while (i < source.length) {
+      const ch = source[i];
+      if (inQuote) {
+        if (ch === '\\') {
+          i += 2;
+          continue;
+        }
+        if (ch === inQuote) inQuote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') {
+        inQuote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '{') braceDepth += 1;
+      else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
+      else if (ch === '>' && braceDepth === 0) {
+        const tagSlice = source.slice(m.index, i + 1);
+        if (new RegExp(`\\b${propName}\\s*=`).test(tagSlice)) return true;
+        break;
+      }
+      i += 1;
+    }
+  }
+  return false;
+}
+
+/** INV-25: v4 Dark Tactical Terminal Lobby, Default 1:1 Token Renderer + Threat Telemetry + Smart Decision-Only Dice & 3-Form-Factor Tactical Split-Screen */
+export function checkInv25TacticalTerminalAndThreeFormFactorSplit(
+  setupScreenSrc,
+  tokenRendererSrc,
+  canvasSrc,
+  duelDockSrc,
+  splitPaneSrc,
+  appSrc,
+  indexCssSrc
+) {
+  const violations = [];
+  const setupClean = stripJsCommentsPreservingLines(setupScreenSrc ?? '');
+  const tokenClean = stripJsCommentsPreservingLines(tokenRendererSrc ?? '');
+  const canvasClean = stripJsCommentsPreservingLines(canvasSrc ?? '');
+  const duelClean = stripJsCommentsPreservingLines(duelDockSrc ?? '');
+  const splitClean = stripJsCommentsPreservingLines(splitPaneSrc ?? '');
+  const appClean = stripJsCommentsPreservingLines(appSrc ?? '');
+  const cssClean = stripCssCommentsPreservingLines(indexCssSrc ?? '');
+
+  // Sub-check A: Dark Tactical Terminal 4-Tab Zero-Chest Lobby (SetupScreen.tsx)
+  const chestCopyMatch = /每日三胜战备箱/.exec(setupClean);
+  if (chestCopyMatch) {
+    violations.push({
+      file: 'src/components/SetupScreen.tsx',
+      line: getLineNumberFromIndex(setupClean, chestCopyMatch.index),
+      detail:
+        'SetupScreen.tsx must NOT contain legacy "每日三胜战备箱" chest banner in Dark Tactical Terminal lobby (INV-25)',
+    });
+  }
+  const chestBtnMatch = /toggle-daily-chest-btn/.exec(setupClean);
+  if (chestBtnMatch) {
+    violations.push({
+      file: 'src/components/SetupScreen.tsx',
+      line: getLineNumberFromIndex(setupClean, chestBtnMatch.index),
+      detail:
+        'SetupScreen.tsx must NOT contain legacy "toggle-daily-chest-btn" button (INV-25)',
+    });
+  }
+  if (!/开始对战/.test(setupClean)) {
+    violations.push({
+      file: 'src/components/SetupScreen.tsx',
+      line: 1,
+      detail: 'SetupScreen.tsx must render primary CTA "开始对战" (INV-25)',
+    });
+  }
+  if (!/好友\s*\/\s*自定义对局/.test(setupClean)) {
+    violations.push({
+      file: 'src/components/SetupScreen.tsx',
+      line: 1,
+      detail: 'SetupScreen.tsx must render secondary CTA "好友 / 自定义对局" (INV-25)',
+    });
+  }
+
+  // Sub-check B: Default 1:1 Token Renderer + Real-Time Threat Telemetry + Smart Decision-Only Dice
+  if (!/export\s+(?:function|const)\s+drawLegendKillzoneTerrain\b/.test(tokenClean)) {
+    violations.push({
+      file: 'src/renderer/tacticalTokenRenderer.ts',
+      line: 1,
+      detail:
+        'src/renderer/tacticalTokenRenderer.ts must export drawLegendKillzoneTerrain() (INV-25)',
+    });
+  }
+  if (!/export\s+(?:function|const)\s+drawTacticalTokenOperative\b/.test(tokenClean)) {
+    violations.push({
+      file: 'src/renderer/tacticalTokenRenderer.ts',
+      line: 1,
+      detail:
+        'src/renderer/tacticalTokenRenderer.ts must export drawTacticalTokenOperative() (INV-25)',
+    });
+  }
+
+  const readStyleMatch = /export\s+(?:function|const)\s+readSavedPieceRenderStyle\b/.exec(
+    tokenClean
+  );
+  if (!readStyleMatch) {
+    violations.push({
+      file: 'src/renderer/tacticalTokenRenderer.ts',
+      line: 1,
+      detail:
+        'src/renderer/tacticalTokenRenderer.ts must export readSavedPieceRenderStyle() defaulting to "token" (INV-25)',
+    });
+  } else {
+    const readStyleBody = extractFunctionBody(tokenClean, readStyleMatch.index) ?? '';
+    const withoutChibiOptIn = readStyleBody
+      .replace(
+        /if\s*\([^)]*['"]chibi['"][^)]*\)\s*(?:\{[^}]*return\s+['"]chibi['"][^}]*\}|return\s+['"]chibi['"]\s*;?)/g,
+        ''
+      )
+      .replace(
+        /[a-zA-Z0-9_$.]+\s*===\s*['"]chibi['"]\s*\?\s*['"]chibi['"]\s*:\s*['"]token['"]/g,
+        "'token'"
+      );
+    const defaultsToToken =
+      /return\s+['"]token['"]/.test(withoutChibiOptIn) &&
+      !/return\s+['"]chibi['"]/.test(withoutChibiOptIn) &&
+      !/:\s*['"]chibi['"]/.test(withoutChibiOptIn);
+    if (!defaultsToToken) {
+      violations.push({
+        file: 'src/renderer/tacticalTokenRenderer.ts',
+        line: getLineNumberFromIndex(tokenClean, readStyleMatch.index),
+        detail:
+          'readSavedPieceRenderStyle() must default to "token" (1:1 tactical token renderer) unless explicitly saved as "chibi" (INV-25)',
+      });
+    }
+  }
+
+  if (!/\bcomputeSpotThreatTelemetry\b/.test(canvasClean)) {
+    violations.push({
+      file: 'src/components/BattlefieldCanvas.tsx',
+      line: 1,
+      detail:
+        'src/components/BattlefieldCanvas.tsx must reference computeSpotThreatTelemetry for real-time sightline/threat telemetry (INV-25)',
+    });
+  }
+  if (!/\bdrawTacticalTokenOperative\b/.test(canvasClean)) {
+    violations.push({
+      file: 'src/components/BattlefieldCanvas.tsx',
+      line: 1,
+      detail:
+        'src/components/BattlefieldCanvas.tsx must reference drawTacticalTokenOperative for default 1:1 token piece rendering (INV-25)',
+    });
+  }
+
+  if (!/\bevaluateShootingDecisionStep\b/.test(duelClean)) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail:
+        'src/game/scenes/OnBoardDuelDock.tsx must reference evaluateShootingDecisionStep for smart decision-only shooting dice (INV-25)',
+    });
+  }
+  if (!/\bevaluateMeleeDecisionStep\b/.test(duelClean)) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail:
+        'src/game/scenes/OnBoardDuelDock.tsx must reference evaluateMeleeDecisionStep for smart decision-only melee dice (INV-25)',
+    });
+  }
+  if (!/\bis-embedded\b/.test(duelClean)) {
+    violations.push({
+      file: 'src/game/scenes/OnBoardDuelDock.tsx',
+      line: 1,
+      detail:
+        'src/game/scenes/OnBoardDuelDock.tsx must support is-embedded class for split-screen right-pane duel docking (INV-25)',
+    });
+  }
+
+  // Sub-check C: 3-Form-Factor Tactical Split-Screen (WeChat Phone / Foldable 2-Pane / Desktop 3-Pane)
+  if (!/export\s+(?:function|const)\s+TacticalSplitLeftPane\b/.test(splitClean)) {
+    violations.push({
+      file: 'src/components/TacticalSplitPane.tsx',
+      line: 1,
+      detail:
+        'src/components/TacticalSplitPane.tsx must export TacticalSplitLeftPane (INV-25)',
+    });
+  }
+  if (!/export\s+(?:function|const)\s+TacticalSplitRightPane\b/.test(splitClean)) {
+    violations.push({
+      file: 'src/components/TacticalSplitPane.tsx',
+      line: 1,
+      detail:
+        'src/components/TacticalSplitPane.tsx must export TacticalSplitRightPane (INV-25)',
+    });
+  }
+  if (!/<KtOperativeCard\b/.test(splitClean)) {
+    violations.push({
+      file: 'src/components/TacticalSplitPane.tsx',
+      line: 1,
+      detail:
+        'src/components/TacticalSplitPane.tsx must mount <KtOperativeCard /> in the tactical command pane (INV-25)',
+    });
+  }
+
+  if (!/<TacticalSplitLeftPane\b/.test(appClean)) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        'src/App.tsx must mount <TacticalSplitLeftPane /> for Desktop 3-pane workbench (INV-25)',
+    });
+  }
+  if (!/<TacticalSplitRightPane\b/.test(appClean)) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        'src/App.tsx must mount <TacticalSplitRightPane /> for Foldable 2-pane & Desktop 3-pane split-screen (INV-25)',
+    });
+  }
+  if (!hasJsxOpeningProp(appClean, 'OnBoardShootingDock', 'embedded')) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        'src/App.tsx must pass embedded= prop to <OnBoardShootingDock /> for split-screen embedding (INV-25)',
+    });
+  }
+  if (!hasJsxOpeningProp(appClean, 'OnBoardMeleeDock', 'embedded')) {
+    violations.push({
+      file: 'src/App.tsx',
+      line: 1,
+      detail:
+        'src/App.tsx must pass embedded= prop to <OnBoardMeleeDock /> for split-screen embedding (INV-25)',
+    });
+  }
+
+  const foldableMediaMatch =
+    /@media\s*\(\s*min-width\s*:\s*640px\s*\)\s*and\s*\(\s*max-width\s*:\s*1079px\s*\)\s*\{/i.exec(
+      cssClean
+    );
+  const foldableMediaBlock = foldableMediaMatch
+    ? extractBraceBlock(cssClean, foldableMediaMatch.index)
+    : null;
+  if (!foldableMediaBlock || foldableMediaBlock.slice(1, -1).trim().length === 0) {
+    violations.push({
+      file: 'src/index.css',
+      line: 1,
+      detail:
+        'src/index.css must define @media (min-width: 640px) and (max-width: 1079px) Foldable 2-pane split-screen layout rules (INV-25)',
+    });
+  }
+
+  const desktopMediaMatch = /@media\s*\(\s*min-width\s*:\s*1080px\s*\)\s*\{/i.exec(cssClean);
+  const desktopMediaBlock = desktopMediaMatch
+    ? extractBraceBlock(cssClean, desktopMediaMatch.index)
+    : null;
+  if (!desktopMediaBlock || desktopMediaBlock.slice(1, -1).trim().length === 0) {
+    violations.push({
+      file: 'src/index.css',
+      line: 1,
+      detail:
+        'src/index.css must define @media (min-width: 1080px) Desktop 3-pane workbench layout rules (INV-25)',
+    });
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 41 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
   const { skipWechatJsSyntaxCheck = false } = options;
@@ -2991,6 +3274,8 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
   const progressionSrc = readRelFile(repoRoot, 'src/data/commanderProgression.ts', readCache) ?? '';
   const matchmakingSrc = readRelFile(repoRoot, 'src/data/matchmaking.ts', readCache) ?? '';
   const particleVfxSrc = readRelFile(repoRoot, 'src/renderer/particleVfx.ts', readCache) ?? '';
+  const tokenRendererSrc =
+    readRelFile(repoRoot, 'src/renderer/tacticalTokenRenderer.ts', readCache) ?? '';
   const canvasFactorySrc = readRelFile(repoRoot, 'src/renderer/canvasFactory.ts', readCache) ?? '';
   const authSrc = readRelFile(repoRoot, 'src/platform/auth.ts', readCache) ?? '';
   const envSrc = readRelFile(repoRoot, 'src/platform/env.ts', readCache) ?? '';
@@ -3000,6 +3285,8 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
     readRelFile(repoRoot, 'src/components/GuidedTutorialOverlay.tsx', readCache) ?? '';
   const appSrc = readRelFile(repoRoot, 'src/App.tsx', readCache) ?? '';
   const setupScreenSrc = readRelFile(repoRoot, 'src/components/SetupScreen.tsx', readCache) ?? '';
+  const splitPaneSrc =
+    readRelFile(repoRoot, 'src/components/TacticalSplitPane.tsx', readCache) ?? '';
   const campDioramaSrc =
     readRelFile(repoRoot, 'src/game/scenes/CampDioramaCanvas.tsx', readCache) ?? '';
   const duelDockSrc =
@@ -3026,6 +3313,8 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
       'src/game/director.ts',
       'src/game/spatialInput.ts',
       'src/game/tacticalSnap.ts',
+      'src/game/threatTelemetry.ts',
+      'src/game/smartCombatDice.ts',
     ]
       .map((r) => path.join(repoRoot, r))
       .filter((p) => fs.existsSync(p)),
@@ -3198,7 +3487,7 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
     },
     {
       id: 'INV-21',
-      name: 'Pure TypeScript Game Engine layers (camera2d, director, spatialInput, tacticalSnap — zero DOM/React/Storage/Cosmetics)',
+      name: 'Pure TypeScript Game Engine layers (camera2d, director, spatialInput, tacticalSnap, threatTelemetry, smartCombatDice — zero DOM/React/Storage/Platform/Cosmetics)',
       violations: checkInv21PureGameEngineLayers(gameEngineFilesMap),
     },
     {
@@ -3234,6 +3523,19 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
         tacticalLibrarySrc,
         wargearGuideSrc,
         duelDockSrc
+      ),
+    },
+    {
+      id: 'INV-25',
+      name: 'v4 Dark Tactical Terminal zero-chest lobby, 1:1 token renderer + threat telemetry + smart dice & 3-form-factor split-screen',
+      violations: checkInv25TacticalTerminalAndThreeFormFactorSplit(
+        setupScreenSrc,
+        tokenRendererSrc,
+        canvasSrc,
+        duelDockSrc,
+        splitPaneSrc,
+        appSrc,
+        indexCssSrc
       ),
     },
     {
@@ -3353,7 +3655,7 @@ if (isMainModule) {
       : DEFAULT_REPO_ROOT;
   const report = runAllInvariantChecks(cliRoot);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (40 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (41 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);

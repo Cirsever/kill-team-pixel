@@ -10,7 +10,7 @@
 - **Full 8-Faction / 9-Roster & 9-Killzone Content Baseline**: All 9 playable rosters (`aod_intercession`, `sw_wolf_scouts`, `ork_kommandos`, `sw_strike_pack`, `pm_bubonic`, `admech_clade`, `tau_pathfinders`, `lotd_spectral`, `ork_nobz_mob`), 9 Killzone maps (`volkus`, `gallowdark`, `fenris_rig`, `armageddon`..`armageddon_6`), Dual D6 Roll-off, 4 EP shared+faction equipment, Chess/Go 3-stage clock (`1m+3m+10s`), Kyu/Dan ELO (`9级` ~ `九段`), 3 Tactical Endgame Puzzles, and optional LLM Commander.
 - **Locked Team Transparency & AI Variety**: Locked teams ALWAYS allow full Unit Datacard & Faction Ploy inspection (`先看图鉴再解锁`) and remain usable by AI opponents & fixed Endgame Puzzles from Match 1.
 - **Dual-End Web + WeChat Mini-Program Parity**: Unified `src/platform/` abstraction supporting Web Browser (`dist/`), Offline Single-File (`release/kill-team-pixel-standalone.html`), WeChat Mini-Program (`wechat-miniprogram/` `<web-view>` shell `< 120 KB`), and WeChat Mini-Game bridge (`wechat-minigame/` `< 4 MB`).
-- **Regression & Shift-Left Gate**: All Vitest gameplay/rules, platform SDK, progression, tactical snap, compact datacard/glossary, and mutation assertions preserved & green, plus `oxlint --deny-warnings` (`0` warnings, `0` errors) and `scripts/lint-game-invariants.mjs` (**40 rules**: `INV-01..24` + `WX-01..16`) enforced on every `npm run lint` and `npm run build`.
+- **Regression & Shift-Left Gate**: All Vitest gameplay/rules, platform SDK, progression, tactical snap, threat telemetry, smart combat dice, compact datacard/glossary, and mutation assertions preserved & green, plus `oxlint --deny-warnings` (`0` warnings, `0` errors) and `scripts/lint-game-invariants.mjs` (**41 rules**: `INV-01..25` + `WX-01..16`) enforced on every `npm run lint` and `npm run build`.
 
 ## AVOID
 - **20-knob mandatory onboarding wall**: Never dump new players into multi-screen weapon/EP/Tac-Op forms when clicking Quick Play; advanced KT3E setup must use progressive disclosure (`🔧 进阶配装与战术整备`).
@@ -53,4 +53,15 @@
 - **Locked-Viewport Zero-Scroll Game Client & Mobile Anti-Clipping (`INV-23`)**:
   - Lock the client shell to `100vw × 100dvh` (preceded by `100vh` fallback) with `overflow: hidden` and a live 60fps Canvas Camp Diorama main menu so the experience feels like a native standalone tactical game rather than a scrollable HTML webpage.
   - On portrait mobile (`@media (max-width: 639px)`), cover-zoom the board (`computeMobileCoverZoom` / `boardViewFocusedAtInches`), hide redundant topbar/bottom action buttons, and portal `.interact-tray` as `position: fixed` outside `.battle-action-panels` so specialist skills & wargear cards never clip.
+
+## v4 Dark Tactical Terminal, `1:1` Token Renderer, Real-Time Telemetry & 3-Form-Factor Split-Screen (`INV-25`)
+- **Dark Tactical Terminal 4-Tab Zero-Chest Lobby (`src/components/SetupScreen.tsx`)**: Removes noisy daily chest banners (`每日三胜战备箱` / `toggle-daily-chest-btn`) from the lobby hero in favor of clean obsidian terminal framing with focused **`开始对战`** and **`好友 / 自定义对局`** CTAs.
+- **Default `1:1` Top-Down Token Renderer + Real-Time Threat Telemetry + Smart Decision-Only Dice**:
+  - `src/renderer/tacticalTokenRenderer.ts` renders clean Killzone geometric legend terrain (`drawLegendKillzoneTerrain`) and true-scale exact-mm-base top-down discs (`drawTacticalTokenOperative`, `readSavedPieceRenderStyle` defaulting to `'token'`) with a live toggle back to 2.5D Chibi standees.
+  - `src/game/threatTelemetry.ts` (`computeSpotThreatTelemetry`) and `src/game/smartCombatDice.ts` (`evaluateShootingDecisionStep`, `evaluateMeleeDecisionStep`) join the pure TypeScript `src/game/` engine suite (`INV-21`: 6 pure modules with zero DOM/React/Storage/Platform/Cosmetics coupling), powering live firing-lane/threat lines on `BattlefieldCanvas` and smart auto-advancing dice sequences on `OnBoardDuelDock` that pause only when a human player faces a genuine tactical decision.
+- **3-Form-Factor Responsive Split-Screen (`src/components/TacticalSplitPane.tsx`, `src/App.tsx`, `src/index.css`)**:
+  - **WeChat Portrait Phone (`<= 639px`)**: Compact single-column mobile HUD + floating bottom `OnBoardDuelDock`.
+  - **Foldable 2-Pane (`@media (min-width: 640px) and (max-width: 1079px)`)**: Live board left + `TacticalSplitRightPane` right (compact `<KtOperativeCard />`, inline tactical actions/ploys, and `is-embedded` duel dock with zero board occlusion).
+  - **Desktop 3-Pane Command Workbench (`@media (min-width: 1080px)`)**: Adds `TacticalSplitLeftPane` (Crit/Tac Op暗牌, clickable Blue/Red squad status table, and live tactical battle feed) flanking the dominant center Killzone canvas.
+
 

@@ -8,8 +8,6 @@ import {
 } from '../data/commanderProgression';
 import { getCommanderAvatarById } from '../data/cosmetics';
 import { getRankInfoFromElo } from '../data/matchmaking';
-import { ALL_ROSTERS } from '../data/factions';
-import { KILLZONES } from '../data/missions';
 import { getSpriteArchetypeDataUrl } from '../renderer/pixelSprites';
 import { sfx } from '../engine/sfx';
 import type { TacticalLibraryTab } from './TacticalLibraryModal';
@@ -18,6 +16,7 @@ export interface TopAccountBarProps {
   profile: CommanderAccountProfile;
   soundMuted: boolean;
   coachMode: boolean;
+  llmEnabled?: boolean;
   onToggleMute: () => void;
   onToggleCoachMode: () => void;
   onResetTutorial: () => void;
@@ -33,6 +32,7 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
   profile,
   soundMuted,
   coachMode,
+  llmEnabled = false,
   onToggleMute,
   onToggleCoachMode,
   onResetTutorial,
@@ -53,13 +53,12 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
   const xpReq = isMaxLevel
     ? PRESTIGE_OVERFLOW_XP
     : getXpRequiredForNextLevel(profile.level);
-  const xpPct = Math.min(100, Math.max(4, Math.round((profile.xp / Math.max(1, xpReq)) * 100)));
 
   const authBadgeLabel =
     profile.authMode === 'wechat'
-      ? '微信已同步'
+      ? '微信同步'
       : profile.authMode === 'web_account'
-      ? '账号已同步'
+      ? '云端同步'
       : '游客';
 
   const authBadgeClass =
@@ -69,20 +68,30 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
       ? 'synced'
       : 'guest';
 
+  const handleOpenCommanderHub = () => {
+    sfx.playClick();
+    setSettingsOpen(false);
+    if (onOpenCareerTab) {
+      onOpenCareerTab();
+    } else {
+      onOpenAuthModal();
+    }
+  };
+
   return (
     <header className="hub-top-account-bar" role="banner">
-      {/* Left Cluster: Compact Avatar + Nickname + Lv Mini Badge */}
+      {/* Left Cluster: Single Restrained Commander Pill (Nickname · Lv.X · Rank) */}
       <div className="hub-bar-cluster hub-bar-left">
         <button
           id="top-account-auth-btn"
           type="button"
           className="hub-identity-pill"
-          onClick={() => {
-            sfx.playClick();
-            setSettingsOpen(false);
-            onOpenAuthModal();
-          }}
-          title="点击切换头像、修改昵称、登录账号或跨端同步存档"
+          onClick={handleOpenCommanderHub}
+          title={`${levelTitle} · 棋力 ${profile.stats.elo} · ${
+            isMaxLevel
+              ? `满级溢出补给 ${profile.xp}/${xpReq} XP`
+              : `经验 ${profile.xp}/${xpReq} XP`
+          } · 点击查看指挥官生涯与跨端存档同步`}
         >
           <span
             className="hub-avatar-ring"
@@ -95,7 +104,9 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
                 className="kt-chibi-img hub-avatar-img"
               />
             ) : (
-              <span className="hub-avatar-fallback">⚔️</span>
+              <span className="hub-avatar-fallback" aria-hidden="true">
+                KT
+              </span>
             )}
             <span
               className={`hub-auth-dot ${authBadgeClass}`}
@@ -104,39 +115,19 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
           </span>
           <span className="hub-identity-text">
             <span className="hub-nickname">{profile.nickname}</span>
-            <span className={`hub-auth-badge ${authBadgeClass}`}>
-              {authBadgeLabel}
+            <span className="hub-id-sep" aria-hidden="true">
+              ·
             </span>
-          </span>
-        </button>
-
-        <button
-          id="top-level-pill-btn"
-          type="button"
-          className="hub-level-pill"
-          onClick={() => {
-            sfx.playClick();
-            onOpenCareerTab?.();
-          }}
-          title={`${levelTitle} · ${
-            isMaxLevel
-              ? `满级溢出补给：${profile.xp}/${xpReq} XP → +50 🪙`
-              : `距 Lv.${profile.level + 1} 还需 ${Math.max(0, xpReq - profile.xp)} XP`
-          }`}
-        >
-          <span className="hub-level-top">
-            <strong>Lv.{profile.level}</strong>
-            <small className="hub-level-xp-num">
-              {profile.xp}/{xpReq}
-            </small>
-          </span>
-          <span className="hub-xp-track">
-            <span className="hub-xp-fill" style={{ width: `${xpPct}%` }} />
+            <span className="hub-id-lv">Lv.{profile.level}</span>
+            <span className="hub-id-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="hub-id-rank">{rankInfo.danLabel}</span>
           </span>
         </button>
       </div>
 
-      {/* Right Cluster: Gold Pill, Rank Badge & Compact Icon Buttons */}
+      {/* Right Cluster: Gold Balance, AI Endpoint Status & Settings Gear */}
       <div className="hub-bar-cluster hub-bar-right">
         <button
           id="top-gold-shop-btn"
@@ -147,56 +138,35 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
             setSettingsOpen(false);
             onJumpToShop();
           }}
-          title="点击前往军械库与涂装商店招募小队或解锁外观"
+          title="前往小队军械库解锁小队或纯外观涂装"
         >
-          <span className="hub-gold-icon">🪙</span>
+          <span className="hub-gold-dot" aria-hidden="true" />
           <strong className="hub-gold-amount">
             {profile.gold.toLocaleString()}
           </strong>
-          <span className="hub-gold-plus">+</span>
+          <span className="hub-gold-unit">金币</span>
         </button>
 
         <button
-          id="top-rank-badge-btn"
+          id="top-llm-btn"
           type="button"
-          className="hub-rank-pill"
-          onClick={() => {
-            sfx.playClick();
-            onOpenCareerTab?.();
-          }}
-          title={`${rankInfo.title} · 棋力积分 ${profile.stats.elo}（下一段位 ${rankInfo.nextElo}）`}
-        >
-          <span>{rankInfo.badgeIcon}</span>
-          <strong>{rankInfo.danLabel}</strong>
-          <small className="hub-rank-elo">{profile.stats.elo}</small>
-        </button>
-
-        <button
-          id="top-mute-btn"
-          type="button"
-          className="hub-icon-btn"
-          onClick={() => {
-            onToggleMute();
-          }}
-          title={soundMuted ? '点击开启音效' : '点击静音'}
-          aria-label={soundMuted ? '开启音效' : '静音'}
-        >
-          {soundMuted ? '🔇' : '🔊'}
-        </button>
-
-        <button
-          id="top-library-btn"
-          type="button"
-          className="hub-icon-btn hub-library-btn"
+          className={`hub-icon-btn hub-llm-btn ${llmEnabled ? 'connected' : ''}`}
           onClick={() => {
             sfx.playClick();
             setSettingsOpen(false);
-            onOpenLibrary('maps');
+            onOpenLlmModal();
           }}
-          title={`打开战术馆：浏览全部 ${KILLZONES.length} 张战区地图与 ${ALL_ROSTERS.length} 支杀戮小队团策`}
+          title={
+            llmEnabled
+              ? '外部大模型 AI 接口已启用，点击调整配置'
+              : '配置外部大模型 AI 战术接口（OpenAI / Ollama）'
+          }
         >
-          <span>📖</span>
-          <span className="hub-btn-label">战术馆</span>
+          <span
+            className={`hub-status-led ${llmEnabled ? 'on' : ''}`}
+            aria-hidden="true"
+          />
+          <span>AI接口</span>
         </button>
 
         <div className="hub-settings-anchor">
@@ -208,10 +178,30 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
               sfx.playClick();
               setSettingsOpen((v) => !v);
             }}
-            title="设置、局内教练引导与 AI 模型配置"
+            title="终端设置：音效、战术教练、规则词典与账号同步"
+            aria-label="设置"
             aria-expanded={settingsOpen}
           >
-            <span>⚙️</span>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M10 13.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"
+                stroke="currentColor"
+                strokeWidth="1.7"
+              />
+              <path
+                d="M16.4 12.2a1.3 1.3 0 0 0 .26 1.43l.05.05a1.58 1.58 0 1 1-2.24 2.24l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.19v.14a1.58 1.58 0 1 1-3.16 0v-.07a1.3 1.3 0 0 0-.85-1.19 1.3 1.3 0 0 0-1.43.26l-.05.05a1.58 1.58 0 1 1-2.24-2.24l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.19-.79h-.14a1.58 1.58 0 1 1 0-3.16h.07a1.3 1.3 0 0 0 1.19-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.58 1.58 0 1 1 2.24-2.24l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.19v-.14a1.58 1.58 0 1 1 3.16 0v.07a1.3 1.3 0 0 0 .79 1.19 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.58 1.58 0 1 1 2.24 2.24l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.19.79h.14a1.58 1.58 0 1 1 0 3.16h-.07a1.3 1.3 0 0 0-1.19.79Z"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
             <span className="hub-btn-label">设置</span>
           </button>
 
@@ -219,10 +209,10 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
             <div
               className="hub-settings-popover"
               role="menu"
-              aria-label="指挥官快捷设置"
+              aria-label="指挥官终端设置"
             >
               <div className="hub-popover-head">
-                <strong>⚙️ 指挥官设置</strong>
+                <strong>终端设置</strong>
                 <button
                   type="button"
                   className="hub-popover-close"
@@ -234,6 +224,20 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
               </div>
 
               <button
+                id="top-mute-btn"
+                type="button"
+                className="hub-popover-item"
+                onClick={() => {
+                  onToggleMute();
+                }}
+              >
+                <span>战棋音效</span>
+                <strong className={!soundMuted ? 'status-on' : 'status-off'}>
+                  {soundMuted ? '已静音' : '开启'}
+                </strong>
+              </button>
+
+              <button
                 id="settings-toggle-coach-btn"
                 type="button"
                 className="hub-popover-item"
@@ -242,7 +246,7 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
                   onToggleCoachMode();
                 }}
               >
-                <span>🧭 局内智能战术教练</span>
+                <span>局内战术教练</span>
                 <strong className={coachMode ? 'status-on' : 'status-off'}>
                   {coachMode ? '开启' : '关闭'}
                 </strong>
@@ -258,8 +262,8 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
                   onOpenLlmModal();
                 }}
               >
-                <span>🤖 AI 战术大脑模型配置</span>
-                <small>OpenAI / Ollama ▸</small>
+                <span>AI 战术模型接口</span>
+                <small>{llmEnabled ? '已启用 ▸' : '未启用 ▸'}</small>
               </button>
 
               <button
@@ -272,8 +276,22 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
                   onOpenCodex();
                 }}
               >
-                <span>📚 KT3E 规则速通词典</span>
+                <span>KT3E 规则速览</span>
                 <small>对照桌游 ▸</small>
+              </button>
+
+              <button
+                id="settings-open-library-btn"
+                type="button"
+                className="hub-popover-item"
+                onClick={() => {
+                  sfx.playClick();
+                  setSettingsOpen(false);
+                  onOpenLibrary('maps');
+                }}
+              >
+                <span>战区与小队百科</span>
+                <small>打开 ▸</small>
               </button>
 
               <button
@@ -286,8 +304,8 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
                   setSettingsOpen(false);
                 }}
               >
-                <span>🎓 重置局内新手聚光灯</span>
-                <small>重新引导</small>
+                <span>重置局内新手引导</span>
+                <small>重置</small>
               </button>
 
               <button
@@ -300,7 +318,7 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
                   onOpenAuthModal();
                 }}
               >
-                <span>☁️ 账号登录与跨端同步</span>
+                <span>账号与跨端同步</span>
                 <small>{authBadgeLabel} ▸</small>
               </button>
             </div>

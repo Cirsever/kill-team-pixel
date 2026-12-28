@@ -64,7 +64,7 @@ interface ReleaseVerifierModule {
   }) => ReleaseVerificationReport;
 }
 
-const ALL_40_RULE_IDS = [
+const ALL_41_RULE_IDS = [
   'INV-01',
   'INV-02',
   'INV-03',
@@ -89,6 +89,7 @@ const ALL_40_RULE_IDS = [
   'INV-22',
   'INV-23',
   'INV-24',
+  'INV-25',
   'WX-01',
   'WX-02',
   'WX-03',
@@ -107,7 +108,7 @@ const ALL_40_RULE_IDS = [
   'WX-16',
 ] as const;
 
-type RuleId = (typeof ALL_40_RULE_IDS)[number];
+type RuleId = (typeof ALL_41_RULE_IDS)[number];
 
 function copyTree(srcDir: string, destDir: string, excludeDirNames = new Set<string>()): void {
   if (!fs.existsSync(srcDir)) return;
@@ -141,7 +142,7 @@ async function loadReleaseVerifier(): Promise<ReleaseVerifierModule> {
   return (await import(url)) as ReleaseVerifierModule;
 }
 
-describe('Shift-Left 40-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
+describe('Shift-Left 41-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
   let tmpRoot = '';
   let linter: LinterModule;
 
@@ -182,13 +183,13 @@ describe('Shift-Left 40-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     }
   }
 
-  it('passes 40/40 rules with 0 violations on unmodified temp workspace baseline', () => {
+  it('passes 41/41 rules with 0 violations on unmodified temp workspace baseline', () => {
     const report = linter.runInvariantLinter({ rootDir: tmpRoot });
     expect(report.ok).toBe(true);
-    expect(report.totalRules).toBe(40);
-    expect(report.passedCount).toBe(40);
+    expect(report.totalRules).toBe(41);
+    expect(report.passedCount).toBe(41);
     expect(report.totalViolations).toBe(0);
-    expect(report.results.map((r) => r.id)).toEqual([...ALL_40_RULE_IDS]);
+    expect(report.results.map((r) => r.id)).toEqual([...ALL_41_RULE_IDS]);
   }, 15_000);
 
   interface MutationCase {
@@ -382,6 +383,16 @@ describe('Shift-Left 40-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
           .replace(/\bbrutal:\s*\{/, 'brutal_removed: {'),
     },
     {
+      ruleId: 'INV-25',
+      relPath: 'src/renderer/tacticalTokenRenderer.ts',
+      description: 'flip readSavedPieceRenderStyle default from token to chibi',
+      mutate: (raw) =>
+        raw.replace(
+          /export function readSavedPieceRenderStyle\(\): PieceRenderStyle \{[\s\S]*?\n\}/,
+          "export function readSavedPieceRenderStyle(): PieceRenderStyle {\n  return 'chibi';\n}"
+        ),
+    },
+    {
       ruleId: 'WX-01',
       relPath: 'src/App.tsx',
       description: 'access raw localStorage outside src/platform/**',
@@ -486,8 +497,8 @@ describe('Shift-Left 40-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     },
   ];
 
-  it('covers every single one of the 40 rule IDs with 100% mutation kill rate', () => {
-    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_40_RULE_IDS]);
+  it('covers every single one of the 41 rule IDs with 100% mutation kill rate', () => {
+    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_41_RULE_IDS]);
 
     let killedCount = 0;
     for (const mc of mutationCases) {
@@ -510,7 +521,7 @@ describe('Shift-Left 40-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
       });
     }
 
-    expect(killedCount).toBe(40);
+    expect(killedCount).toBe(41);
   }, 30_000);
 });
 

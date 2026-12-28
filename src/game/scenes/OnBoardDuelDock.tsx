@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   GameState,
   MeleeDuelState,
@@ -11,6 +11,10 @@ import { sfx } from '../../engine/sfx';
 import { getOperativeDataUrl } from '../../renderer/pixelSprites';
 import { getCombinedPloysForRoster } from '../../data/tactics';
 import { isNobzGrot, isNonGrotNob } from '../../engine/combat';
+import {
+  evaluateMeleeDecisionStep,
+  evaluateShootingDecisionStep,
+} from '../smartCombatDice';
 import { AnimatedDiceRow } from '../../components/PixelDiceRoller';
 import {
   type KtGlossaryEntry,
@@ -20,6 +24,8 @@ import {
 } from '../../data/ktGlossary';
 import { KtRuleFocusCard } from '../../components/KtDatacardSystem';
 import '../../components/kt-datacard.css';
+
+let preferredSmartDiceMode = true;
 
 function buildWeaponRuleEntries(weapon: WeaponProfile): KtGlossaryEntry[] {
   const entries: KtGlossaryEntry[] = [];
@@ -42,6 +48,7 @@ function buildWeaponRuleEntries(weapon: WeaponProfile): KtGlossaryEntry[] {
 export interface OnBoardShootingDockProps {
   state: GameState;
   seq: ShootingResolutionState;
+  embedded?: boolean;
   onCancelTargetPreview: () => void;
   onConfirmLockTarget: () => void;
   onRollAttackDice: () => void;
@@ -64,6 +71,7 @@ export interface OnBoardShootingDockProps {
 export interface OnBoardMeleeDockProps {
   state: GameState;
   duel: MeleeDuelState;
+  embedded?: boolean;
   onCancelMeleePreview: () => void;
   onConfirmLockMelee: () => void;
   onRollMeleeAttacker: () => void;
@@ -133,6 +141,86 @@ const DOCK_SCOPED_CSS = `
   background: linear-gradient(180deg, rgba(22, 28, 40, 0.985) 0%, rgba(11, 16, 26, 0.992) 100%);
   border: 2px solid #d97706;
   box-shadow: 0 -6px 26px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(251, 191, 36, 0.3);
+}
+.onboard-duel-dock.is-embedded,
+[data-kt-ui="arcade"] .onboard-duel-dock.is-embedded,
+:root:not([data-ui-theme="glass"]) .onboard-duel-dock.is-embedded {
+  position: static;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  width: 100%;
+  max-height: none;
+  box-shadow: none;
+  border-width: 1px;
+  border-color: rgba(56, 189, 248, 0.38);
+  background: rgba(15, 23, 38, 0.96);
+}
+.onboard-duel-dock.is-embedded .duel-vs-header {
+  max-height: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.onboard-duel-dock.is-embedded .duel-center-badge {
+  order: 1;
+  flex: 1 1 auto;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 3px 7px;
+}
+.onboard-duel-dock.is-embedded .duel-header-tools {
+  order: 2;
+  margin-left: auto;
+}
+.onboard-duel-dock.is-embedded .duel-fighter-pill {
+  order: 3;
+  flex: 1 1 calc(50% - 3px);
+  min-width: 118px;
+  align-items: flex-start;
+  padding: 4px 5px;
+  border-radius: 6px;
+  background: rgba(11, 17, 27, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.onboard-duel-dock.is-embedded .duel-fighter-pill.right {
+  order: 4;
+}
+.onboard-duel-dock.is-embedded .duel-avatar {
+  width: 24px;
+  height: 24px;
+}
+.onboard-duel-dock.is-embedded .duel-fighter-name {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  line-height: 1.22;
+}
+.onboard-duel-dock.is-embedded .duel-hp-track {
+  width: 100%;
+  max-width: 72px;
+}
+.onboard-duel-dock .duel-smart-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(14, 116, 144, 0.22);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-smart-status-bar.is-decision {
+  background: rgba(180, 83, 9, 0.28);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
 }
 .onboard-duel-dock .duel-weapon-rules-row {
   display: flex;
@@ -547,6 +635,9 @@ const DOCK_SCOPED_CSS = `
     padding: 6px 7px 7px;
     gap: 5px;
   }
+  .onboard-duel-dock.is-embedded {
+    width: 100%;
+  }
   .onboard-duel-dock .duel-vs-header {
     gap: 4px;
   }
@@ -642,6 +733,7 @@ const DOCK_SCOPED_CSS = `
 export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   state,
   seq,
+  embedded = false,
   onCancelTargetPreview,
   onConfirmLockTarget,
   onRollAttackDice,
@@ -660,6 +752,9 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   const defRollKey = `def_${seq.defenseDice.length}_${seq.defenderId}_${seq.attackerId}_${seq.weapon.id}`;
   const [atkDoneKey, setAtkDoneKey] = useState<string | null>(null);
   const [defDoneKey, setDefDoneKey] = useState<string | null>(null);
+  const [smartDiceMode, setSmartDiceMode] = useState<boolean>(
+    () => preferredSmartDiceMode
+  );
   const ruleScopeKey = `${seq.attackerId}_${seq.defenderId}_${seq.weapon.id}`;
   const [scopedRules, setScopedRules] = useState<{
     key: string;
@@ -674,6 +769,98 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   }, [seq.attackerId, seq.defenderId, seq.weapon.id]);
 
   const ruleStack = scopedRules.key === ruleScopeKey ? scopedRules.stack : [];
+  const isReadingRuleCard = ruleStack.length > 0;
+  const atkReady = atkDoneKey === atkRollKey || seq.attackDice.length === 0;
+  const defReady = defDoneKey === defRollKey || seq.defenseDice.length === 0;
+
+  const shootingDecision = evaluateShootingDecisionStep(state, seq);
+  const shootingAction = shootingDecision.action;
+  const shootingDelayMs = shootingDecision.delayMs;
+
+  const shootCallbacksRef = useRef({
+    onConfirmLockTarget,
+    onRollAttackDice,
+    onRollDefenseDice,
+    onApplyFinalDamage,
+    onVisualBurst,
+  });
+  useEffect(() => {
+    shootCallbacksRef.current = {
+      onConfirmLockTarget,
+      onRollAttackDice,
+      onRollDefenseDice,
+      onApplyFinalDamage,
+      onVisualBurst,
+    };
+  }, [
+    onConfirmLockTarget,
+    onRollAttackDice,
+    onRollDefenseDice,
+    onApplyFinalDamage,
+    onVisualBurst,
+  ]);
+
+  useEffect(() => {
+    if (!smartDiceMode || isReadingRuleCard) return;
+    if (
+      shootingAction === 'idle' ||
+      shootingAction === 'pause_for_attacker' ||
+      shootingAction === 'pause_for_defender'
+    ) {
+      return;
+    }
+    if (shootingAction === 'auto_roll_defense' && !atkReady) return;
+    if (shootingAction === 'auto_apply_damage' && !defReady) return;
+
+    const timer = globalThis.setTimeout(() => {
+      const cbs = shootCallbacksRef.current;
+      if (shootingAction === 'auto_confirm_lock') {
+        cbs.onVisualBurst?.('fire', false);
+        cbs.onConfirmLockTarget();
+      } else if (shootingAction === 'auto_roll_attack') {
+        setAtkDoneKey(null);
+        sfx.playDiceClatter(seq.expectedAttackDice);
+        cbs.onVisualBurst?.('fire', false);
+        cbs.onRollAttackDice();
+      } else if (shootingAction === 'auto_roll_defense') {
+        setDefDoneKey(null);
+        sfx.playDiceClatter(Math.max(1, seq.expectedDefenseDice));
+        cbs.onRollDefenseDice();
+      } else if (shootingAction === 'auto_apply_damage') {
+        sfx.playShoot(Boolean(seq.weapon.isPlasma));
+        cbs.onVisualBurst?.('impact', seq.finalCritHits > 0);
+        cbs.onApplyFinalDamage();
+      }
+    }, shootingDelayMs);
+
+    return () => globalThis.clearTimeout(timer);
+  }, [
+    smartDiceMode,
+    isReadingRuleCard,
+    shootingAction,
+    shootingDelayMs,
+    atkReady,
+    defReady,
+    seq.stage,
+    seq.attackerId,
+    seq.defenderId,
+    seq.weapon.id,
+    seq.weapon.isPlasma,
+    seq.expectedAttackDice,
+    seq.expectedDefenseDice,
+    seq.finalCritHits,
+  ]);
+
+  const handleToggleSmartDice = () => {
+    sfx.playClick();
+    const next = !smartDiceMode;
+    preferredSmartDiceMode = next;
+    setSmartDiceMode(next);
+    if (!next && state.fastDiceMode && onToggleFastDice) {
+      onToggleFastDice();
+    }
+  };
+
   const weaponRuleEntries = buildWeaponRuleEntries(seq.weapon);
   const activeRuleEntry =
     ruleStack.length > 0 ? ruleStack[ruleStack.length - 1] : null;
@@ -733,9 +920,6 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
     state.mode === 'online_pvp'
       ? state.onlineRole === defender.side
       : defender.side === 'player' || state.mode !== 'pve';
-
-  const atkReady = atkDoneKey === atkRollKey || seq.attackDice.length === 0;
-  const defReady = defDoneKey === defRollKey || seq.defenseDice.length === 0;
 
   const canHumanRerollAtk =
     atkReady &&
@@ -910,15 +1094,26 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   const centerSubText =
     seq.stage === 'settled' && defReady
       ? netDamageAfterDr > 0
-        ? `💥 实伤 -${netDamageAfterDr} HP`
-        : '🛡️ 0 伤害'
+        ? `实伤 -${netDamageAfterDr} HP`
+        : '0 伤害'
       : seq.attackDice.length > 0 && atkReady
-      ? `🎯 ${atkHitsCount}中${atkCritsCount > 0 ? `(${atkCritsCount}暴)` : ''}`
-      : `💥 伤${seq.weapon.dmgNormal}/${seq.weapon.dmgCrit} · ${seq.targeting.distanceInches}"`;
+      ? `${atkHitsCount}中${atkCritsCount > 0 ? `(${atkCritsCount}暴)` : ''}`
+      : `伤${seq.weapon.dmgNormal}/${seq.weapon.dmgCrit} · ${seq.targeting.distanceInches}"`;
+
+  const smartStatusBanner = isReadingRuleCard
+    ? { text: '查阅词条规则中 · 自动推进已暂停', isDecision: false }
+    : smartDiceMode &&
+      (shootingDecision.action === 'pause_for_attacker' ||
+        shootingDecision.action === 'pause_for_defender')
+    ? {
+        text: `决策暂停 · ${shootingDecision.pauseReason ?? '可重投或发动计谋'}`,
+        isDecision: true,
+      }
+    : null;
 
   return (
     <div
-      className="combat-modal onboard-duel-dock"
+      className={`combat-modal onboard-duel-dock${embedded ? ' is-embedded' : ''}`}
       role="dialog"
       aria-label="远程射击交锋控制台"
     >
@@ -943,8 +1138,8 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
 
         <div className="duel-center-badge" title={notesTooltip || undefined}>
           <span className="duel-center-title">
-            <span className="duel-full-label">⚡ 射击交锋</span>
-            <span className="duel-short-label">🎯 射击</span>
+            <span className="duel-full-label">射击交锋</span>
+            <span className="duel-short-label">射击</span>
           </span>
           <span className="duel-center-dmg">{centerSubText}</span>
         </div>
@@ -954,7 +1149,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
             <span className="duel-fighter-name">{defender.template.shortName}</span>
             <span className="duel-fighter-sub">
               HP {previewHp}/{defender.maxHp} · 甲{seq.expectedSave}+
-              {seq.targeting.inCover ? ' · 🛡️' : ''}
+              {seq.targeting.inCover ? ' · 掩体' : ''}
             </span>
             <div className="duel-hp-track">
               <div
@@ -973,33 +1168,43 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
           />
         </div>
 
-        {(onToggleFastDice || seq.stage === 'confirm_target') && (
-          <div className="duel-header-tools">
-            {onToggleFastDice && (
-              <button
-                type="button"
-                className={`duel-mini-icon-btn ${state.fastDiceMode ? 'on' : ''}`}
-                onClick={onToggleFastDice}
-                title="切换极速快骰模式（锁定目标即一步同投攻防双骰）"
-              >
-                <span className="duel-full-label">⚡快骰</span>
-                <span className="duel-short-label">⚡快</span>
-              </button>
-            )}
-            {seq.stage === 'confirm_target' && (
-              <button
-                type="button"
-                className="duel-mini-icon-btn"
-                onClick={onCancelTargetPreview}
-                aria-label="取消目标锁定"
-                title="取消目标预览"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        )}
+        <div className="duel-header-tools">
+          <button
+            type="button"
+            className={`duel-mini-icon-btn ${smartDiceMode ? 'on' : ''}`}
+            onClick={handleToggleSmartDice}
+            title="智能快决：自动锁敌投骰，仅在可重投/发动计谋决策点暂停（点击切换手动分步）"
+          >
+            <span className="duel-full-label">
+              {smartDiceMode ? '智能快决' : '手动分步'}
+            </span>
+            <span className="duel-short-label">
+              {smartDiceMode ? '智能' : '手动'}
+            </span>
+          </button>
+          {seq.stage === 'confirm_target' && (
+            <button
+              type="button"
+              className="duel-mini-icon-btn"
+              onClick={onCancelTargetPreview}
+              aria-label="取消目标锁定"
+              title="取消目标预览"
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
+
+      {smartStatusBanner && (
+        <div
+          className={`duel-smart-status-bar${
+            smartStatusBanner.isDecision ? ' is-decision' : ''
+          }`}
+        >
+          <span>{smartStatusBanner.text}</span>
+        </div>
+      )}
 
       {/* 1b. Zero-Icon Clickable Weapon Rules Row + Inline Rule Focus Card */}
       {weaponRuleEntries.length > 0 && (
@@ -1045,7 +1250,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
         >
           <div className="duel-tray-head">
             <span>
-              ⚔️ 攻方骰池 ({seq.expectedAttackDice}骰 {seq.expectedHit}+)
+              攻方骰池 ({seq.expectedAttackDice}骰 {seq.expectedHit}+)
             </span>
             {canHumanRerollAtk && seq.attackDice.some((d) => d.status === 'fail') && (
               <span className="duel-reroll-pill">
@@ -1078,7 +1283,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
         >
           <div className="duel-tray-head">
             <span>
-              🛡️ 守方护甲骰 ({seq.expectedDefenseDice}骰 {seq.expectedSave}+)
+              防方骰池 ({seq.expectedDefenseDice}骰 {seq.expectedSave}+)
             </span>
             {canHumanRerollDef && seq.defenseDice.some((d) => d.status === 'fail') && (
               <span className="duel-reroll-pill">
@@ -1118,7 +1323,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
               }
             >
               {attacker.order === 'conceal' ? '▲ 交战' : ''}
-              {(attacker.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+              {(attacker.riledTokens ?? 0) < 1 ? ' 获激怒' : ''}
             </button>
           )}
           {showDefMightBar && (
@@ -1134,7 +1339,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
               }
             >
               {defender.order === 'conceal' ? '▲ 交战' : ''}
-              {(defender.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+              {(defender.riledTokens ?? 0) < 1 ? ' 获激怒' : ''}
             </button>
           )}
           {canUseRiledIgnore && (
@@ -1147,7 +1352,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
                 onTriggerRiledIgnoreShooting!();
               }}
             >
-              😡 激怒免伤1D6 (最多抵{eligibleRiledNormal}伤)
+              激怒免伤 1D6 (最多抵{eligibleRiledNormal}伤)
             </button>
           )}
           {showDirectLuckyGrotChip && (
@@ -1162,7 +1367,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
                 );
               }}
             >
-              🍀 走运屁精 (1CP)
+              走运屁精 (1CP)
             </button>
           )}
           {castablePloys.map((fp) => {
@@ -1203,21 +1408,21 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
           {onQuickActivatePloy &&
             humanActiveAllPloys.map((ap) => (
               <span key={ap.id} className="duel-chip-tag" title={ap.description}>
-                ✅ {ap.name}
+                已生效 · {ap.name}
               </span>
             ))}
           {seq.riledSpentInAction && seq.riledIgnoreRoll !== undefined && (
             <span className="duel-chip-tag">
-              😡 激怒[{seq.riledIgnoreRoll}] 免伤 {seq.riledIgnoredDamage ?? 0}
+              激怒[{seq.riledIgnoreRoll}] 免伤 {seq.riledIgnoredDamage ?? 0}
             </span>
           )}
           {seq.drRolls && seq.drRolls.length > 0 && (
             <span className="duel-chip-tag">
-              ☣️ 顽强抵消 {seq.drSavedDamage} 伤
+              顽强抵消 {seq.drSavedDamage} 伤
             </span>
           )}
           {seq.ironHaloSaved > 0 && (
-            <span className="duel-chip-tag">🛡️ 力场减免 {seq.ironHaloSaved} 伤</span>
+            <span className="duel-chip-tag">力场减免 {seq.ironHaloSaved} 伤</span>
           )}
         </div>
       )}
@@ -1244,7 +1449,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
                 onConfirmLockTarget();
               }}
             >
-              🎯 锁定开火 (-{seq.apCost}AP)
+              锁定开火 (-{seq.apCost}AP)
             </button>
           </>
         )}
@@ -1261,7 +1466,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
               onRollAttackDice();
             }}
           >
-            🎲 投掷攻击骰 ({seq.expectedAttackDice} 颗)
+            投掷攻击骰 ({seq.expectedAttackDice} 颗)
           </button>
         )}
 
@@ -1278,8 +1483,8 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
             }}
           >
             {!atkReady
-              ? '🎲 攻击骰翻滚结算中...'
-              : `🛡️ 投掷护甲骰 (${seq.expectedDefenseDice} 颗)`}
+              ? '攻击骰翻滚结算中...'
+              : `投掷防方骰 (${seq.expectedDefenseDice} 颗)`}
           </button>
         )}
 
@@ -1296,10 +1501,10 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
             }}
           >
             {!defReady
-              ? '🎲 护甲骰翻滚结算中...'
+              ? '防方骰翻滚结算中...'
               : netDamageAfterDr > 0
-              ? `💥 结算伤害 (-${netDamageAfterDr} HP)`
-              : '💥 结算交火 (0 伤)'}
+              ? `结算伤害 (-${netDamageAfterDr} HP)`
+              : '结算交火 (0 伤)'}
           </button>
         )}
       </div>
@@ -1310,6 +1515,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
 export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
   state,
   duel,
+  embedded = false,
   onCancelMeleePreview,
   onConfirmLockMelee,
   onRollMeleeAttacker,
@@ -1328,6 +1534,9 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
   const mdefRollKey = `mdef_${duel.defenderRawRolls.length}_${duel.defenderId}_${duel.attackerId}_${duel.defenderWeapon.id}`;
   const [atkDoneKey, setAtkDoneKey] = useState<string | null>(null);
   const [defDoneKey, setDefDoneKey] = useState<string | null>(null);
+  const [smartDiceMode, setSmartDiceMode] = useState<boolean>(
+    () => preferredSmartDiceMode
+  );
   const ruleScopeKey = `${duel.attackerId}_${duel.defenderId}_${duel.attackerWeapon.id}_${duel.defenderWeapon.id}`;
   const [scopedRules, setScopedRules] = useState<{
     key: string;
@@ -1342,6 +1551,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
   }, [duel.attackerId, duel.defenderId, duel.attackerWeapon.id]);
 
   const ruleStack = scopedRules.key === ruleScopeKey ? scopedRules.stack : [];
+  const isReadingRuleCard = ruleStack.length > 0;
   const atkWeaponRuleEntries = buildWeaponRuleEntries(duel.attackerWeapon);
   const defWeaponRuleEntries = buildWeaponRuleEntries(duel.defenderWeapon);
   const activeRuleEntry =
@@ -1381,6 +1591,80 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
   const atkReady = atkDoneKey === matkRollKey || duel.attackerRawRolls.length === 0;
   const defReady = defDoneKey === mdefRollKey || duel.defenderRawRolls.length === 0;
 
+  const meleeDecision = evaluateMeleeDecisionStep(state, duel);
+  const meleeAction = meleeDecision.action;
+  const meleeDelayMs = meleeDecision.delayMs;
+
+  const meleeCallbacksRef = useRef({
+    onConfirmLockMelee,
+    onRollMeleeAttacker,
+    onRollMeleeDefender,
+    onCloseFinishedMelee,
+  });
+  useEffect(() => {
+    meleeCallbacksRef.current = {
+      onConfirmLockMelee,
+      onRollMeleeAttacker,
+      onRollMeleeDefender,
+      onCloseFinishedMelee,
+    };
+  }, [
+    onConfirmLockMelee,
+    onRollMeleeAttacker,
+    onRollMeleeDefender,
+    onCloseFinishedMelee,
+  ]);
+
+  useEffect(() => {
+    if (!smartDiceMode || isReadingRuleCard) return;
+    if (meleeAction === 'idle' || meleeAction === 'pause_for_resolution') return;
+    if (meleeAction === 'auto_roll_defender' && !atkReady) return;
+    if (meleeAction === 'auto_close_finished' && !defReady) return;
+
+    const timer = globalThis.setTimeout(() => {
+      const cbs = meleeCallbacksRef.current;
+      if (meleeAction === 'auto_confirm_lock') {
+        cbs.onConfirmLockMelee();
+      } else if (meleeAction === 'auto_roll_attacker') {
+        setAtkDoneKey(null);
+        sfx.playDiceClatter(duel.atkExpectedDice);
+        cbs.onRollMeleeAttacker();
+      } else if (meleeAction === 'auto_roll_defender') {
+        setDefDoneKey(null);
+        sfx.playDiceClatter(duel.defExpectedDice);
+        cbs.onRollMeleeDefender();
+      } else if (meleeAction === 'auto_close_finished') {
+        cbs.onCloseFinishedMelee();
+      }
+    }, meleeDelayMs);
+
+    return () => globalThis.clearTimeout(timer);
+  }, [
+    smartDiceMode,
+    isReadingRuleCard,
+    meleeAction,
+    meleeDelayMs,
+    atkReady,
+    defReady,
+    duel.stage,
+    duel.finished,
+    duel.attackerId,
+    duel.defenderId,
+    duel.attackerWeapon.id,
+    duel.atkExpectedDice,
+    duel.defExpectedDice,
+  ]);
+
+  const handleToggleSmartDice = () => {
+    sfx.playClick();
+    const next = !smartDiceMode;
+    preferredSmartDiceMode = next;
+    setSmartDiceMode(next);
+    if (!next && state.fastDiceMode && onToggleFastDice) {
+      onToggleFastDice();
+    }
+  };
+
   const activeOp = duel.activeTurn === 'attacker' ? attacker : defender;
   const isAiStep =
     duel.stage === 'duel' &&
@@ -1391,7 +1675,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
 
   // AI step auto-resolution guarded with globalThis.setTimeout / clearTimeout (WX-11)
   useEffect(() => {
-    if (!isAiStep || !duel.coachRecommendation) return;
+    if (!isAiStep || isReadingRuleCard || !duel.coachRecommendation) return;
     const timer = globalThis.setTimeout(() => {
       const pool =
         duel.activeTurn === 'attacker' ? duel.attackerPool : duel.defenderPool;
@@ -1424,7 +1708,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
       onPlayerChooseMeleeDie(die.id, act);
     }, 520);
     return () => globalThis.clearTimeout(timer);
-  }, [isAiStep, duel, onPlayerChooseMeleeDie, onVisualBurst]);
+  }, [isAiStep, isReadingRuleCard, duel, onPlayerChooseMeleeDie, onVisualBurst]);
 
   if (!attacker || !defender) return null;
 
@@ -1619,10 +1903,10 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
             ? '残暴 Brutal: 仅暴击可格挡'
             : '对手仅剩暴击骰，需使用暴击格挡';
           const parryShortLabel = isBrutalBlocked
-            ? '🚫残暴禁普挡'
+            ? '残暴禁普挡'
             : duel.duffUpActive
-            ? '💢禁格挡'
-            : '🛡️ 格挡';
+            ? '禁格挡'
+            : '格挡';
           const isRec =
             isThisSideTurn && duel.coachRecommendation?.dieId === d.id;
 
@@ -1634,7 +1918,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               } ${isRec ? 'rec' : ''}`}
             >
               <span className="duel-die-val">
-                {d.status === 'crit' ? `💥${d.value}` : `✓${d.value}`}
+                {d.status === 'crit' ? `暴${d.value}` : `✓${d.value}`}
               </span>
               {isThisSideTurn && (
                 <>
@@ -1644,7 +1928,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                     onClick={() => handleResolveDie(d, 'strike')}
                     title="消耗此骰直接斩击造成伤害"
                   >
-                    ⚔️ 斩击
+                    斩击
                   </button>
                   <button
                     type="button"
@@ -1657,7 +1941,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                     }
                     onClick={() => handleResolveDie(d, 'parry')}
                   >
-                    {parryOk ? '🛡️ 格挡' : parryShortLabel}
+                    {parryOk ? '格挡' : parryShortLabel}
                   </button>
                 </>
               )}
@@ -1670,18 +1954,26 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
 
   const lastLogLine = duel.log.length > 0 ? duel.log[duel.log.length - 1] : '';
   const centerSubText = duel.finished
-    ? '🏁 拼刀结束'
+    ? '拼刀结束'
     : duel.stage === 'duel' && defReady
     ? isAiStep
-      ? '🤖 AI 出招中...'
+      ? 'AI 出招中...'
       : duel.activeTurn === 'attacker'
-      ? `🗡️ ${attacker.template.shortName}出招`
-      : `🛡️ ${defender.template.shortName}出招`
+      ? `${attacker.template.shortName} 出招`
+      : `${defender.template.shortName} 出招`
     : `伤${duel.attackerWeapon.dmgNormal}/${duel.attackerWeapon.dmgCrit} vs ${duel.defenderWeapon.dmgNormal}/${duel.defenderWeapon.dmgCrit}`;
+
+  const smartStatusBanner = isReadingRuleCard
+    ? { text: '查阅词条规则中 · 自动推进已暂停', isDecision: false }
+    : smartDiceMode &&
+      meleeDecision.action === 'pause_for_resolution' &&
+      meleeDecision.pauseReason
+    ? { text: `决策暂停 · ${meleeDecision.pauseReason}`, isDecision: true }
+    : null;
 
   return (
     <div
-      className="combat-modal onboard-duel-dock"
+      className={`combat-modal onboard-duel-dock${embedded ? ' is-embedded' : ''}`}
       role="dialog"
       aria-label="近战拼刀交锋控制台"
     >
@@ -1719,8 +2011,8 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
           title={lastLogLine || duel.previewModifiers.join(' | ') || undefined}
         >
           <span className="duel-center-title">
-            <span className="duel-full-label">⚔️ 近战拼刀</span>
-            <span className="duel-short-label">⚔️ 拼刀</span>
+            <span className="duel-full-label">近战交锋</span>
+            <span className="duel-short-label">近战</span>
           </span>
           <span className="duel-center-dmg">{centerSubText}</span>
         </div>
@@ -1750,33 +2042,43 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
           />
         </div>
 
-        {(onToggleFastDice || duel.stage === 'confirm_target') && (
-          <div className="duel-header-tools">
-            {onToggleFastDice && (
-              <button
-                type="button"
-                className={`duel-mini-icon-btn ${state.fastDiceMode ? 'on' : ''}`}
-                onClick={onToggleFastDice}
-                title="切换极速快骰模式（锁定目标即一步同投主攻与迎战双骰池）"
-              >
-                <span className="duel-full-label">⚡快骰</span>
-                <span className="duel-short-label">⚡快</span>
-              </button>
-            )}
-            {duel.stage === 'confirm_target' && (
-              <button
-                type="button"
-                className="duel-mini-icon-btn"
-                onClick={onCancelMeleePreview}
-                aria-label="取消近战锁定"
-                title="取消近战"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        )}
+        <div className="duel-header-tools">
+          <button
+            type="button"
+            className={`duel-mini-icon-btn ${smartDiceMode ? 'on' : ''}`}
+            onClick={handleToggleSmartDice}
+            title="智能快决：自动接战并双投近战骰，直达斩击/格挡决策点（点击切换手动分步）"
+          >
+            <span className="duel-full-label">
+              {smartDiceMode ? '智能快决' : '手动分步'}
+            </span>
+            <span className="duel-short-label">
+              {smartDiceMode ? '智能' : '手动'}
+            </span>
+          </button>
+          {duel.stage === 'confirm_target' && (
+            <button
+              type="button"
+              className="duel-mini-icon-btn"
+              onClick={onCancelMeleePreview}
+              aria-label="取消近战锁定"
+              title="取消近战"
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
+
+      {smartStatusBanner && (
+        <div
+          className={`duel-smart-status-bar${
+            smartStatusBanner.isDecision ? ' is-decision' : ''
+          }`}
+        >
+          <span>{smartStatusBanner.text}</span>
+        </div>
+      )}
 
       {/* 1b. Zero-Icon Clickable Melee Weapon Rules Row + Inline Rule Focus Card */}
       {(atkWeaponRuleEntries.length > 0 || defWeaponRuleEntries.length > 0) && (
@@ -1856,7 +2158,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
         >
           <div className="duel-tray-head">
             <span>
-              🗡️ 攻方骰池 ({duel.atkExpectedDice}骰 {duel.atkExpectedHit}+)
+              攻方骰池 ({duel.atkExpectedDice}骰 {duel.atkExpectedHit}+)
             </span>
             {duel.stage === 'duel' && defReady && !duel.finished && duel.activeTurn === 'attacker' && (
               <span className="duel-reroll-pill">
@@ -1892,7 +2194,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
         >
           <div className="duel-tray-head">
             <span>
-              🛡️ 迎战骰池 ({duel.defExpectedDice}骰 {duel.defExpectedHit}+)
+              防方骰池 ({duel.defExpectedDice}骰 {duel.defExpectedHit}+)
             </span>
             {duel.stage === 'duel' && defReady && !duel.finished && duel.activeTurn === 'defender' && (
               <span className="duel-reroll-pill">
@@ -1924,7 +2226,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               className="duel-chip-tag"
               style={{ borderColor: '#ef4444', color: '#fecaca', background: '#4a1212' }}
             >
-              💢 照脸猛揍: 双方禁格挡
+              照脸猛揍 · 双方禁格挡
             </span>
           )}
           {showAtkCollectRiled && (
@@ -1940,7 +2242,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               }
             >
               {attacker.order === 'conceal' ? '▲ 交战' : ''}
-              {(attacker.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+              {(attacker.riledTokens ?? 0) < 1 ? ' 获激怒' : ''}
             </button>
           )}
           {showDefCollectRiled && (
@@ -1956,7 +2258,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               }
             >
               {defender.order === 'conceal' ? '▲ 交战' : ''}
-              {(defender.riledTokens ?? 0) < 1 ? ' 😡获激怒' : ''}
+              {(defender.riledTokens ?? 0) < 1 ? ' 获激怒' : ''}
             </button>
           )}
           {duel.stage === 'duel' &&
@@ -1970,8 +2272,8 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                   onClick={() => onToggleMeleeRiledEffect('attacker', 'strike_d3')}
                 >
                   {duel.attackerRiledStrikeArmed
-                    ? '✅ 激怒+1D3重劈'
-                    : '😡 激怒+1D3重劈'}
+                    ? '已装填 · 激怒+1D3重劈'
+                    : '激怒+1D3重劈'}
                 </button>
                 <button
                   type="button"
@@ -1979,8 +2281,8 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                   onClick={() => onToggleMeleeRiledEffect('attacker', 'ignore_1d6')}
                 >
                   {duel.attackerRiledIgnoreEnabled
-                    ? '✅ 激怒免伤1D6'
-                    : '🛡️ 激怒免伤1D6'}
+                    ? '已装填 · 激怒免伤1D6'
+                    : '激怒免伤1D6'}
                 </button>
               </>
             )}
@@ -1995,8 +2297,8 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                   onClick={() => onToggleMeleeRiledEffect('defender', 'strike_d3')}
                 >
                   {duel.defenderRiledStrikeArmed
-                    ? '✅ 迎战+1D3重劈'
-                    : '😡 迎战+1D3重劈'}
+                    ? '已装填 · 迎战+1D3重劈'
+                    : '迎战+1D3重劈'}
                 </button>
                 <button
                   type="button"
@@ -2004,8 +2306,8 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                   onClick={() => onToggleMeleeRiledEffect('defender', 'ignore_1d6')}
                 >
                   {duel.defenderRiledIgnoreEnabled
-                    ? '✅ 迎战免伤1D6'
-                    : '🛡️ 迎战免伤1D6'}
+                    ? '已装填 · 迎战免伤1D6'
+                    : '迎战免伤1D6'}
                 </button>
               </>
             )}
@@ -2021,7 +2323,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                 );
               }}
             >
-              🍀 走运屁精 (1CP)
+              走运屁精 (1CP)
             </button>
           )}
           {castablePloys.map((fp) => {
@@ -2060,7 +2362,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
           {onQuickActivatePloy &&
             humanActiveAllPloys.map((ap) => (
               <span key={ap.id} className="duel-chip-tag" title={ap.description}>
-                ✅ {ap.name}
+                已生效 · {ap.name}
               </span>
             ))}
         </div>
@@ -2087,7 +2389,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                 onConfirmLockMelee();
               }}
             >
-              ⚔️ 拔刃接战 (-1AP)
+              拔刃接战 (-1AP)
             </button>
           </>
         )}
@@ -2103,7 +2405,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               onRollMeleeAttacker();
             }}
           >
-            🎲 投攻方骰 ({duel.atkExpectedDice} 颗)
+            投攻方骰 ({duel.atkExpectedDice} 颗)
           </button>
         )}
 
@@ -2120,14 +2422,14 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
             }}
           >
             {!atkReady
-              ? '🎲 攻方骰翻滚中...'
-              : `🎲 投迎战骰 (${duel.defExpectedDice} 颗)`}
+              ? '攻方骰翻滚中...'
+              : `投防方骰 (${duel.defExpectedDice} 颗)`}
           </button>
         )}
 
         {duel.stage === 'duel' && !defReady && (
           <button type="button" className="duel-cta-primary" disabled>
-            🎲 迎战骰翻滚中...
+            防方骰翻滚中...
           </button>
         )}
 
@@ -2148,7 +2450,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               onAutoFinishMelee();
             }}
           >
-            ⚡ 自动打完剩余拼刀
+            自动打完剩余拼刀
             {state.coachMode && duel.coachRecommendation
               ? ` · 教练建议: ${
                   duel.coachRecommendation.action === 'parry' ? '格挡' : '斩击'
@@ -2167,7 +2469,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               onCloseFinishedMelee();
             }}
           >
-            💥 结束拼刀结算
+            结束拼刀结算
           </button>
         )}
       </div>

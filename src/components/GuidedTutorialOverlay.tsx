@@ -350,7 +350,7 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
               stepBadge,
               icon: '▲',
               title: '直接点击南侧废墟【▲ 2F 制高露台】登顶',
-              body: progress.activeHint,
+              body: progress.activeHint.replace(/点击【🥾\s*移动】并?/g, ''),
               canvasInchBox: makeTargetBox(2.5),
               pad: 4,
             };
@@ -358,9 +358,9 @@ export const GuidedTutorialOverlay: React.FC<GuidedTutorialOverlayProps> = ({
           return {
             key: `bootcamp_${progress.stageId}_climb_btn`,
             stepBadge,
-            icon: '🥾',
+            icon: '▲',
             title: '攀爬登上南侧废墟【▲ 2F 制高露台】',
-            body: progress.activeHint,
+            body: progress.activeHint.replace(/点击【🥾\s*移动】并?/g, ''),
             domId: 'cmd-move-btn',
             pad: 6,
           };
