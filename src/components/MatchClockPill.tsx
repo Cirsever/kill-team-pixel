@@ -4,6 +4,7 @@ import {
   createTurnClockState,
   type ChessClockEvent,
 } from '../engine/chessClock';
+import { sfx } from '../engine/sfx';
 
 function formatClockMmSs(totalSeconds: number): string {
   const clean = Math.max(0, Math.floor(totalSeconds));
@@ -92,6 +93,14 @@ export const MatchClockPill = React.memo(function MatchClockPill({
             : ('step' as const),
       };
       const { next, event } = advanceChessClockOneSecond(currentState, cfg);
+      if (
+        event !== 'blitz_timeout' &&
+        next.stepLeft !== stepRef.current &&
+        ((next.phase === 'blitz' && next.stepLeft > 0 && next.stepLeft <= 10) ||
+          (next.phase === 'step' && next.stepLeft > 0 && next.stepLeft <= 5))
+      ) {
+        sfx.playClockWarningTick(next.stepLeft <= 3);
+      }
       if (next.stepLeft !== stepRef.current) {
         stepRef.current = next.stepLeft;
         setTickState({ turnKey: clockTurnKey, stepLeft: next.stepLeft });

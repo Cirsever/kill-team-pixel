@@ -64,7 +64,7 @@ interface ReleaseVerifierModule {
   }) => ReleaseVerificationReport;
 }
 
-const ALL_41_RULE_IDS = [
+const ALL_42_RULE_IDS = [
   'INV-01',
   'INV-02',
   'INV-03',
@@ -90,6 +90,7 @@ const ALL_41_RULE_IDS = [
   'INV-23',
   'INV-24',
   'INV-25',
+  'INV-26',
   'WX-01',
   'WX-02',
   'WX-03',
@@ -108,7 +109,7 @@ const ALL_41_RULE_IDS = [
   'WX-16',
 ] as const;
 
-type RuleId = (typeof ALL_41_RULE_IDS)[number];
+type RuleId = (typeof ALL_42_RULE_IDS)[number];
 
 function copyTree(srcDir: string, destDir: string, excludeDirNames = new Set<string>()): void {
   if (!fs.existsSync(srcDir)) return;
@@ -142,7 +143,7 @@ async function loadReleaseVerifier(): Promise<ReleaseVerifierModule> {
   return (await import(url)) as ReleaseVerifierModule;
 }
 
-describe('Shift-Left 41-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
+describe('Shift-Left 42-Rule Invariant Linter Mutation Suite (100% Kill Rate)', () => {
   let tmpRoot = '';
   let linter: LinterModule;
 
@@ -156,6 +157,7 @@ describe('Shift-Left 41-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
       path.join(tmpRoot, 'src'),
       new Set(['__tests__'])
     );
+    copyTree(path.join(REPO_ROOT, 'public', 'audio'), path.join(tmpRoot, 'public', 'audio'));
     copyTree(path.join(REPO_ROOT, 'wechat-miniprogram'), path.join(tmpRoot, 'wechat-miniprogram'));
     copyTree(path.join(REPO_ROOT, 'wechat-minigame'), path.join(tmpRoot, 'wechat-minigame'));
   }, 15_000);
@@ -183,13 +185,13 @@ describe('Shift-Left 41-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     }
   }
 
-  it('passes 41/41 rules with 0 violations on unmodified temp workspace baseline', () => {
+  it('passes 42/42 rules with 0 violations on unmodified temp workspace baseline', () => {
     const report = linter.runInvariantLinter({ rootDir: tmpRoot });
     expect(report.ok).toBe(true);
-    expect(report.totalRules).toBe(41);
-    expect(report.passedCount).toBe(41);
+    expect(report.totalRules).toBe(42);
+    expect(report.passedCount).toBe(42);
     expect(report.totalViolations).toBe(0);
-    expect(report.results.map((r) => r.id)).toEqual([...ALL_41_RULE_IDS]);
+    expect(report.results.map((r) => r.id)).toEqual([...ALL_42_RULE_IDS]);
   }, 15_000);
 
   interface MutationCase {
@@ -393,6 +395,12 @@ describe('Shift-Left 41-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
         ),
     },
     {
+      ruleId: 'INV-26',
+      relPath: 'public/audio/manifest.json',
+      description: 'flip allQaPassed to false in v4.1 tactical audio manifest',
+      mutate: (raw) => raw.replace('"allQaPassed": true', '"allQaPassed": false'),
+    },
+    {
       ruleId: 'WX-01',
       relPath: 'src/App.tsx',
       description: 'access raw localStorage outside src/platform/**',
@@ -497,8 +505,8 @@ describe('Shift-Left 41-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
     },
   ];
 
-  it('covers every single one of the 41 rule IDs with 100% mutation kill rate', () => {
-    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_41_RULE_IDS]);
+  it('covers every single one of the 42 rule IDs with 100% mutation kill rate', () => {
+    expect(mutationCases.map((c) => c.ruleId)).toEqual([...ALL_42_RULE_IDS]);
 
     let killedCount = 0;
     for (const mc of mutationCases) {
@@ -521,7 +529,7 @@ describe('Shift-Left 41-Rule Invariant Linter Mutation Suite (100% Kill Rate)', 
       });
     }
 
-    expect(killedCount).toBe(41);
+    expect(killedCount).toBe(42);
   }, 30_000);
 });
 

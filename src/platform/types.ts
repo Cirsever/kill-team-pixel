@@ -34,6 +34,7 @@ export interface WebAudioLikeContext {
   readonly currentTime: number;
   readonly state: 'suspended' | 'running' | 'closed';
   readonly destination: AudioNode;
+  readonly sampleRate?: number;
   resume(): Promise<void>;
   suspend?(): Promise<void>;
   createOscillator(): OscillatorNode;
@@ -41,6 +42,9 @@ export interface WebAudioLikeContext {
   createBiquadFilter?(): BiquadFilterNode;
   createBuffer?(numOfChannels: number, length: number, sampleRate: number): AudioBuffer;
   createBufferSource?(): AudioBufferSourceNode;
+  decodeAudioData?(audioData: ArrayBuffer): Promise<AudioBuffer>;
+  createStereoPanner?(): StereoPannerNode;
+  createDynamicsCompressor?(): DynamicsCompressorNode;
 }
 
 export interface RoomEntry {

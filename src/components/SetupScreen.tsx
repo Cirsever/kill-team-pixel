@@ -231,7 +231,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('veteran');
   const [coachMode, setCoachMode] = useState<boolean>(true);
   const [soundMuted, setSoundMuted] = useState<boolean>(sfx.muted);
+  const [bgmMuted, setBgmMuted] = useState<boolean>(sfx.bgmMuted);
   const [llmConfig, setLlmConfig] = useState<LlmAiConfig>(() => loadLlmAiConfig());
+
+  useEffect(() => {
+    sfx.setSoundscapeState('lobby');
+  }, []);
 
   const [selectedRosterIdRaw, setSelectedRosterIdRaw] =
     useState<RosterVariantId>('sw_wolf_scouts');
@@ -705,7 +710,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   };
 
   const handleSetInitialOrder = (templateId: string, order: OrderState) => {
-    sfx.playClick();
+    sfx.playStanceChange(order);
     updateOperativeCustom(templateId, (prev) => ({
       ...prev,
       initialOrder: order,
@@ -1160,11 +1165,17 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
       <TopAccountBar
         profile={profile}
         soundMuted={soundMuted}
+        bgmMuted={bgmMuted}
         coachMode={coachMode}
         llmEnabled={llmConfig.enabled}
         onToggleMute={() => {
           sfx.muted = !soundMuted;
           setSoundMuted(sfx.muted);
+        }}
+        onToggleBgmMute={() => {
+          const next = !bgmMuted;
+          sfx.setBgmMuted(next);
+          setBgmMuted(next);
         }}
         onToggleCoachMode={() => setCoachMode((v) => !v)}
         onResetTutorial={handleResetTutorial}

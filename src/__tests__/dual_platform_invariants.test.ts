@@ -119,6 +119,13 @@ interface LinterModule {
     appSrc: string,
     indexCssSrc: string
   ) => Violation[];
+  checkInv26TacticalAudioAndSoundscape: (
+    audioManifestJson: string | null,
+    audioFilesByteSizes: Record<string, number>,
+    platformAudioSrc: string,
+    sfxSrc: string,
+    appSrc: string
+  ) => Violation[];
   checkWx01NoRawStorage: (files: Record<string, string>) => Violation[];
   checkWx02NoRawAudioContext: (files: Record<string, string>) => Violation[];
   checkWx03NoRawApiFetch: (files: Record<string, string>) => Violation[];
@@ -169,14 +176,14 @@ async function loadServerMerge(): Promise<ServerMergeModule> {
   return (await import(/* @vite-ignore */ modPath)) as ServerMergeModule;
 }
 
-describe('Shift-Left 41-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
-  it('passes all 41 INV-* and WX-* engineering invariants on the live repository', async () => {
+describe('Shift-Left 42-Rule Invariant Linter — Live Repo & Negative "Watch-It-Fail" Suite', () => {
+  it('passes all 42 INV-* and WX-* engineering invariants on the live repository', async () => {
     const linter = await loadLinter();
     const report = linter.runAllInvariantChecks();
 
-    expect(report.totalRules).toBe(41);
+    expect(report.totalRules).toBe(42);
     expect(report.totalViolations).toBe(0);
-    expect(report.passedCount).toBe(41);
+    expect(report.passedCount).toBe(42);
     expect(report.ok).toBe(true);
 
     const ruleIds = report.results.map((r) => r.id);
@@ -193,6 +200,7 @@ describe('Shift-Left 41-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('INV-23');
     expect(ruleIds).toContain('INV-24');
     expect(ruleIds).toContain('INV-25');
+    expect(ruleIds).toContain('INV-26');
     expect(ruleIds).toContain('WX-01');
     expect(ruleIds).toContain('WX-12');
     expect(ruleIds).toContain('WX-13');
@@ -201,7 +209,7 @@ describe('Shift-Left 41-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(ruleIds).toContain('WX-16');
   });
 
-  it('catches synthetic INV-01..25 regressions ("watch-it-fail")', async () => {
+  it('catches synthetic INV-01..26 regressions ("watch-it-fail")', async () => {
     const linter = await loadLinter();
 
     // INV-01: stance terminology
@@ -649,6 +657,86 @@ describe('Shift-Left 41-Rule Invariant Linter — Live Repo & Negative "Watch-It
       `@media (min-width: 640px) and (max-width: 1079px) { .battle-main-grid { display: grid; } }\n@media (min-width: 1080px) { .battle-main-grid { display: grid; } }`
     );
     expect(goodInv25Violations).toEqual([]);
+
+    // INV-26: v4.1 Tactical Audio & Adaptive Soundscape (20 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues)
+    const badInv26Manifest = JSON.stringify({
+      allQaPassed: false,
+      assets: [
+        { id: 'amb_lobby_terminal', file: 'amb_lobby_terminal.mp3', channels: 1 },
+        { id: 'ui_tactical_tap', file: 'ui_tactical_tap.mp3', channels: 2 },
+        { id: 'missing_cue', file: 'missing_cue.mp3', channels: 2 },
+      ],
+    });
+    const badInv26Sizes: Record<string, number> = {
+      'amb_lobby_terminal.mp3': 3_100_000,
+      'ui_tactical_tap.mp3': 512,
+    };
+    const badInv26Violations = linter.checkInv26TacticalAudioAndSoundscape(
+      badInv26Manifest,
+      badInv26Sizes,
+      `export function getContext() { return null; }`,
+      `class SfxEngine { public playClick() {} }`,
+      `export function App() { sfx.playClick(); return null; }`
+    );
+    expect(badInv26Violations.length).toBeGreaterThanOrEqual(22);
+    expect(badInv26Violations.some((v) => v.detail.includes('allQaPassed === true'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('exactly 20 assets'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('channels === 2'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('below minimum 1024 bytes'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('Missing stereo MP3 asset file'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('3000000 byte budget'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('canLoadExternalAudio'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('loadAudioBuffer'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('__KT_STANDALONE_SINGLEFILE__'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('setSoundscapeState') && v.file === 'src/engine/sfx.ts')).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('bgmMuted'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('setBgmMuted'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('playClockWarningTick'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('kt_audio_prefs_v41'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('playStanceChange') && v.file === 'src/App.tsx')).toBe(true);
+
+    const goodInv26Assets = Array.from({ length: 20 }, (_, i) => ({
+      id: `cue_${i}`,
+      file: `cue_${i}.mp3`,
+      channels: 2,
+    }));
+    const goodInv26Sizes = Object.fromEntries(
+      goodInv26Assets.map((a) => [a.file, 8192])
+    );
+    const goodInv26Violations = linter.checkInv26TacticalAudioAndSoundscape(
+      JSON.stringify({ allQaPassed: true, assets: goodInv26Assets }),
+      goodInv26Sizes,
+      [
+        `function canLoadExternalAudio() { return !globalThis.__KT_STANDALONE_SINGLEFILE__; }`,
+        `async function loadAudioBuffer() { return null; }`,
+        `export const platformAudio = { canLoadExternalAudio, loadAudioBuffer };`,
+      ].join('\n'),
+      [
+        `export const AUDIO_PREFS_STORAGE_KEY = 'kt_audio_prefs_v41';`,
+        `class SfxEngine {`,
+        `  public get bgmMuted() { return false; }`,
+        `  public setBgmMuted() {}`,
+        `  public setSoundscapeState() {}`,
+        `  public playPhaseTransition() {}`,
+        `  public playTurnReady() {}`,
+        `  public playTargetLock() {}`,
+        `  public playObjectiveCapture() {}`,
+        `  public playStanceChange() {}`,
+        `  public playClockWarningTick() {}`,
+        `}`,
+      ].join('\n'),
+      [
+        `export function App() {`,
+        `  sfx.setSoundscapeState('lobby');`,
+        `  sfx.playTurnReady();`,
+        `  sfx.playPhaseTransition();`,
+        `  sfx.playObjectiveCapture();`,
+        `  sfx.playStanceChange('conceal');`,
+        `  return null;`,
+        `}`,
+      ].join('\n')
+    );
+    expect(goodInv26Violations).toEqual([]);
   });
 
   it('catches synthetic WX-01..14 dual-platform regressions ("watch-it-fail")', async () => {

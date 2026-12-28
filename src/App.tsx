@@ -336,6 +336,77 @@ export function App() {
 
   const [minimizeGameOverModal, setMinimizeGameOverModal] = useState(false);
   const [soundMuted, setSoundMuted] = useState(sfx.muted);
+  const [bgmMuted, setBgmMuted] = useState<boolean>(sfx.bgmMuted);
+  const soundscapeScreen = gameState?.screen ?? 'setup';
+  const soundscapePhase = gameState?.phase ?? 'deployment';
+  const soundscapeTp = gameState?.turningPoint ?? 1;
+  const soundscapeHasDuel = Boolean(
+    gameState?.shootingModal || gameState?.meleeModal
+  );
+
+  useEffect(() => {
+    if (soundscapeScreen !== 'battle') {
+      sfx.setSoundscapeState('lobby');
+      return;
+    }
+    if (soundscapeHasDuel || soundscapeTp >= 4) {
+      sfx.setSoundscapeState('battle_duel_or_endgame');
+    } else if (soundscapePhase === 'firefight') {
+      sfx.setSoundscapeState('battle_firefight');
+    } else {
+      sfx.setSoundscapeState('battle_deploy');
+    }
+  }, [soundscapeScreen, soundscapePhase, soundscapeTp, soundscapeHasDuel]);
+
+  const prevAudioCueStateRef = useRef<{
+    screen: GameState['screen'];
+    turningPoint: number;
+    phase: GameState['phase'];
+    activeTurnSide: GameState['activeTurnSide'];
+    winner: GameState['winner'];
+  } | null>(null);
+
+  useEffect(() => {
+    if (!gameState) {
+      prevAudioCueStateRef.current = null;
+      return;
+    }
+    const cur = {
+      screen: gameState.screen,
+      turningPoint: gameState.turningPoint,
+      phase: gameState.phase,
+      activeTurnSide: gameState.activeTurnSide,
+      winner: gameState.winner,
+    };
+    const prev = prevAudioCueStateRef.current;
+    prevAudioCueStateRef.current = cur;
+    if (!prev) return;
+
+    if (prev.screen === 'battle' && cur.screen === 'gameover') {
+      const isPlayerWin =
+        cur.winner === 'player' ||
+        gameState.gameOverReason === 'puzzle_solved' ||
+        gameState.gameOverReason === 'resign_enemy';
+      if (isPlayerWin) {
+        sfx.playObjectiveCapture();
+      } else {
+        sfx.playPhaseTransition();
+      }
+      return;
+    }
+
+    if (prev.screen === 'battle' && cur.screen === 'battle') {
+      if (prev.turningPoint !== cur.turningPoint || prev.phase !== cur.phase) {
+        sfx.playPhaseTransition();
+      } else if (
+        cur.phase === 'firefight' &&
+        prev.activeTurnSide === 'enemy' &&
+        cur.activeTurnSide === 'player'
+      ) {
+        sfx.playTurnReady();
+      }
+    }
+  }, [gameState]);
   const [combatBurstSignal, setCombatBurstSignal] =
     useState<CombatVisualBurstSignal | null>(null);
   const [sceneCurtain, setSceneCurtain] = useState<{
@@ -568,6 +639,8 @@ export function App() {
     setRewardSummary(null);
     setShowQuickChat(false);
     setShowBattleMenu(false);
+    setSoundMuted(sfx.muted);
+    setBgmMuted(sfx.bgmMuted);
     setShowPuzzleHint(false);
     setMinimizeGameOverModal(false);
     setInspectedOpUid(null);
@@ -1201,7 +1274,7 @@ export function App() {
   }, []);
 
   const handleDeclareOrder = (uid: string, nextOrder: OrderState) => {
-    sfx.playClick();
+    sfx.playStanceChange(nextOrder);
     setGameState((prev) => {
       if (!prev) return prev;
       const updated =
@@ -3111,7 +3184,7 @@ export function App() {
   })();
 
   const handleRevealTacOp = (side: TeamSide = 'player') => {
-    sfx.playClick();
+    sfx.playObjectiveCapture();
     setGameState((p) => {
       if (!p) return p;
       if (side === 'enemy') {
@@ -3245,7 +3318,7 @@ export function App() {
   const handleTriggerObjectiveMission = (objId: 'A' | 'B' | 'C') => {
     if (!activeOp || activeOp.ap < 1) return;
     pushUndoSnapshot(gameState);
-    sfx.playStormOrBuff();
+    sfx.playObjectiveCapture();
     setShowInteractTray(false);
     setGameState((p) =>
       p
@@ -3627,6 +3700,8 @@ export function App() {
               className={`topbar-icon-btn menu-btn ${showBattleMenu ? 'active' : ''}`}
               onClick={() => {
                 sfx.playClick();
+                setSoundMuted(sfx.muted);
+                setBgmMuted(sfx.bgmMuted);
                 setShowBattleMenu((v) => !v);
               }}
               aria-label="战术菜单"
@@ -5619,6 +5694,19 @@ export function App() {
                 }}
               >
                 {soundMuted ? '🔇 音效:关' : '🔊 音效:开'}
+              </button>
+
+              <button
+                id="battle-bgm-mute-btn"
+                type="button"
+                className="bms-action-btn"
+                onClick={() => {
+                  const next = !bgmMuted;
+                  sfx.setBgmMuted(next);
+                  setBgmMuted(next);
+                }}
+              >
+                {bgmMuted ? '🔇 背景音:关' : '🎵 背景音:开'}
               </button>
             </div>
 

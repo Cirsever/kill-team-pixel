@@ -762,6 +762,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   }>({ key: ruleScopeKey, stack: [] });
 
   useEffect(() => {
+    sfx.playTargetLock();
     if (seq.attackDice.length > 0 && seq.stage === 'roll_defense') {
       sfx.playDiceClatter(seq.attackDice.length);
     }
@@ -1544,6 +1545,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
   }>({ key: ruleScopeKey, stack: [] });
 
   useEffect(() => {
+    sfx.playTargetLock();
     if (duel.attackerRawRolls.length > 0 && duel.stage === 'roll_defender') {
       sfx.playDiceClatter(duel.attackerRawRolls.length);
     }

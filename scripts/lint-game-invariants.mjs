@@ -2,8 +2,8 @@
 /**
  * Kill Team: Chibi Ops — Shift-Left Engineering & Dual-Platform Invariant Linter.
  *
- * Pure Node.js (zero external npm deps). Enforces 41 hard gates:
- *   - INV-01..25: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast, 6 pure TS engine layers, standalone client architecture, mobile viewport/tactical snap/anti-clipping, compact killteam.cn datacards/zero-icon glossary, v4 dark tactical terminal lobby + 1:1 token renderer + threat telemetry + smart dice + 3-form-factor split-screen & cross-file parity
+ * Pure Node.js (zero external npm deps). Enforces 42 hard gates:
+ *   - INV-01..26: Gameplay rules, KT3E multi-rule guards, progression/economy safety, engine lifecycle safety, visual budget, UI polish, single floating AI toast, 6 pure TS engine layers, standalone client architecture, mobile viewport/tactical snap/anti-clipping, compact killteam.cn datacards/zero-icon glossary, v4 dark tactical terminal lobby + 1:1 token renderer + threat telemetry + smart dice + 3-form-factor split-screen, v4.1 tactical audio & adaptive soundscape & cross-file parity
  *   - WX-01..16 : Web + WeChat Mini-Program + WeChat Mini-Game + Static-Host & Standalone Zero-404 portability & safety
  *
  * Exports every rule checker so Vitest can prove negative ("watch-it-fail") detection.
@@ -3233,7 +3233,218 @@ export function checkInv25TacticalTerminalAndThreeFormFactorSplit(
   return violations;
 }
 
-// ==================== MASTER RUNNER (ALL 41 RULES) ====================
+/** INV-26: v4.1 Tactical Audio & Adaptive Soundscape (20 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues) */
+export function checkInv26TacticalAudioAndSoundscape(
+  audioManifestJson,
+  audioFilesByteSizes,
+  platformAudioSrc,
+  sfxSrc,
+  appSrc
+) {
+  const violations = [];
+  const MAX_TOTAL_AUDIO_BYTES = 3_000_000;
+  const MIN_ASSET_BYTES = 1024;
+  const EXPECTED_ASSET_COUNT = 20;
+
+  // Sub-check 1: public/audio/manifest.json & 20 stereo MP3 files on disk
+  if (typeof audioManifestJson !== 'string' || audioManifestJson.trim().length === 0) {
+    violations.push({
+      file: 'public/audio/manifest.json',
+      line: 1,
+      detail: 'Missing public/audio/manifest.json for v4.1 tactical audio pack (INV-26)',
+    });
+  } else {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(audioManifestJson);
+    } catch (err) {
+      violations.push({
+        file: 'public/audio/manifest.json',
+        line: 1,
+        detail: `Invalid JSON in public/audio/manifest.json: ${err instanceof Error ? err.message : String(err)} (INV-26)`,
+      });
+    }
+
+    if (parsed !== null) {
+      if (parsed?.allQaPassed !== true) {
+        violations.push({
+          file: 'public/audio/manifest.json',
+          line: 1,
+          detail: 'public/audio/manifest.json must report allQaPassed === true (INV-26)',
+        });
+      }
+
+      const assets = Array.isArray(parsed?.assets) ? parsed.assets : null;
+      if (!assets || assets.length !== EXPECTED_ASSET_COUNT) {
+        violations.push({
+          file: 'public/audio/manifest.json',
+          line: 1,
+          detail: `public/audio/manifest.json must list exactly ${EXPECTED_ASSET_COUNT} assets (found ${assets ? assets.length : 'non-array'}) (INV-26)`,
+        });
+      }
+
+      if (assets) {
+        const sizeMap =
+          audioFilesByteSizes && typeof audioFilesByteSizes === 'object'
+            ? audioFilesByteSizes
+            : {};
+        const seenFiles = new Set();
+        let totalBytes = 0;
+
+        for (const asset of assets) {
+          const file = typeof asset?.file === 'string' ? asset.file.trim() : '';
+          if (!file || !file.endsWith('.mp3') || file.includes('/') || file.includes('..')) {
+            violations.push({
+              file: 'public/audio/manifest.json',
+              line: 1,
+              detail: `Invalid stereo MP3 filename "${String(asset?.file ?? '')}" in public/audio/manifest.json (INV-26)`,
+            });
+            continue;
+          }
+          if (seenFiles.has(file)) {
+            violations.push({
+              file: 'public/audio/manifest.json',
+              line: 1,
+              detail: `Duplicate audio asset filename "${file}" in public/audio/manifest.json (INV-26)`,
+            });
+            continue;
+          }
+          seenFiles.add(file);
+
+          if (asset?.channels !== 2) {
+            violations.push({
+              file: 'public/audio/manifest.json',
+              line: 1,
+              detail: `Audio asset "${file}" must be stereo (channels === 2, got ${String(asset?.channels)}) (INV-26)`,
+            });
+          }
+
+          if (
+            !Object.prototype.hasOwnProperty.call(sizeMap, file) ||
+            typeof sizeMap[file] !== 'number' ||
+            !Number.isFinite(sizeMap[file])
+          ) {
+            violations.push({
+              file: `public/audio/${file}`,
+              line: 1,
+              detail: `Missing stereo MP3 asset file public/audio/${file} listed in manifest.json (INV-26)`,
+            });
+          } else if (sizeMap[file] < MIN_ASSET_BYTES) {
+            violations.push({
+              file: `public/audio/${file}`,
+              line: 1,
+              detail: `Audio asset public/audio/${file} size ${sizeMap[file]} bytes is below minimum ${MIN_ASSET_BYTES} bytes (INV-26)`,
+            });
+          } else {
+            totalBytes += sizeMap[file];
+          }
+        }
+
+        if (totalBytes >= MAX_TOTAL_AUDIO_BYTES) {
+          violations.push({
+            file: 'public/audio/manifest.json',
+            line: 1,
+            detail: `Total public/audio/*.mp3 payload ${totalBytes} bytes exceeds < ${MAX_TOTAL_AUDIO_BYTES} byte budget (INV-26)`,
+          });
+        }
+      }
+    }
+  }
+
+  // Sub-check 2: src/platform/audio.ts defines/exports canLoadExternalAudio & loadAudioBuffer + checks __KT_STANDALONE_SINGLEFILE__
+  const platClean = stripJsCommentsPreservingLines(platformAudioSrc ?? '');
+  const platExportIdx = platClean.indexOf('export const platformAudio');
+  const platExportBlock =
+    platExportIdx !== -1 ? (extractAfterEqualsBraceBlock(platClean, platExportIdx) ?? '') : '';
+
+  const hasCanLoadExternalAudio =
+    /(?:async\s+)?(?:function|const)\s+canLoadExternalAudio\b/.test(platClean) &&
+    (/export\s+(?:async\s+)?(?:function|const)\s+canLoadExternalAudio\b/.test(platClean) ||
+      /\bcanLoadExternalAudio\b/.test(platExportBlock));
+  if (!hasCanLoadExternalAudio) {
+    violations.push({
+      file: 'src/platform/audio.ts',
+      line: 1,
+      detail: 'src/platform/audio.ts must define and export canLoadExternalAudio (INV-26)',
+    });
+  }
+
+  const hasLoadAudioBuffer =
+    /(?:async\s+)?(?:function|const)\s+loadAudioBuffer\b/.test(platClean) &&
+    (/export\s+(?:async\s+)?(?:function|const)\s+loadAudioBuffer\b/.test(platClean) ||
+      /\bloadAudioBuffer\b/.test(platExportBlock));
+  if (!hasLoadAudioBuffer) {
+    violations.push({
+      file: 'src/platform/audio.ts',
+      line: 1,
+      detail: 'src/platform/audio.ts must define and export loadAudioBuffer (INV-26)',
+    });
+  }
+
+  const hasStandaloneAudioGuard =
+    /\.__KT_STANDALONE_SINGLEFILE__\b|typeof\s+__KT_STANDALONE_SINGLEFILE__\b/.test(platClean);
+  if (!hasStandaloneAudioGuard) {
+    violations.push({
+      file: 'src/platform/audio.ts',
+      line: 1,
+      detail:
+        'src/platform/audio.ts must check __KT_STANDALONE_SINGLEFILE__ to guarantee zero-404 offline standalone HTML behavior (INV-26)',
+    });
+  }
+
+  // Sub-check 3: src/engine/sfx.ts defines required soundscape/cue APIs and kt_audio_prefs_v41 key
+  const sfxClean = stripJsCommentsPreservingLines(sfxSrc ?? '');
+  const requiredSfxSymbols = [
+    { name: 'setSoundscapeState', re: /(?:public\s+|async\s+)?(?:function\s+)?setSoundscapeState\s*\(/ },
+    { name: 'bgmMuted', re: /(?:public\s+)?get\s+bgmMuted\s*\(|\bbgmMuted\s*(?::|=)/ },
+    { name: 'setBgmMuted', re: /(?:public\s+|async\s+)?(?:function\s+)?setBgmMuted\s*\(/ },
+    { name: 'playPhaseTransition', re: /(?:public\s+|async\s+)?(?:function\s+)?playPhaseTransition\s*\(/ },
+    { name: 'playTurnReady', re: /(?:public\s+|async\s+)?(?:function\s+)?playTurnReady\s*\(/ },
+    { name: 'playTargetLock', re: /(?:public\s+|async\s+)?(?:function\s+)?playTargetLock\s*\(/ },
+    { name: 'playObjectiveCapture', re: /(?:public\s+|async\s+)?(?:function\s+)?playObjectiveCapture\s*\(/ },
+    { name: 'playStanceChange', re: /(?:public\s+|async\s+)?(?:function\s+)?playStanceChange\s*\(/ },
+    { name: 'playClockWarningTick', re: /(?:public\s+|async\s+)?(?:function\s+)?playClockWarningTick\s*\(/ },
+  ];
+  for (const sym of requiredSfxSymbols) {
+    if (!sym.re.test(sfxClean)) {
+      violations.push({
+        file: 'src/engine/sfx.ts',
+        line: 1,
+        detail: `src/engine/sfx.ts must define ${sym.name} (INV-26)`,
+      });
+    }
+  }
+  if (!/['"`]kt_audio_prefs_v41['"`]/.test(sfxClean)) {
+    violations.push({
+      file: 'src/engine/sfx.ts',
+      line: 1,
+      detail: 'src/engine/sfx.ts must reference storage key "kt_audio_prefs_v41" (INV-26)',
+    });
+  }
+
+  // Sub-check 4: src/App.tsx wires required soundscape & tactical cue calls
+  const appClean = stripJsCommentsPreservingLines(appSrc ?? '');
+  const requiredAppAudioCalls = [
+    'setSoundscapeState',
+    'playTurnReady',
+    'playPhaseTransition',
+    'playObjectiveCapture',
+    'playStanceChange',
+  ];
+  for (const fnName of requiredAppAudioCalls) {
+    if (!new RegExp(`\\b${fnName}\\s*\\(`).test(appClean)) {
+      violations.push({
+        file: 'src/App.tsx',
+        line: 1,
+        detail: `src/App.tsx must wire ${fnName}() into the live battle/lobby lifecycle (INV-26)`,
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ==================== MASTER RUNNER (ALL 42 RULES) ====================
 
 export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}) {
   const { skipWechatJsSyntaxCheck = false } = options;
@@ -3281,6 +3492,18 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
   const envSrc = readRelFile(repoRoot, 'src/platform/env.ts', readCache) ?? '';
   const apiClientSrc = readRelFile(repoRoot, 'src/platform/apiClient.ts', readCache) ?? '';
   const viewportSrc = readRelFile(repoRoot, 'src/platform/viewport.ts', readCache) ?? '';
+  const platformAudioSrc = readRelFile(repoRoot, 'src/platform/audio.ts', readCache) ?? '';
+  const sfxSrc = readRelFile(repoRoot, 'src/engine/sfx.ts', readCache) ?? '';
+  const audioManifestJson = readRelFile(repoRoot, 'public/audio/manifest.json', readCache);
+  const audioDir = path.join(repoRoot, 'public', 'audio');
+  const audioFilesByteSizes = {};
+  if (fs.existsSync(audioDir)) {
+    for (const entry of fs.readdirSync(audioDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.mp3')) {
+        audioFilesByteSizes[entry.name] = fs.statSync(path.join(audioDir, entry.name)).size;
+      }
+    }
+  }
   const tutorialOverlaySrc =
     readRelFile(repoRoot, 'src/components/GuidedTutorialOverlay.tsx', readCache) ?? '';
   const appSrc = readRelFile(repoRoot, 'src/App.tsx', readCache) ?? '';
@@ -3539,6 +3762,17 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
       ),
     },
     {
+      id: 'INV-26',
+      name: 'v4.1 Tactical Audio & Adaptive Soundscape (20 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues)',
+      violations: checkInv26TacticalAudioAndSoundscape(
+        audioManifestJson,
+        audioFilesByteSizes,
+        platformAudioSrc,
+        sfxSrc,
+        appSrc
+      ),
+    },
+    {
       id: 'WX-01',
       name: 'No raw localStorage/sessionStorage outside src/platform/**',
       violations: checkWx01NoRawStorage(nonPlatformMap),
@@ -3655,7 +3889,7 @@ if (isMainModule) {
       : DEFAULT_REPO_ROOT;
   const report = runAllInvariantChecks(cliRoot);
 
-  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (41 Rules) ===');
+  console.log('\n=== Kill Team: Chibi Ops — Shift-Left Invariant Linter (42 Rules) ===');
   for (const r of report.results) {
     const status = r.violations.length === 0 ? 'PASS' : 'FAIL';
     console.log(`  [${status}] ${r.id.padEnd(6)} | ${r.name}`);

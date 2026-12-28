@@ -15,9 +15,11 @@ import type { TacticalLibraryTab } from './TacticalLibraryModal';
 export interface TopAccountBarProps {
   profile: CommanderAccountProfile;
   soundMuted: boolean;
+  bgmMuted?: boolean;
   coachMode: boolean;
   llmEnabled?: boolean;
   onToggleMute: () => void;
+  onToggleBgmMute?: () => void;
   onToggleCoachMode: () => void;
   onResetTutorial: () => void;
   onOpenAuthModal: () => void;
@@ -31,9 +33,11 @@ export interface TopAccountBarProps {
 export const TopAccountBar: React.FC<TopAccountBarProps> = ({
   profile,
   soundMuted,
+  bgmMuted = false,
   coachMode,
   llmEnabled = false,
   onToggleMute,
+  onToggleBgmMute,
   onToggleCoachMode,
   onResetTutorial,
   onOpenAuthModal,
@@ -236,6 +240,22 @@ export const TopAccountBar: React.FC<TopAccountBarProps> = ({
                   {soundMuted ? '已静音' : '开启'}
                 </strong>
               </button>
+
+              {onToggleBgmMute && (
+                <button
+                  id="top-bgm-mute-btn"
+                  type="button"
+                  className="hub-popover-item"
+                  onClick={() => {
+                    onToggleBgmMute();
+                  }}
+                >
+                  <span>战区背景音</span>
+                  <strong className={!bgmMuted ? 'status-on' : 'status-off'}>
+                    {bgmMuted ? '已静音' : '开启'}
+                  </strong>
+                </button>
+              )}
 
               <button
                 id="settings-toggle-coach-btn"
