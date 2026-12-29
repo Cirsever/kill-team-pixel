@@ -306,6 +306,13 @@ export const KtOperativeCard: React.FC<KtOperativeCardProps> = ({
   const aplValue = liveInstance
     ? `${liveInstance.ap}/${liveInstance.maxAp}`
     : String(template.apl);
+  const isAplEmpty = Boolean(liveInstance && liveInstance.ap <= 0);
+  const aplPipTotal = liveInstance
+    ? Math.min(5, Math.max(liveInstance.maxAp, liveInstance.ap, 1))
+    : Math.min(5, Math.max(template.apl, 1));
+  const aplPipFilled = liveInstance
+    ? Math.max(0, liveInstance.ap)
+    : Math.max(0, template.apl);
   const saveValue = `${template.save}+${
     template.invulnSave ? `/${template.invulnSave}+*` : ''
   }`;
@@ -337,6 +344,24 @@ export const KtOperativeCard: React.FC<KtOperativeCardProps> = ({
         </div>
         {liveInstance && (
           <div className="ktcn-status-pills">
+            <span
+              className={`ktcn-status-pill ${
+                liveInstance.ap > 0 ? 'is-ap-active' : 'is-ap-empty'
+              }`}
+              aria-label={`行动点 ${liveInstance.ap}/${liveInstance.maxAp}`}
+            >
+              <span>
+                AP {liveInstance.ap}/{liveInstance.maxAp}
+              </span>
+              <span className="ktcn-ap-pips" aria-hidden="true">
+                {Array.from({ length: aplPipTotal }, (_, idx) => (
+                  <span
+                    key={idx}
+                    className={`ktcn-ap-pip${idx < aplPipFilled ? ' is-on' : ''}`}
+                  />
+                ))}
+              </span>
+            </span>
             <span
               className={`ktcn-status-pill ${
                 liveInstance.order === 'engage' ? 'is-engage' : 'is-conceal'
@@ -435,9 +460,25 @@ export const KtOperativeCard: React.FC<KtOperativeCardProps> = ({
       {isExpanded && (
         <div className="ktcn-card-body">
           <dl className="ktcn-stat-strip">
-            <div className="ktcn-stat-cell">
+            <div
+              className={`ktcn-stat-cell is-apl${
+                isAplEmpty ? ' is-apl-empty' : ''
+              }`}
+            >
               <dt>APL</dt>
-              <dd>{aplValue}</dd>
+              <dd>
+                <span className="ktcn-apl-val">{aplValue}</span>
+                <span className="ktcn-ap-pips is-stat" aria-hidden="true">
+                  {Array.from({ length: aplPipTotal }, (_, idx) => (
+                    <span
+                      key={idx}
+                      className={`ktcn-ap-pip${
+                        idx < aplPipFilled ? ' is-on' : ''
+                      }`}
+                    />
+                  ))}
+                </span>
+              </dd>
             </div>
             <div className="ktcn-stat-cell">
               <dt>移动</dt>

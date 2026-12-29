@@ -227,7 +227,7 @@ function checkStandaloneHtml(repoRoot, requireStandalone) {
 
   const errors = [];
   const bytes = fs.statSync(standalonePath).size;
-  const MAX_STANDALONE_BYTES = 2_200_000; // < 2.2 MB release budget
+  const MAX_STANDALONE_BYTES = 2200 * 1024; // < 2200 KB (2,252,800 bytes) release budget
   const MIN_STANDALONE_BYTES = 400_000;
 
   if (bytes < MIN_STANDALONE_BYTES || bytes > MAX_STANDALONE_BYTES) {

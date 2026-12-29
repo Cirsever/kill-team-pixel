@@ -1,5 +1,5 @@
-// Hybrid v4.1 Stereo Sample + Multi-Layer Acoustic WebAudio Soundscape Engine
-// Strictly platform-agnostic (zero window/document/navigator/wx/fetch/localStorage/AudioContext).
+// Hybrid v4.2 Stereo Sample + Multi-Layer Acoustic WebAudio Soundscape Engine
+// Strictly platform-agnostic (zero browser/DOM/WeChat globals or raw fetch/storage/AudioContext).
 import { platformAudio, platformStorage, type WebAudioLikeContext } from '../platform';
 
 export type CosmeticAudioPreset = 'standard' | 'plasma' | 'waaagh' | 'imperial' | 'soulfire';
@@ -12,7 +12,15 @@ export type SoundscapeMode =
   | 'battle_firefight'
   | 'battle_duel_or_endgame';
 
-export type AmbientStemId = 'amb_lobby_terminal' | 'amb_killzone_base' | 'amb_combat_pulse';
+export type KillzoneAudioTheme = 'volkus' | 'gallowdark' | 'fenris_rig' | 'armageddon';
+
+export type AmbientStemId =
+  | 'amb_lobby_terminal'
+  | 'amb_killzone_base'
+  | 'amb_map_gallowdark'
+  | 'amb_map_fenris_rig'
+  | 'amb_map_armageddon'
+  | 'amb_combat_pulse';
 
 export type AudioCueId =
   | AmbientStemId
@@ -27,6 +35,11 @@ export type AudioCueId =
   | 'sfx_dice_clatter'
   | 'sfx_move_step'
   | 'sfx_ploy_activate'
+  | 'sfx_door_hatch'
+  | 'sfx_climb_vantage'
+  | 'sfx_reroll_die'
+  | 'sfx_unit_down'
+  | 'sfx_snap_tick'
   | 'sfx_shoot_kinetic'
   | 'sfx_shoot_energy'
   | 'sfx_melee_slash'
@@ -39,42 +52,69 @@ export const AUDIO_PREFS_STORAGE_KEY = 'kt_audio_prefs_v41';
 export const AMBIENT_STEM_IDS: readonly AmbientStemId[] = [
   'amb_lobby_terminal',
   'amb_killzone_base',
+  'amb_map_gallowdark',
+  'amb_map_fenris_rig',
+  'amb_map_armageddon',
   'amb_combat_pulse',
 ] as const;
 
 export const AUDIO_ASSET_IDS: readonly AudioCueId[] = [
   ...AMBIENT_STEM_IDS,
-  'cue_phase_tp', // 3
-  'cue_turn_ready', // 4
-  'cue_target_lock', // 5
-  'cue_objective_vp', // 6
-  'cue_clock_tick', // 7
-  'ui_tactical_tap', // 8
-  'sfx_stance_conceal', // 9
-  'sfx_stance_engage', // 10
-  'sfx_dice_clatter', // 11
-  'sfx_move_step', // 12
-  'sfx_ploy_activate', // 13
-  'sfx_shoot_kinetic', // 14
-  'sfx_shoot_energy', // 15
-  'sfx_melee_slash', // 16
-  'sfx_melee_parry', // 17
-  'sfx_explosion', // 18
-  'sfx_crit_hit', // 19
+  'cue_phase_tp',
+  'cue_turn_ready',
+  'cue_target_lock',
+  'cue_objective_vp',
+  'cue_clock_tick',
+  'ui_tactical_tap',
+  'sfx_stance_conceal',
+  'sfx_stance_engage',
+  'sfx_dice_clatter',
+  'sfx_move_step',
+  'sfx_ploy_activate',
+  'sfx_door_hatch',
+  'sfx_climb_vantage',
+  'sfx_reroll_die',
+  'sfx_unit_down',
+  'sfx_snap_tick',
+  'sfx_shoot_kinetic',
+  'sfx_shoot_energy',
+  'sfx_melee_slash',
+  'sfx_melee_parry',
+  'sfx_explosion',
+  'sfx_crit_hit',
 ] as const;
 
 export const AUDIO_ASSET_URLS: Readonly<Record<AudioCueId, string>> = Object.fromEntries(
   AUDIO_ASSET_IDS.map((id) => [id, `./audio/${id}.mp3`])
 ) as Readonly<Record<AudioCueId, string>>;
 
+export const MAP_AMBIENT_STEM_BY_THEME: Readonly<Record<KillzoneAudioTheme, AmbientStemId>> = {
+  volkus: 'amb_killzone_base',
+  gallowdark: 'amb_map_gallowdark',
+  fenris_rig: 'amb_map_fenris_rig',
+  armageddon: 'amb_map_armageddon',
+};
+
+export function resolveKillzoneAudioTheme(killzoneId?: string | null): KillzoneAudioTheme {
+  const id = (killzoneId ?? '').trim().toLowerCase();
+  if (id === 'gallowdark') return 'gallowdark';
+  if (id === 'fenris_rig') return 'fenris_rig';
+  if (id.startsWith('armageddon')) return 'armageddon';
+  return 'volkus';
+}
+
 const mix = (
-  amb_lobby_terminal: number,
-  amb_killzone_base: number,
-  amb_combat_pulse: number
+  lobby: number,
+  envGain: number,
+  pulse: number,
+  theme: KillzoneAudioTheme = 'volkus'
 ): Readonly<Record<AmbientStemId, number>> => ({
-  amb_lobby_terminal,
-  amb_killzone_base,
-  amb_combat_pulse,
+  amb_lobby_terminal: lobby,
+  amb_killzone_base: theme === 'volkus' ? envGain : 0,
+  amb_map_gallowdark: theme === 'gallowdark' ? envGain : 0,
+  amb_map_fenris_rig: theme === 'fenris_rig' ? envGain : 0,
+  amb_map_armageddon: theme === 'armageddon' ? envGain : 0,
+  amb_combat_pulse: pulse,
 });
 
 export const SOUNDSCAPE_MIX_TARGETS: Readonly<
@@ -87,6 +127,15 @@ export const SOUNDSCAPE_MIX_TARGETS: Readonly<
   battle_duel_or_endgame: mix(0, 0.18, 0.32),
 };
 
+function resolveSoundscapeMixTargets(
+  mode: SoundscapeMode,
+  theme: KillzoneAudioTheme
+): Readonly<Record<AmbientStemId, number>> {
+  const base = SOUNDSCAPE_MIX_TARGETS[mode];
+  if (mode === 'off' || mode === 'lobby' || theme === 'volkus') return base;
+  return mix(0, base.amb_killzone_base, base.amb_combat_pulse, theme);
+}
+
 // [droneHz, fifthHz, pulseHz, filterHz, gain]
 const FALLBACK_BED_PARAMS: Readonly<
   Record<Exclude<SoundscapeMode, 'off'>, readonly [number, number, number, number, number]>
@@ -98,6 +147,7 @@ const FALLBACK_BED_PARAMS: Readonly<
 };
 
 const DEFAULT_DEBOUNCE_MS = 30;
+const SNAP_TICK_DEBOUNCE_MS = 60;
 const CROSSFADE_SECONDS = 0.6;
 const SIN: OscillatorType = 'sine';
 const TRI: OscillatorType = 'triangle';
@@ -105,6 +155,16 @@ const SAW: OscillatorType = 'sawtooth';
 const LP: BiquadFilterType = 'lowpass';
 const BP: BiquadFilterType = 'bandpass';
 const HP: BiquadFilterType = 'highpass';
+
+// [droneMult, fifthMult, pulseMult, filterMult, filterQ, filterType]
+const FALLBACK_THEME_PROFILES: Readonly<
+  Record<KillzoneAudioTheme, readonly [number, number, number, number, number, BiquadFilterType]>
+> = {
+  volkus: [1, 1, 1, 1, 1.4, LP],
+  gallowdark: [1.14, 1.07, 0.92, 0.85, 4.4, BP],
+  fenris_rig: [1.26, 1.12, 1.18, 1.85, 2.2, LP],
+  armageddon: [0.76, 0.96, 0.72, 0.62, 1.8, LP],
+};
 
 interface PersistedAudioPrefs {
   sfxMuted: boolean;
@@ -128,6 +188,7 @@ type FallbackBedTuple = [
 let sfxMuted = false;
 let bgmMutedState = false;
 let soundscapeMode: SoundscapeMode = 'off';
+let mapAudioTheme: KillzoneAudioTheme = 'volkus';
 
 let boundCtx: WebAudioLikeContext | null = null;
 let masterBus: GainNode | null = null;
@@ -364,10 +425,10 @@ function prewarmPack(): void {
   for (const cueId of AUDIO_ASSET_IDS) requestCueLoad(cueId, ctx);
 }
 
-function shouldDebounce(key: string): boolean {
+function shouldDebounce(key: string, windowMs = DEFAULT_DEBOUNCE_MS): boolean {
   const nowMs = Date.now();
   const prev = lastPlayMs.get(key);
-  if (prev !== undefined && nowMs - prev < DEFAULT_DEBOUNCE_MS) return true;
+  if (prev !== undefined && nowMs - prev < windowMs) return true;
   lastPlayMs.set(key, nowMs);
   return false;
 }
@@ -437,11 +498,19 @@ function ensureStemHandle(stemId: AmbientStemId, buffer: AudioBuffer): ActiveSte
 function ensureFallbackBed(mode: Exclude<SoundscapeMode, 'off'>): FallbackBedTuple {
   const ctx = boundCtx!;
   const cfg = FALLBACK_BED_PARAMS[mode];
+  const prof = mode === 'lobby' ? FALLBACK_THEME_PROFILES.volkus : FALLBACK_THEME_PROFILES[mapAudioTheme];
+  const freqs = [cfg[0] * prof[0], cfg[1] * prof[1], cfg[2] * prof[2]];
+  const filterHz = cfg[3] * prof[3];
   const now = ctx.currentTime ?? 0;
 
   if (fallbackBed) {
-    for (let i = 0; i < 3; i += 1) setParam((fallbackBed[i + 2] as OscillatorNode).frequency, cfg[i], now);
-    if (fallbackBed[5]) setParam(fallbackBed[5].frequency, cfg[3], now + CROSSFADE_SECONDS, 1);
+    for (let i = 0; i < 3; i += 1) setParam((fallbackBed[i + 2] as OscillatorNode).frequency, freqs[i], now);
+    const f = fallbackBed[5];
+    if (f) {
+      safeOp(() => { f.type = prof[5]; });
+      setParam(f.frequency, filterHz, now + CROSSFADE_SECONDS, 1);
+      setParam(f.Q, prof[4], now);
+    }
     return fallbackBed;
   }
 
@@ -455,7 +524,7 @@ function ensureFallbackBed(mode: Exclude<SoundscapeMode, 'off'>): FallbackBedTup
   for (let i = 0; i < 3; i += 1) {
     const osc = ctx.createOscillator();
     osc.type = oscSpecs[i][0];
-    setParam(osc.frequency, cfg[i], now);
+    setParam(osc.frequency, freqs[i], now);
     const gain = mkGain(oscSpecs[i][1], now);
     connect(osc, gain);
     oscs.push(osc);
@@ -467,9 +536,9 @@ function ensureFallbackBed(mode: Exclude<SoundscapeMode, 'off'>): FallbackBedTup
   if (isFn(ctx.createBiquadFilter)) {
     safeOp(() => {
       const f = ctx.createBiquadFilter!();
-      f.type = LP;
-      setParam(f.frequency, cfg[3], now);
-      setParam(f.Q, 1.4, now);
+      f.type = prof[5];
+      setParam(f.frequency, filterHz, now);
+      setParam(f.Q, prof[4], now);
       filter = f;
     });
   }
@@ -511,7 +580,7 @@ function syncSoundscapeMixer(): void {
 
   const now = ctx.currentTime ?? 0;
   const activeMode = soundscapeMode as Exclude<SoundscapeMode, 'off'>;
-  const targets = SOUNDSCAPE_MIX_TARGETS[activeMode];
+  const targets = resolveSoundscapeMixTargets(activeMode, mapAudioTheme);
 
   if (bgmBus && bgmBusGain < 0.88) {
     rampGainSmooth(bgmBus, bgmBusGain, 0.88, now, 0.35);
@@ -521,14 +590,16 @@ function syncSoundscapeMixer(): void {
   for (const stemId of AMBIENT_STEM_IDS) {
     const targetGain = targets[stemId];
     const buffer = loadedBuffers.get(stemId);
-    const handle = targetGain > 0 && buffer ? ensureStemHandle(stemId, buffer) : activeStems.get(stemId);
-    if (handle) rampHandle(handle, targetGain > 0 && buffer ? targetGain : 0, now);
+    const nextGain = targetGain > 0 && buffer ? targetGain : 0;
+    const handle = nextGain > 0 && buffer ? ensureStemHandle(stemId, buffer) : activeStems.get(stemId);
+    if (handle && Math.abs(handle[1] - nextGain) >= 0.0001) rampHandle(handle, nextGain, now);
   }
 
+  const activeMapStem = MAP_AMBIENT_STEM_BY_THEME[mapAudioTheme];
   const hasSample =
     activeMode === 'lobby'
-      ? loadedBuffers.has(AMBIENT_STEM_IDS[0])
-      : loadedBuffers.has(AMBIENT_STEM_IDS[1]) || loadedBuffers.has(AMBIENT_STEM_IDS[2]);
+      ? loadedBuffers.has('amb_lobby_terminal')
+      : loadedBuffers.has(activeMapStem) || loadedBuffers.has('amb_combat_pulse');
 
   if (!hasSample) {
     fallbackStopTimer = clearTimer(fallbackStopTimer);
@@ -563,15 +634,15 @@ function routeNodeToSfx(node: AudioNode, pan: number | undefined, atTime: number
 }
 
 function runCue(
-  cueIdx: number,
+  cueId: AudioCueId,
   gain: number,
   fallback: (now: number) => void,
   humanizePitch = false,
-  playbackRate = 1
+  playbackRate = 1,
+  debounceMs = DEFAULT_DEBOUNCE_MS
 ): void {
   const ctx = getCtx();
-  const cueId = AUDIO_ASSET_IDS[cueIdx];
-  if (!ctx || shouldDebounce(cueId)) return;
+  if (!ctx || shouldDebounce(cueId, debounceMs)) return;
   const buffer = loadedBuffers.get(cueId);
   if (!buffer || !isFn(ctx.createBufferSource)) {
     requestCueLoad(cueId, ctx);
@@ -794,6 +865,17 @@ export const sfx = {
     syncSoundscapeMixer();
   },
 
+  getMapAudioTheme(): KillzoneAudioTheme {
+    return mapAudioTheme;
+  },
+
+  setMapAudioTheme(killzoneId?: string | null): void {
+    const next = resolveKillzoneAudioTheme(killzoneId);
+    if (next === mapAudioTheme) return;
+    mapAudioTheme = next;
+    if (canPlayBgm() && soundscapeMode !== 'lobby') syncSoundscapeMixer();
+  },
+
   prewarmAudioPack(): void {
     prewarmPack();
   },
@@ -805,13 +887,14 @@ export const sfx = {
     bgmBusGain = 0.88;
     lastPlayMs.clear();
     soundscapeMode = 'off';
+    mapAudioTheme = 'volkus';
     if (reloadPrefs) loadPersistedPrefs();
     else sfxMuted = bgmMutedState = false;
     registerContextReadyHook();
   },
 
   playClick(): void {
-    runCue(8, 0.56, (t0) => {
+    runCue('ui_tactical_tap', 0.56, (t0) => {
       noise(HP, t0, 0.018, 0.065, 2800, 4200, 1.2);
       tone(TRI, t0, 0.036, 690, 290, 0.065);
       tone(SIN, t0, 0.022, 1480, 1120, 0.032);
@@ -819,7 +902,7 @@ export const sfx = {
   },
 
   playDiceClatter(count = 4): void {
-    runCue(11, 0.78, (now) => {
+    runCue('sfx_dice_clatter', 0.78, (now) => {
       const bounces = Math.min(7, Math.max(3, Math.round(count) + 2));
       for (let i = 0; i < bounces; i += 1) {
         const t0 = now + i * 0.058 + (i % 2) * 0.009;
@@ -832,7 +915,7 @@ export const sfx = {
   },
 
   playCritChime(): void {
-    runCue(19, 0.86, (now) => {
+    runCue('sfx_crit_hit', 0.86, (now) => {
       tone(SIN, now, 0.14, 145, 46, 0.12);
       noise(BP, now, 0.09, 0.065, 2400, 4600, 2);
       playArp(now, [587.33, 880, 1174.66, 1760], 0.042, 0.17, 1.005, 0.065, (i) => (i % 2 ? SIN : TRI), 0.003, 0, 0, 2, 0.008, 0.18);
@@ -840,7 +923,7 @@ export const sfx = {
   },
 
   playMove(): void {
-    runCue(12, 0.72, (base) => {
+    runCue('sfx_move_step', 0.72, (base) => {
       for (let i = 0; i < 2; i += 1) {
         const t0 = base + i * 0.105;
         const pan = i ? 0.14 : -0.14;
@@ -851,7 +934,7 @@ export const sfx = {
   },
 
   playShoot(isPlasma = false): void {
-    runCue(isPlasma ? 15 : 14, 0.85, (now) => {
+    runCue(isPlasma ? 'sfx_shoot_energy' : 'sfx_shoot_kinetic', 0.85, (now) => {
       if (isPlasma) {
         tone(SIN, now, 0.16, 190, 48, 0.11);
         tone(SAW, now, 0.21, 1220, 150, 0.085, 0, LP, 2600, 2.2);
@@ -865,7 +948,7 @@ export const sfx = {
   },
 
   playSlash(): void {
-    runCue(16, 0.84, (now) => {
+    runCue('sfx_melee_slash', 0.84, (now) => {
       noise(BP, now, 0.155, 0.1, 2550, 460, 1.8, -0.15);
       tone(SAW, now + 0.012, 0.13, 360, 88, 0.075, 0, LP, 1150, 1.6);
       metal(now + 0.025, 0.09, 1720, [1, 1.64, 2.31], 0.055, 0.16);
@@ -873,21 +956,21 @@ export const sfx = {
   },
 
   playParry(): void {
-    runCue(17, 0.82, (now) => {
+    runCue('sfx_melee_parry', 0.82, (now) => {
       metal(now, 0.18, 1080, [1, 1.49, 2.28, 3.12], 0.11);
       noise(HP, now, 0.048, 0.085, 3900, 2200, 1.4);
     }, true);
   },
 
   playStormOrBuff(): void {
-    runCue(13, 0.8, (now) => {
+    runCue('sfx_ploy_activate', 0.8, (now) => {
       noise(BP, now, 0.24, 0.055, 620, 1950, 2.2, 0, 0.04);
       playArp(now, [293.66, 440, 587.33], 0.04, 0.22, 1.12, 0.06, (i) => (i === 1 ? TRI : SIN), 0.015);
     });
   },
 
   playExplosion(): void {
-    runCue(18, 0.92, (now) => {
+    runCue('sfx_explosion', 0.92, (now) => {
       tone(SIN, now, 0.42, 128, 26, 0.16);
       noise(LP, now, 0.46, 0.145, 960, 110, 1.2);
       noise(BP, now, 0.048, 0.11, 2200, 780, 1.4);
@@ -895,7 +978,7 @@ export const sfx = {
   },
 
   playStanceChange(order: 'conceal' | 'engage'): void {
-    runCue(order === 'conceal' ? 9 : 10, 0.76, (now) => {
+    runCue(order === 'conceal' ? 'sfx_stance_conceal' : 'sfx_stance_engage', 0.76, (now) => {
       if (order === 'conceal') {
         noise(BP, now, 0.15, 0.075, 1850, 420, 1.9);
         tone(SIN, now, 0.14, 480, 230, 0.062);
@@ -907,7 +990,7 @@ export const sfx = {
   },
 
   playPhaseTransition(): void {
-    runCue(3, 0.82, (now) => {
+    runCue('cue_phase_tp', 0.82, (now) => {
       tone(SIN, now, 0.44, 110, 98, 0.11, 1, 0, 0, 2, 0, 0.025);
       tone(TRI, now + 0.02, 0.4, 165, 147, 0.075, 1, LP, 860, 1.1, 0, 0.03);
       metal(now, 0.28, 330, [1, 1.5, 2.02], 0.055);
@@ -915,31 +998,76 @@ export const sfx = {
   },
 
   playTurnReady(): void {
-    runCue(4, 0.78, (now) => {
+    runCue('cue_turn_ready', 0.78, (now) => {
       playArp(now, [587.33, 880], 0.068, 0.145, 1.008, 0.07, (i) => (i ? TRI : SIN), 0.004);
     });
   },
 
   playTargetLock(): void {
-    runCue(5, 0.74, (now) => {
+    runCue('cue_target_lock', 0.74, (now) => {
       playArp(now, [1320, 1760], 0.048, 0.048, 1.02, 0.058, () => SIN, 0.002);
       noise(HP, now, 0.03, 0.035, 4200);
     });
   },
 
   playObjectiveCapture(): void {
-    runCue(6, 0.84, (now) => {
+    runCue('cue_objective_vp', 0.84, (now) => {
       playArp(now, [440, 659.25, 880], 0.065, 0.24, 1, 0.072, (i) => (i === 2 ? SIN : TRI), 0.008, LP, 2400, 1);
     });
   },
 
   playClockWarningTick(urgent = false): void {
-    runCue(7, urgent ? 0.85 : 0.62, (now) => {
+    runCue('cue_clock_tick', urgent ? 0.85 : 0.62, (now) => {
       const baseFreq = urgent ? 1280 : 880;
       noise(BP, now, 0.018, urgent ? 0.075 : 0.048, urgent ? 3800 : 2600, undefined, 3);
       tone(TRI, now, 0.035, baseFreq, baseFreq * 0.72, urgent ? 0.078 : 0.052);
       if (urgent) tone(SIN, now + 0.048, 0.032, baseFreq * 1.18, baseFreq * 0.9, 0.058);
     }, false, urgent ? 1.14 : 1);
+  },
+
+  playHatchToggle(): void {
+    runCue('sfx_door_hatch', 0.78, (now) => {
+      metal(now, 0.09, 620, [1, 1.47, 2.18], 0.085, -0.1);
+      noise(BP, now + 0.025, 0.22, 0.075, 1650, 520, 2.4, 0.08, 0.015);
+      tone(SIN, now + 0.14, 0.12, 135, 48, 0.095);
+    }, true);
+  },
+
+  playClimbVantage(): void {
+    runCue('sfx_climb_vantage', 0.74, (now) => {
+      noise(BP, now, 0.11, 0.062, 680, 1420, 1.7, -0.12, 0.008);
+      metal(now + 0.065, 0.065, 980, [1, 1.56], 0.055, 0.12);
+      tone(TRI, now + 0.12, 0.11, 190, 310, 0.07, 1);
+      tone(SIN, now + 0.18, 0.08, 128, 56, 0.085);
+    }, true);
+  },
+
+  playRerollDie(): void {
+    runCue('sfx_reroll_die', 0.76, (now) => {
+      for (let i = 0; i < 3; i += 1) {
+        const t0 = now + i * 0.048;
+        const pan = (i - 1) * 0.22;
+        noise(BP, t0, 0.022, 0.07 * (1 - i * 0.12), 2100 + i * 360, 1600, 3.2, pan);
+        tone(TRI, t0, 0.032, 520 + i * 140, 240, 0.058, 0, 0, 0, 2, pan);
+      }
+      tone(SIN, now + 0.11, 0.09, 880, 1174.66, 0.046, 1);
+    }, true);
+  },
+
+  playUnitDown(): void {
+    runCue('sfx_unit_down', 0.88, (now) => {
+      tone(SIN, now, 0.28, 142, 34, 0.14);
+      noise(LP, now, 0.24, 0.1, 880, 140, 1.3);
+      tone(SAW, now + 0.06, 0.34, 340, 82, 0.068, 0, LP, 920, 1.8);
+      metal(now + 0.09, 0.16, 420, [1, 1.38, 1.92], 0.055, 0.1);
+    });
+  },
+
+  playSnapTick(): void {
+    runCue('sfx_snap_tick', 0.48, (now) => {
+      noise(HP, now, 0.012, 0.052, 3600, 5200, 1.4);
+      tone(SIN, now, 0.022, 1620, 1180, 0.045);
+    }, true, 1, SNAP_TICK_DEBOUNCE_MS);
   },
 
   playCosmeticAccent(preset: CosmeticAudioPreset, kind: CosmeticAudioKind = 'hit'): void {

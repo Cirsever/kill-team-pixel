@@ -658,7 +658,7 @@ describe('Shift-Left 42-Rule Invariant Linter — Live Repo & Negative "Watch-It
     );
     expect(goodInv25Violations).toEqual([]);
 
-    // INV-26: v4.1 Tactical Audio & Adaptive Soundscape (20 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues)
+    // INV-26: v4.2 Tactical Audio & Adaptive Soundscape (28 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues)
     const badInv26Manifest = JSON.stringify({
       allQaPassed: false,
       assets: [
@@ -678,9 +678,9 @@ describe('Shift-Left 42-Rule Invariant Linter — Live Repo & Negative "Watch-It
       `class SfxEngine { public playClick() {} }`,
       `export function App() { sfx.playClick(); return null; }`
     );
-    expect(badInv26Violations.length).toBeGreaterThanOrEqual(22);
+    expect(badInv26Violations.length).toBeGreaterThanOrEqual(24);
     expect(badInv26Violations.some((v) => v.detail.includes('allQaPassed === true'))).toBe(true);
-    expect(badInv26Violations.some((v) => v.detail.includes('exactly 20 assets'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('exactly 28 assets'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('channels === 2'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('below minimum 1024 bytes'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('Missing stereo MP3 asset file'))).toBe(true);
@@ -689,13 +689,15 @@ describe('Shift-Left 42-Rule Invariant Linter — Live Repo & Negative "Watch-It
     expect(badInv26Violations.some((v) => v.detail.includes('loadAudioBuffer'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('__KT_STANDALONE_SINGLEFILE__'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('setSoundscapeState') && v.file === 'src/engine/sfx.ts')).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('setMapAudioTheme') && v.file === 'src/engine/sfx.ts')).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('bgmMuted'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('setBgmMuted'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('playClockWarningTick'))).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('kt_audio_prefs_v41'))).toBe(true);
+    expect(badInv26Violations.some((v) => v.detail.includes('setMapAudioTheme') && v.file === 'src/App.tsx')).toBe(true);
     expect(badInv26Violations.some((v) => v.detail.includes('playStanceChange') && v.file === 'src/App.tsx')).toBe(true);
 
-    const goodInv26Assets = Array.from({ length: 20 }, (_, i) => ({
+    const goodInv26Assets = Array.from({ length: 28 }, (_, i) => ({
       id: `cue_${i}`,
       file: `cue_${i}.mp3`,
       channels: 2,
@@ -717,6 +719,7 @@ describe('Shift-Left 42-Rule Invariant Linter — Live Repo & Negative "Watch-It
         `  public get bgmMuted() { return false; }`,
         `  public setBgmMuted() {}`,
         `  public setSoundscapeState() {}`,
+        `  public setMapAudioTheme() {}`,
         `  public playPhaseTransition() {}`,
         `  public playTurnReady() {}`,
         `  public playTargetLock() {}`,
@@ -727,6 +730,7 @@ describe('Shift-Left 42-Rule Invariant Linter — Live Repo & Negative "Watch-It
       ].join('\n'),
       [
         `export function App() {`,
+        `  sfx.setMapAudioTheme('volkus');`,
         `  sfx.setSoundscapeState('lobby');`,
         `  sfx.playTurnReady();`,
         `  sfx.playPhaseTransition();`,

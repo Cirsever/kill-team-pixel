@@ -4,8 +4,9 @@
  * Inspired by clean tabletop schematic conventions (killteam.cn map-legend aesthetic):
  * - Zero vertical standee protrusion so back-row operatives are never occluded.
  * - Exact millimeter base footprint (25mm / 28mm / 32mm / 40mm / 60x35mm oval).
- * - Crisp vector HP arc gauge, Engage/Conceal stance rim, 2F floor badge, callsign,
- *   AP pips, and target brackets — with zero decorative emoji clutter.
+ * - Crisp 360° vector HP arc gauge, Engage ▲ / Conceal ▼ stance rim, whole-piece
+ *   readiness & spent desaturation, reaction badges, 2F floor badge, callsign, and
+ *   target brackets — with zero confusing bar rectangles on the token.
  *
  * Compliant with WX-01 (platformStorage) and WX-06 (no raw document.createElement('canvas')).
  */
@@ -35,6 +36,8 @@ export interface TacticalTokenDrawOptions {
   shootableReticle?: boolean;
   chargeableReticle?: boolean;
   fightableReticle?: boolean;
+  canCounteract?: boolean;
+  isActiveTurnSide?: boolean;
 }
 
 export function readSavedPieceRenderStyle(): PieceRenderStyle {
@@ -540,18 +543,19 @@ export function drawTacticalTokenOperative(
   const { rx, ry } = getTokenBaseRadiiPx(op.template.baseSize, pxPerInch);
   const opFloor = getOperativeFloor(op, killzone);
   const teamColor = op.side === 'player' ? '#38bdf8' : '#f43f5e';
-  const isDone = op.activatedThisTurn && !op.isCounteracting;
-  const baseAlpha = isDone && !opts.isSelected ? 0.62 : 1.0;
+  const isSpent = op.activatedThisTurn && !op.isCounteracting;
+  const isReactive = Boolean(op.isCounteracting || opts.canCounteract || op.onGuard);
+  const baseAlpha = isSpent && !opts.isSelected ? 0.88 : 1.0;
 
   ctx.save();
   ctx.globalAlpha *= baseAlpha;
 
   // 1. Target reticles (clean vector brackets around disc)
   if (opts.fightableReticle) {
-    drawTargetReticleBrackets(ctx, cx, cy, rx, ry, '#f43f5e', 5);
+    drawTargetReticleBrackets(ctx, cx, cy, rx, ry, '#f43f5e', 5.8);
   } else {
     if (opts.shootableReticle) {
-      drawTargetReticleBrackets(ctx, cx, cy, rx, ry, '#34d399', 4.5);
+      drawTargetReticleBrackets(ctx, cx, cy, rx, ry, '#34d399', 5.2);
     }
     if (opts.chargeableReticle) {
       drawTargetReticleBrackets(
@@ -561,18 +565,94 @@ export function drawTacticalTokenOperative(
         rx,
         ry,
         '#f59e0b',
-        opts.shootableReticle ? 7.5 : 4.5
+        opts.shootableReticle ? 8.2 : 5.2
       );
     }
   }
 
-  // 2. Selection / Hover outer ring
+  // 2. Whole-piece Activation Readiness / Reaction Outer Halo
+  if (!isSpent && !op.isCounteracting) {
+    // Luminous emerald-green readiness halo so ready/movable operatives stand out at a glance
+    const activeBoost = opts.isActiveTurnSide === false ? 0.72 : 1.0;
+    ctx.save();
+    ctx.strokeStyle = `rgba(34, 197, 94, ${(0.32 * activeBoost).toFixed(2)})`;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx + 3.0, ry + 3.0, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = opts.isActiveTurnSide === false ? '#22c55e' : '#4ade80';
+    ctx.globalAlpha *= 0.9 * activeBoost;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx + 1.8, ry + 1.8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (isReactive) {
+    ctx.save();
+    // Ensure reaction rings remain crisp even on spent operatives
+    ctx.globalAlpha = 1.0;
+    if (op.isCounteracting) {
+      // Electric cyan pulsing-style outer ring during active Counteract
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.36)';
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 3.4, ry + 3.4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([6, 3]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 2.1, ry + 2.1, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (opts.canCounteract) {
+      // Unmistakable amber/cyan dashed outer reaction ring for spent operatives eligible to Counteract
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 3.1, ry + 3.1, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.9;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 2.6, ry + 2.6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 5]);
+      ctx.lineDashOffset = 4;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 1.5, ry + 1.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (op.onGuard) {
+      // Amber dashed outer reaction arc for Guard Overwatch
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4.5, 3]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx + 2.4, ry + 2.4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  // 2b. Selection / Hover outer ring
   if (opts.isSelected) {
     ctx.save();
+    ctx.globalAlpha = 1.0;
     ctx.strokeStyle = op.isCounteracting ? '#38bdf8' : '#fbbf24';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx + 3.2, ry + 3.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, rx + 4.1, ry + 4.1, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   } else if (opts.isHovered) {
@@ -580,13 +660,13 @@ export function drawTacticalTokenOperative(
     ctx.strokeStyle = op.side === 'player' ? '#7dd3fc' : '#fda4af';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx + 2.4, ry + 2.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, rx + 3.4, ry + 3.4, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
   // 3. Dark obsidian disc interior (#0b111d)
-  ctx.fillStyle = '#0b111d';
+  ctx.fillStyle = isSpent ? '#111827' : '#0b111d';
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -614,32 +694,56 @@ export function drawTacticalTokenOperative(
 
       const destW = clipRx * 2.04;
       const destH = clipRy * 2.04;
+      const canUseFilter = 'filter' in ctx;
+      if (isSpent && canUseFilter) {
+        ctx.filter = 'grayscale(100%) brightness(0.65)';
+      }
+      try {
+        if (op.facing === 'left') {
+          ctx.translate(cx, cy);
+          ctx.scale(-1, 1);
+          ctx.drawImage(
+            sCanvas,
+            cropX,
+            cropY,
+            cropW,
+            cropH,
+            -destW / 2,
+            -destH / 2,
+            destW,
+            destH
+          );
+        } else {
+          ctx.drawImage(
+            sCanvas,
+            cropX,
+            cropY,
+            cropW,
+            cropH,
+            cx - destW / 2,
+            cy - destH / 2,
+            destW,
+            destH
+          );
+        }
+      } finally {
+        if (isSpent && canUseFilter) {
+          ctx.filter = 'none';
+        }
+      }
+
+      // Reset transform if flipped before drawing tint/scrim
       if (op.facing === 'left') {
-        ctx.translate(cx, cy);
         ctx.scale(-1, 1);
-        ctx.drawImage(
-          sCanvas,
-          cropX,
-          cropY,
-          cropW,
-          cropH,
-          -destW / 2,
-          -destH / 2,
-          destW,
-          destH
-        );
-      } else {
-        ctx.drawImage(
-          sCanvas,
-          cropX,
-          cropY,
-          cropW,
-          cropH,
-          cx - destW / 2,
-          cy - destH / 2,
-          destW,
-          destH
-        );
+        ctx.translate(-cx, -cy);
+      }
+
+      // Subtle translucent slate tint overlay when spent (ensures clear greying on headless/older canvases)
+      if (isSpent) {
+        ctx.fillStyle = 'rgba(51, 65, 85, 0.36)';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, clipRx, clipRy, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Subtle dark bottom scrim for crisp lower-rim typography
@@ -649,7 +753,7 @@ export function drawTacticalTokenOperative(
     }
   } catch {
     // Fallback to clean colored core pip if offscreen sprite cannot be read
-    ctx.fillStyle = op.template.primaryColor || teamColor;
+    ctx.fillStyle = isSpent ? '#64748b' : op.template.primaryColor || teamColor;
     ctx.beginPath();
     ctx.ellipse(cx, cy, clipRx * 0.65, clipRy * 0.65, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -666,7 +770,7 @@ export function drawTacticalTokenOperative(
     ctx.restore();
   }
 
-  // 5. Crisp 2.5px HP Arc Gauge around inner perimeter
+  // 5. Crisp 2.5px 360° Circular HP Arc Gauge around inner perimeter (preserved per user praise)
   const hpRx = Math.max(4, rx - 3);
   const hpRy = Math.max(4, ry - 3);
   const hpRatio = Math.max(0, Math.min(1, op.hp / Math.max(1, op.maxHp)));
@@ -674,13 +778,18 @@ export function drawTacticalTokenOperative(
     hpRatio > 0.5 ? '#22c55e' : hpRatio > 0.25 ? '#f59e0b' : '#ef4444';
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+  ctx.strokeStyle = isSpent
+    ? 'rgba(100, 116, 139, 0.24)'
+    : 'rgba(148, 163, 184, 0.2)';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.ellipse(cx, cy, hpRx, hpRy, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   if (hpRatio > 0) {
+    if (isSpent) {
+      ctx.globalAlpha *= 0.72;
+    }
     ctx.strokeStyle = hpColor;
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
@@ -698,9 +807,10 @@ export function drawTacticalTokenOperative(
   }
   ctx.restore();
 
-  // 6. Team & Order Stance Rim (Engage solid + 4 crosshair ticks + 12 o'clock amber pip; Conceal [5,3] dashed + stealth bar)
+  // 6. Team & Order Stance Rim (Engage solid + ▲ chevron; Conceal [5,3] dashed + ▼ inverted chevron)
+  const rimStrokeColor = isSpent ? '#64748b' : teamColor;
   ctx.save();
-  ctx.strokeStyle = teamColor;
+  ctx.strokeStyle = rimStrokeColor;
   if (op.order === 'engage') {
     ctx.lineWidth = 2.2;
     ctx.setLineDash([]);
@@ -722,15 +832,15 @@ export function drawTacticalTokenOperative(
     ctx.lineTo(cx, cy + ry + tick);
     ctx.stroke();
 
-    // Amber accent pip at 12 o'clock (#f59e0b)
-    ctx.fillStyle = '#f59e0b';
+    // Upward chevron triangle ▲ at 12 o'clock matching ▲交战
+    ctx.fillStyle = isSpent ? '#64748b' : '#f59e0b';
     ctx.beginPath();
     ctx.moveTo(cx, cy - ry - 4.2);
     ctx.lineTo(cx + 3.4, cy - ry + 1.4);
     ctx.lineTo(cx - 3.4, cy - ry + 1.4);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#090d16';
+    ctx.strokeStyle = isSpent ? '#475569' : '#090d16';
     ctx.lineWidth = 1;
     ctx.stroke();
   } else {
@@ -742,35 +852,67 @@ export function drawTacticalTokenOperative(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Slate-cyan stealth bar at 12 o'clock
-    ctx.fillStyle = '#090d16';
-    ctx.fillRect(cx - 5.5, cy - ry - 2.6, 11, 4.4);
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(cx - 4.5, cy - ry - 1.6, 9, 2.4);
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 0.9;
-    ctx.strokeRect(cx - 5.5, cy - ry - 2.6, 11, 4.4);
+    // Crisp inverted stealth chevron triangle ▼ at 12 o'clock matching ▼隐蔽 (no horizontal bars!)
+    ctx.fillStyle = isSpent ? '#64748b' : '#94a3b8';
+    ctx.beginPath();
+    ctx.moveTo(cx - 3.6, cy - ry - 3.2);
+    ctx.lineTo(cx + 3.6, cy - ry - 3.2);
+    ctx.lineTo(cx, cy - ry + 2.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = isSpent ? '#475569' : '#38bdf8';
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
   }
   ctx.restore();
 
-  // 7. Crisp ✓ done pip on upper-left rim when activatedThisTurn
-  if (isDone) {
-    const doneX = cx - rx * 0.76;
-    const doneY = cy - ry * 0.74;
-    ctx.save();
-    ctx.fillStyle = '#090d16';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.arc(doneX, doneY, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.font = `800 7.5px ${TACTICAL_UI_FONT}`;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('✓', doneX, doneY + 0.5);
-    ctx.restore();
+  // 7. Upper-left Reaction / Counteract / Guard badge (replaces obscure ✓ circle)
+  if (isReactive) {
+    let badgeText = '';
+    let badgeBorder = '#fbbf24';
+    let badgeBg = '#1c1406';
+    let badgeInk = '#fde68a';
+
+    if (op.isCounteracting) {
+      badgeText = '反制';
+      badgeBorder = '#38bdf8';
+      badgeBg = '#0b1726';
+      badgeInk = '#7dd3fc';
+    } else if (opts.canCounteract) {
+      badgeText = '⚡反制';
+      badgeBorder = '#fbbf24';
+      badgeBg = '#1c1406';
+      badgeInk = '#fde68a';
+    } else if (op.onGuard) {
+      badgeText = '戒备';
+      badgeBorder = '#fbbf24';
+      badgeBg = '#1c1406';
+      badgeInk = '#fde68a';
+    }
+
+    if (badgeText) {
+      ctx.save();
+      ctx.globalAlpha = 1.0;
+      ctx.font = `800 7.2px ${TACTICAL_UI_FONT}`;
+      const tw = ctx.measureText(badgeText).width;
+      const badgeW = Math.ceil(tw + 6);
+      const badgeH = 10.5;
+      const bx = cx - rx * 0.78 - badgeW * 0.52;
+      const by = cy - ry * 0.78 - badgeH / 2;
+
+      drawRoundedRectPath(ctx, bx, by, badgeW, badgeH, 2.5);
+      ctx.fillStyle = badgeBg;
+      ctx.fill();
+      ctx.strokeStyle = badgeBorder;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = badgeInk;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeText, bx + badgeW / 2, by + badgeH / 2 + 0.4);
+      ctx.restore();
+    }
   }
 
   // 8. Crisp tiny 2F corner badge on upper-right rim (#f59e0b border, #090d16 fill)
@@ -783,41 +925,18 @@ export function drawTacticalTokenOperative(
     drawRoundedRectPath(ctx, bx, by, badgeW, badgeH, 2.5);
     ctx.fillStyle = '#090d16';
     ctx.fill();
-    ctx.strokeStyle = '#f59e0b';
+    ctx.strokeStyle = isSpent ? '#64748b' : '#f59e0b';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.font = `800 7.5px ${TACTICAL_UI_FONT}`;
-    ctx.fillStyle = '#fde68a';
+    ctx.fillStyle = isSpent ? '#cbd5e1' : '#fde68a';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('2F', bx + badgeW / 2, by + badgeH / 2 + 0.4);
     ctx.restore();
   }
 
-  // 9. AP Pips tucked neatly right above lower callsign rim
-  if ((!op.activatedThisTurn || op.isCounteracting) && op.ap > 0) {
-    const pipSize = 3.2;
-    const pipGap = 1.8;
-    const totalW = op.ap * pipSize + (op.ap - 1) * pipGap;
-    const startX = cx - totalW / 2;
-    const pipY = cy + ry - 8.5;
-    ctx.save();
-    for (let i = 0; i < op.ap; i += 1) {
-      const px = startX + i * (pipSize + pipGap);
-      ctx.fillStyle = op.isCounteracting
-        ? '#38bdf8'
-        : op.side === 'player'
-        ? '#38bdf8'
-        : '#fbbf24';
-      ctx.fillRect(px, pipY, pipSize, pipSize);
-      ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 0.8;
-      ctx.strokeRect(px, pipY, pipSize, pipSize);
-    }
-    ctx.restore();
-  }
-
-  // 10. Compact typographic callsign right on lower rim
+  // 9. Compact typographic callsign right on lower rim
   const callsign = op.template.shortName.slice(0, 4);
   ctx.save();
   ctx.font = `800 7.5px ${TACTICAL_UI_FONT}`;
@@ -828,13 +947,13 @@ export function drawTacticalTokenOperative(
   const tagY = cy + ry - tagH * 0.46;
 
   drawRoundedRectPath(ctx, tagX, tagY, tagW, tagH, 3);
-  ctx.fillStyle = 'rgba(9, 13, 22, 0.94)';
+  ctx.fillStyle = isSpent ? 'rgba(15, 23, 42, 0.92)' : 'rgba(9, 13, 22, 0.94)';
   ctx.fill();
-  ctx.strokeStyle = teamColor;
+  ctx.strokeStyle = isSpent ? '#475569' : teamColor;
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = isSpent ? '#cbd5e1' : '#f8fafc';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(callsign, cx, tagY + tagH / 2 + 0.4, tagW - 4);

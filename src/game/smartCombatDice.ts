@@ -38,6 +38,10 @@ export interface MeleeDecisionStep {
   pauseReason?: string;
 }
 
+export interface CombatDecisionOptions {
+  holdForManualConfirm?: boolean;
+}
+
 /**
  * Pure helper determining whether a given team side is controlled by a local human player.
  * - 'pvp' (same-screen hotseat): both 'player' and 'enemy' are human-controlled.
@@ -80,11 +84,13 @@ function canOfferNobzFlipOrRile(
 
 /**
  * Evaluates the current shooting sequence and determines whether the duel dock should
- * auto-advance immediately or pause because the human player has a real tactical decision.
+ * auto-advance immediately or pause because the human player has a real tactical decision
+ * or an active dice modification result awaiting explicit confirmation.
  */
 export function evaluateShootingDecisionStep(
   state: GameState,
-  seq: ShootingResolutionState
+  seq: ShootingResolutionState,
+  opts?: CombatDecisionOptions
 ): ShootingDecisionStep {
   const attacker = state.operatives.find((o) => o.uid === seq.attackerId);
   const defender = state.operatives.find((o) => o.uid === seq.defenderId);
@@ -101,6 +107,13 @@ export function evaluateShootingDecisionStep(
   if (seq.stage === 'confirm_target') {
     if (state.mode === 'online_pvp' && !attackerIsHuman) {
       return { action: 'idle', delayMs: 0 };
+    }
+    if ((attackerIsHuman || defenderIsHuman) && opts?.holdForManualConfirm) {
+      return {
+        action: attackerIsHuman ? 'pause_for_attacker' : 'pause_for_defender',
+        delayMs: 0,
+        pauseReason: '计谋指令待确认',
+      };
     }
     return { action: 'auto_confirm_lock', delayMs: 80 };
   }
@@ -122,6 +135,18 @@ export function evaluateShootingDecisionStep(
 
   // Step 3: Post-attack roll / Pre-defense roll
   if (seq.stage === 'roll_defense') {
+    // NEVER auto-skip after human reroll / Lucky Grot / active dice modification
+    if (
+      attackerIsHuman &&
+      (seq.attackerRerolled || seq.luckyGrotUsedAtk || opts?.holdForManualConfirm)
+    ) {
+      return {
+        action: 'pause_for_attacker',
+        delayMs: 0,
+        pauseReason: '重投结果待确认',
+      };
+    }
+
     const hasFailedAttackDie = seq.attackDice.some((d) => d.status === 'fail');
     const atkCrits = seq.attackDice.filter((d) => d.status === 'crit').length;
     const atkNormals = seq.attackDice.filter((d) => d.status === 'normal').length;
@@ -154,6 +179,14 @@ export function evaluateShootingDecisionStep(
     }
 
     if (defenderIsHuman) {
+      if (opts?.holdForManualConfirm) {
+        return {
+          action: 'pause_for_defender',
+          delayMs: 0,
+          pauseReason: '防御反应待确认',
+        };
+      }
+
       const canOfferDefenderNobzFlip = canOfferNobzFlipOrRile(defender, true);
       const canCastTranshuman =
         atkCrits > 0 &&
@@ -182,8 +215,30 @@ export function evaluateShootingDecisionStep(
     return { action: 'auto_roll_defense', delayMs: 360 };
   }
 
-  // Step 4: Defense rolled & damage previewed -> pause ONLY if human defender has a real reaction
+  // Step 4: Defense rolled & damage previewed -> pause on any human reroll/mitigation confirmation OR remaining reaction
   if (seq.stage === 'settled') {
+    if (
+      defenderIsHuman &&
+      (seq.defenderRerolled ||
+        seq.luckyGrotUsedDef ||
+        seq.riledSpentInAction ||
+        opts?.holdForManualConfirm)
+    ) {
+      return {
+        action: 'pause_for_defender',
+        delayMs: 0,
+        pauseReason: '重投/减伤结果待确认',
+      };
+    }
+
+    if (attackerIsHuman && opts?.holdForManualConfirm) {
+      return {
+        action: 'pause_for_attacker',
+        delayMs: 0,
+        pauseReason: '重投结果待确认',
+      };
+    }
+
     const netDamageAfterDr = Math.max(
       0,
       seq.totalDamage - seq.drSavedDamage - (seq.riledIgnoredDamage ?? 0)
@@ -261,11 +316,13 @@ export function evaluateShootingDecisionStep(
 
 /**
  * Evaluates the current melee duel and determines whether to auto-advance through
- * lock/rolls or pause at the core alternating strike/parry resolution stage.
+ * lock/rolls or pause at the core alternating strike/parry resolution stage or
+ * after an active dice modification awaiting confirmation.
  */
 export function evaluateMeleeDecisionStep(
   state: GameState,
-  duel: MeleeDuelState
+  duel: MeleeDuelState,
+  opts?: CombatDecisionOptions
 ): MeleeDecisionStep {
   const attacker = state.operatives.find((o) => o.uid === duel.attackerId);
   const defender = state.operatives.find((o) => o.uid === duel.defenderId);
@@ -288,6 +345,13 @@ export function evaluateMeleeDecisionStep(
     if (state.mode === 'online_pvp' && !attackerIsHuman) {
       return { action: 'idle', delayMs: 0 };
     }
+    if ((attackerIsHuman || defenderIsHuman) && opts?.holdForManualConfirm) {
+      return {
+        action: 'pause_for_resolution',
+        delayMs: 0,
+        pauseReason: '战术指令待确认',
+      };
+    }
     return { action: 'auto_confirm_lock', delayMs: 80 };
   }
 
@@ -302,10 +366,28 @@ export function evaluateMeleeDecisionStep(
         pauseReason: '可切换交战或获取激怒标记',
       };
     }
+    if (attackerIsHuman && opts?.holdForManualConfirm) {
+      return {
+        action: 'pause_for_resolution',
+        delayMs: 0,
+        pauseReason: '战术指令待确认',
+      };
+    }
     return { action: 'auto_roll_attacker', delayMs: 120 };
   }
 
   if (duel.stage === 'roll_defender') {
+    if (
+      (attackerIsHuman && duel.luckyGrotUsedAtk) ||
+      opts?.holdForManualConfirm
+    ) {
+      return {
+        action: 'pause_for_resolution',
+        delayMs: 0,
+        pauseReason: '改骰结果待确认',
+      };
+    }
+
     const canTriggerLuckyGrotAtk =
       attackerIsHuman &&
       isNobzGrot(attacker) &&

@@ -40,6 +40,14 @@
   --ktcn-riled-bg: #fffbeb;
   --ktcn-riled-ink: #b45309;
   --ktcn-riled-border: #fde68a;
+  --ktcn-ap-active-bg: linear-gradient(180deg, #fef3c7, #fde68a);
+  --ktcn-ap-active-ink: #92400e;
+  --ktcn-ap-active-border: #f59e0b;
+  --ktcn-ap-active-glow: 0 0 6px rgba(245, 158, 11, 0.28);
+  --ktcn-ap-pip-on: #d97706;
+  --ktcn-ap-pip-on-border: #92400e;
+  --ktcn-ap-pip-off: rgba(146, 64, 14, 0.16);
+  --ktcn-ap-pip-off-border: rgba(146, 64, 14, 0.35);
 }
 
 [data-kt-ui="glass"] {
@@ -78,6 +86,14 @@
   --ktcn-riled-bg: rgba(245, 158, 11, 0.16);
   --ktcn-riled-ink: #fcd34d;
   --ktcn-riled-border: rgba(251, 191, 36, 0.36);
+  --ktcn-ap-active-bg: linear-gradient(180deg, rgba(245, 158, 11, 0.26), rgba(14, 116, 144, 0.22));
+  --ktcn-ap-active-ink: #fef08a;
+  --ktcn-ap-active-border: rgba(251, 191, 36, 0.72);
+  --ktcn-ap-active-glow: 0 0 8px rgba(251, 191, 36, 0.28);
+  --ktcn-ap-pip-on: #38bdf8;
+  --ktcn-ap-pip-on-border: #bae6fd;
+  --ktcn-ap-pip-off: rgba(15, 23, 42, 0.55);
+  --ktcn-ap-pip-off-border: rgba(148, 163, 184, 0.42);
 }
 
 /* ==================== INLINE GLOSSARY TERM LINK ==================== */
@@ -346,6 +362,47 @@ button.ktcn-card-header-main {
   border-color: var(--ktcn-riled-border);
 }
 
+.ktcn-status-pill.is-ap-active {
+  gap: 4px;
+  padding: 0 6px;
+  background: var(--ktcn-ap-active-bg);
+  color: var(--ktcn-ap-active-ink);
+  border-color: var(--ktcn-ap-active-border);
+  box-shadow: var(--ktcn-ap-active-glow);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.ktcn-status-pill.is-ap-empty {
+  gap: 4px;
+  padding: 0 6px;
+  background: var(--ktcn-spent-bg);
+  color: var(--ktcn-spent-ink);
+  border-color: var(--ktcn-spent-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.ktcn-ap-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ktcn-ap-pip {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 1px;
+  border: 1px solid var(--ktcn-ap-pip-off-border);
+  background: var(--ktcn-ap-pip-off);
+  flex: 0 0 auto;
+}
+
+.ktcn-ap-pip.is-on {
+  background: var(--ktcn-ap-pip-on);
+  border-color: var(--ktcn-ap-pip-on-border);
+  box-shadow: 0 0 4px rgba(56, 189, 248, 0.55);
+}
+
 .ktcn-card-header-right {
   display: flex;
   align-items: center;
@@ -399,19 +456,19 @@ button.ktcn-card-header-main {
 }
 
 .ktcn-stat-cell:nth-child(1) {
-  flex: 0.8 1 0;
+  flex: 1.12 1 0;
 }
 
 .ktcn-stat-cell:nth-child(2) {
-  flex: 0.9 1 0;
+  flex: 0.86 1 0;
 }
 
 .ktcn-stat-cell:nth-child(3) {
-  flex: 1.1 1 0;
+  flex: 1.02 1 0;
 }
 
 .ktcn-stat-cell:nth-child(4) {
-  flex: 1.05 1 0;
+  flex: 1.0 1 0;
 }
 
 .ktcn-stat-cell:nth-child(5) {
@@ -437,6 +494,62 @@ button.ktcn-card-header-main {
   font-weight: 800;
   color: var(--ktcn-stat-value);
   line-height: 1;
+}
+
+.ktcn-stat-cell.is-apl {
+  align-items: center;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.24), rgba(217, 119, 6, 0.12));
+  border-left: 2px solid #fbbf24;
+  padding-left: 5px;
+}
+
+.ktcn-stat-cell.is-apl dt {
+  color: #fde68a;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.ktcn-stat-cell.is-apl dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #fef08a;
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
+}
+
+.ktcn-stat-cell.is-apl .ktcn-ap-pips.is-stat {
+  gap: 1.5px;
+}
+
+.ktcn-stat-cell.is-apl .ktcn-ap-pips.is-stat .ktcn-ap-pip {
+  width: 4px;
+  height: 4px;
+  border-color: rgba(253, 230, 138, 0.35);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.ktcn-stat-cell.is-apl .ktcn-ap-pips.is-stat .ktcn-ap-pip.is-on {
+  background: #fbbf24;
+  border-color: #fef08a;
+  box-shadow: 0 0 4px rgba(251, 191, 36, 0.7);
+}
+
+.ktcn-stat-cell.is-apl.is-apl-empty {
+  background: rgba(51, 65, 85, 0.36);
+  border-left-color: #64748b;
+}
+
+.ktcn-stat-cell.is-apl.is-apl-empty dt,
+.ktcn-stat-cell.is-apl.is-apl-empty dd {
+  color: #94a3b8;
+  text-shadow: none;
+}
+
+.ktcn-stat-cell.is-apl.is-apl-empty .ktcn-ap-pips.is-stat .ktcn-ap-pip {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.45);
 }
 
 /* ==================== 4-COLUMN FIXED WEAPON TABLE ==================== */
@@ -733,19 +846,19 @@ button.ktcn-card-header-main {
   }
 
   .ktcn-stat-cell:nth-child(1) {
-    flex: 0.8 1 0;
-  }
-
-  .ktcn-stat-cell:nth-child(2) {
-    flex: 0.9 1 0;
-  }
-
-  .ktcn-stat-cell:nth-child(3) {
     flex: 1.12 1 0;
   }
 
+  .ktcn-stat-cell:nth-child(2) {
+    flex: 0.84 1 0;
+  }
+
+  .ktcn-stat-cell:nth-child(3) {
+    flex: 1.04 1 0;
+  }
+
   .ktcn-stat-cell:nth-child(4) {
-    flex: 0.96 1 0;
+    flex: 0.94 1 0;
   }
 
   .ktcn-stat-cell:nth-child(5) {
@@ -758,6 +871,15 @@ button.ktcn-card-header-main {
 
   .ktcn-stat-cell dd {
     font-size: 11px;
+  }
+
+  .ktcn-stat-cell.is-apl dd {
+    font-size: 12.5px;
+  }
+
+  .ktcn-stat-cell.is-apl .ktcn-ap-pips.is-stat .ktcn-ap-pip {
+    width: 3.5px;
+    height: 3.5px;
   }
 }
 
@@ -834,6 +956,14 @@ button.ktcn-card-header-main {
   --ktcn-riled-bg: rgba(245, 158, 11, 0.16);
   --ktcn-riled-ink: #fcd34d;
   --ktcn-riled-border: rgba(251, 191, 36, 0.36);
+  --ktcn-ap-active-bg: linear-gradient(180deg, rgba(245, 158, 11, 0.26), rgba(14, 116, 144, 0.22));
+  --ktcn-ap-active-ink: #fef08a;
+  --ktcn-ap-active-border: rgba(251, 191, 36, 0.72);
+  --ktcn-ap-active-glow: 0 0 8px rgba(251, 191, 36, 0.28);
+  --ktcn-ap-pip-on: #38bdf8;
+  --ktcn-ap-pip-on-border: #bae6fd;
+  --ktcn-ap-pip-off: rgba(15, 23, 42, 0.55);
+  --ktcn-ap-pip-off-border: rgba(148, 163, 184, 0.42);
 }
 
 .tactical-split-pane .ktcn-card {
@@ -861,8 +991,14 @@ button.ktcn-card-header-main {
 .hub-battle-inspector-pane .ktcn-stat-cell,
 .hub-inspector-pane .ktcn-stat-cell {
   min-height: 24px;
-  padding: 3px 4px;
+  padding: 3px 3px;
   gap: 2px;
+}
+
+.tactical-split-pane .ktcn-stat-cell:nth-child(5),
+.hub-battle-inspector-pane .ktcn-stat-cell:nth-child(5),
+.hub-inspector-pane .ktcn-stat-cell:nth-child(5) {
+  padding-right: 5px;
 }
 
 .tactical-split-pane .ktcn-stat-cell dt,
@@ -875,6 +1011,20 @@ button.ktcn-card-header-main {
 .hub-battle-inspector-pane .ktcn-stat-cell dd,
 .hub-inspector-pane .ktcn-stat-cell dd {
   font-size: 11px;
+}
+
+.tactical-split-pane .ktcn-stat-cell.is-apl dd,
+.hub-battle-inspector-pane .ktcn-stat-cell.is-apl dd,
+.hub-inspector-pane .ktcn-stat-cell.is-apl dd {
+  font-size: 12.5px;
+  gap: 2.5px;
+}
+
+.tactical-split-pane .ktcn-stat-cell.is-apl .ktcn-ap-pips.is-stat .ktcn-ap-pip,
+.hub-battle-inspector-pane .ktcn-stat-cell.is-apl .ktcn-ap-pips.is-stat .ktcn-ap-pip,
+.hub-inspector-pane .ktcn-stat-cell.is-apl .ktcn-ap-pips.is-stat .ktcn-ap-pip {
+  width: 3.5px;
+  height: 3.5px;
 }
 
 .tactical-split-pane .ktcn-weapon-table col.ktcn-col-atk {
@@ -917,4 +1067,65 @@ button.ktcn-card-header-main {
   padding: 7px 9px;
   font-size: 11.5px;
 }
+
+/* ==================== TACTICAL SPLIT-PANE ACTION HEADER AP BADGE ==================== */
+
+.tsp-actions-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tsp-ap-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(251, 191, 36, 0.7);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.26), rgba(217, 119, 6, 0.14));
+  color: #fef08a;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.24);
+  white-space: nowrap;
+}
+
+.tsp-ap-badge.is-empty {
+  border-color: rgba(148, 163, 184, 0.3);
+  background: rgba(51, 65, 85, 0.4);
+  color: #94a3b8;
+  box-shadow: none;
+}
+
+.tsp-ap-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+}
+
+.tsp-ap-pip {
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  border: 1px solid rgba(253, 230, 138, 0.38);
+  background: rgba(15, 23, 42, 0.65);
+  flex: 0 0 auto;
+}
+
+.tsp-ap-pip.is-on {
+  background: #fbbf24;
+  border-color: #fef08a;
+  box-shadow: 0 0 5px rgba(251, 191, 36, 0.72);
+}
+
+.tsp-ap-badge.is-empty .tsp-ap-pip {
+  border-color: rgba(148, 163, 184, 0.36);
+  background: rgba(15, 23, 42, 0.45);
+  box-shadow: none;
+}
+
 

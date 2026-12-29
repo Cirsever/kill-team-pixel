@@ -24,9 +24,14 @@ import {
   pointToRectDist,
   resolveErgonomicMovePreview,
 } from '../engine/geometry';
+import {
+  getEligibleCounteractOperatives,
+  resolveDropZoneSpot,
+} from '../engine/gameLogic';
+import { sfx } from '../engine/sfx';
 import { computeMobileCoverZoom, MAX_ZOOM, MIN_ZOOM } from './boardViewport';
 import { useBoardViewport } from './useBoardViewport';
-import { platformViewport } from '../platform';
+import { platformStorage, platformViewport } from '../platform';
 import { getZoneTokenRuleInfo } from '../data/equipment';
 import { applyMapThemePalette } from '../data/cosmetics';
 import { createRendererCanvas } from '../renderer/canvasFactory';
@@ -72,6 +77,7 @@ import {
 import {
   computeTacticalSnapAnchors,
   quantizeAndSnapMovePoint,
+  type MovePlacementMode,
   type TacticalSnapAnchor,
 } from '../game/tacticalSnap';
 import {
@@ -121,6 +127,9 @@ interface PrecisionDragMoveState {
   active: boolean;
   moved: boolean;
   pointerId: number;
+  isDeploymentDrag?: boolean;
+  dragOpUid?: string;
+  deployPreview?: { ok: boolean; x: number; y: number; reason?: string } | null;
   actionKind: 'move' | 'dash' | 'fall_back' | null;
   preview: MovePreview | null;
   snappedAnchor: TacticalSnapAnchor | null;
@@ -133,11 +142,35 @@ interface PrecisionDragMoveState {
   clientY: number;
 }
 
+const MOVE_PLACEMENT_MODE_STORAGE_KEY = 'kt_move_placement_mode_v4';
+
+function readSavedPlacementMode(): MovePlacementMode {
+  try {
+    const saved = platformStorage.getItem(MOVE_PLACEMENT_MODE_STORAGE_KEY);
+    if (saved === 'free') return 'free';
+    return 'snap';
+  } catch {
+    return 'snap';
+  }
+}
+
+function savePlacementMode(mode: MovePlacementMode): void {
+  try {
+    platformStorage.setItem(
+      MOVE_PLACEMENT_MODE_STORAGE_KEY,
+      mode === 'free' ? 'free' : 'snap'
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
 const MOBILE_CANVAS_SCOPED_CSS = `
 .killzone-canvas-wrap .mobile-cam-toggle-btn {
   display: none;
 }
-.killzone-canvas-wrap #toggle-piece-style-btn {
+.killzone-canvas-wrap #toggle-piece-style-btn,
+.killzone-canvas-wrap #toggle-placement-mode-btn {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -160,18 +193,27 @@ const MOBILE_CANVAS_SCOPED_CSS = `
   user-select: none;
   transition: border-color 140ms ease, background 140ms ease;
 }
-.killzone-canvas-wrap #toggle-piece-style-btn:hover {
+.killzone-canvas-wrap #toggle-piece-style-btn:hover,
+.killzone-canvas-wrap #toggle-placement-mode-btn:hover {
   border-color: rgba(56, 189, 248, 0.82);
   background: rgba(15, 23, 42, 0.94);
 }
-.killzone-canvas-wrap #toggle-piece-style-btn .piece-style-opt.active {
+.killzone-canvas-wrap #toggle-piece-style-btn .piece-style-opt.active,
+.killzone-canvas-wrap #toggle-placement-mode-btn .piece-style-opt.active {
   color: #38bdf8;
   font-weight: 800;
 }
 .killzone-canvas-wrap #toggle-piece-style-btn.is-chibi .piece-style-opt.active {
   color: #fbbf24;
 }
-.killzone-canvas-wrap #toggle-piece-style-btn .piece-style-sep {
+.killzone-canvas-wrap #toggle-placement-mode-btn.is-free {
+  border-color: rgba(52, 211, 153, 0.62);
+}
+.killzone-canvas-wrap #toggle-placement-mode-btn.is-free .piece-style-opt.active {
+  color: #34d399;
+}
+.killzone-canvas-wrap #toggle-piece-style-btn .piece-style-sep,
+.killzone-canvas-wrap #toggle-placement-mode-btn .piece-style-sep {
   opacity: 0.45;
   margin: 0 1px;
 }
@@ -180,7 +222,8 @@ const MOBILE_CANVAS_SCOPED_CSS = `
   .killzone-canvas-wrap .canvas-zoom-controls {
     display: none !important;
   }
-  .killzone-canvas-wrap #toggle-piece-style-btn {
+  .killzone-canvas-wrap #toggle-piece-style-btn,
+  .killzone-canvas-wrap #toggle-placement-mode-btn {
     height: 28px;
     padding: 0 9px;
     font-size: 11.5px;
@@ -395,7 +438,7 @@ interface BattlefieldCanvasProps {
   onCommitUniqueActionAt: (x: number, y: number, targetUid?: string) => void;
   onCommitEquipmentAt: (x: number, y: number) => void;
   onCommitStrategyStormAt: (x: number, y: number) => void;
-  onRepositionDeploymentAt: (x: number, y: number) => void;
+  onRepositionDeploymentAt: (x: number, y: number, opUid?: string) => void;
   onToggleFloorViewMode?: (mode: FloorViewMode) => void;
   onChangeTargetMoveFloor?: (floor: FloorLevel) => void;
   onSwitchBuildingFloorInPlace?: () => void;
@@ -577,6 +620,18 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     }
   }, [onTogglePieceStyle]);
 
+  const [placementMode, setPlacementMode] = useState<MovePlacementMode>(() =>
+    readSavedPlacementMode()
+  );
+  const placementModeRef = useRef<MovePlacementMode>(placementMode);
+  const handleTogglePlacementMode = useCallback(() => {
+    setPlacementMode((prev) => {
+      const next: MovePlacementMode = prev === 'snap' ? 'free' : 'snap';
+      savePlacementMode(next);
+      return next;
+    });
+  }, []);
+
   // Ref-backed hover coordinates prevent React re-renders on every pointermove!
   const hoverInchesRef = useRef<{ x: number; y: number } | null>(null);
   const hoveredOpIdRef = useRef<string | null>(null);
@@ -597,6 +652,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   const lastPointerTypeRef = useRef<'mouse' | 'touch' | 'pen'>('mouse');
   const pendingTouchConfirmRef = useRef<PendingTouchMoveConfirm | null>(null);
   const dragMoveRef = useRef<PrecisionDragMoveState | null>(null);
+  const lastSnappedAnchorIdRef = useRef<string | null>(null);
   const suppressNextClickUntilRef = useRef<number>(0);
 
   const scheduleDrawRef = useRef<() => void>(() => {});
@@ -710,6 +766,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   // Memoized Tactical Magnetic Snap Anchors for one-thumb movement & cover docking
   const snapAnchors = useMemo<TacticalSnapAnchor[]>(() => {
     if (
+      placementMode === 'free' ||
       !canControlActiveSide ||
       state.phase !== 'firefight' ||
       !selectedOp ||
@@ -720,7 +777,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       return [];
     }
     return computeTacticalSnapAnchors(state, desiredMoveFloor);
-  }, [canControlActiveSide, state, selectedOp, desiredMoveFloor]);
+  }, [placementMode, canControlActiveSide, state, selectedOp, desiredMoveFloor]);
 
   const snapAnchorsRef = useRef<TacticalSnapAnchor[]>(snapAnchors);
   useEffect(() => {
@@ -889,9 +946,10 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
   useEffect(() => {
     pendingTouchConfirmRef.current = null;
     dragMoveRef.current = null;
+    lastSnappedAnchorIdRef.current = null;
     movePreviewCacheRef.current = null;
     hoverTelemetryCacheRef.current = null;
-  }, [state.stateVersion, state.selectedOperativeId, state.actionMode]);
+  }, [state.stateVersion, state.selectedOperativeId, state.actionMode, placementMode]);
 
   const latestPropsRef = useRef({
     state,
@@ -902,8 +960,10 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     focusedZoneId,
     blockedNotice,
     pieceStyle: activePieceStyle,
+    placementMode,
   });
   useEffect(() => {
+    placementModeRef.current = placementMode;
     latestPropsRef.current = {
       state,
       canControlActiveSide,
@@ -913,6 +973,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       focusedZoneId,
       blockedNotice,
       pieceStyle: activePieceStyle,
+      placementMode,
     };
     scheduleDrawRef.current();
   }, [
@@ -924,6 +985,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     focusedZoneId,
     blockedNotice,
     activePieceStyle,
+    placementMode,
   ]);
 
   // Ingest GameState diffs into BattleDirector & drive Camera2D live framing/trauma
@@ -1259,12 +1321,74 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     // Cancel any stale drag if a second touch finger lands (allows pinch zoom)
     if (dragMoveRef.current && dragMoveRef.current.pointerId !== e.pointerId) {
       dragMoveRef.current = null;
+      lastSnappedAnchorIdRef.current = null;
       hoverInchesRef.current = null;
       scheduleDrawRef.current();
       return;
     }
 
     if (e.button > 0 && e.pointerType !== 'touch') return;
+
+    // Direct Drag-and-Drop During Opening Deployment (grab ANY friendly operative directly!)
+    const deployer = state.deployingSide ?? 'player';
+    const canControlDeploySide =
+      state.phase === 'deployment' &&
+      !state.shootingModal &&
+      !state.meleeModal &&
+      (state.mode === 'pvp'
+        ? true
+        : state.mode === 'online_pvp'
+        ? state.onlineRole === deployer
+        : deployer === 'player');
+
+    if (canControlDeploySide) {
+      const pt = eventToInches(e.clientX, e.clientY);
+      if (!pt) return;
+      const hitPad = e.pointerType === 'touch' ? 0.62 : 0.44;
+      let grabOp: OperativeInstance | null = null;
+      let bestDist = Infinity;
+      for (const op of state.operatives) {
+        if (op.hp <= 0 || op.inReserve || op.side !== deployer) continue;
+        const d = distPoints(pt.x, pt.y, op.x, op.y);
+        const grabRadius = getBaseRadiusInches(op.template.baseSize) + hitPad;
+        if (d <= grabRadius && d < bestDist) {
+          bestDist = d;
+          grabOp = op;
+        }
+      }
+      if (!grabOp) {
+        const hitOp = findOperativeAt(pt.x, pt.y);
+        if (hitOp && hitOp.side === deployer) {
+          grabOp = hitOp;
+        }
+      }
+      if (grabOp) {
+        e.stopPropagation();
+        clearDragFlag();
+        platformViewport.trySetPointerCapture(e.currentTarget, e.pointerId);
+        lastSnappedAnchorIdRef.current = null;
+        dragMoveRef.current = {
+          active: true,
+          moved: false,
+          pointerId: e.pointerId,
+          isDeploymentDrag: true,
+          dragOpUid: grabOp.uid,
+          deployPreview: { ok: true, x: grabOp.x, y: grabOp.y },
+          actionKind: null,
+          preview: null,
+          snappedAnchor: null,
+          dockedToCover: false,
+          worldX: pt.x,
+          worldY: pt.y,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        };
+        scheduleDrawRef.current();
+      }
+      return;
+    }
 
     const curAffordances = spatialAffordancesRef.current;
     const canPrecisionDrag =
@@ -1300,6 +1424,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       e.stopPropagation();
       clearDragFlag();
       platformViewport.trySetPointerCapture(e.currentTarget, e.pointerId);
+      lastSnappedAnchorIdRef.current = null;
       dragMoveRef.current = {
         active: true,
         moved: false,
@@ -1321,53 +1446,98 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const drag = dragMoveRef.current;
-    if (drag && drag.active && drag.pointerId === e.pointerId && selectedOp) {
-      e.stopPropagation();
-      drag.clientX = e.clientX;
-      drag.clientY = e.clientY;
-      if (
-        !drag.moved &&
-        Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) >= 8
-      ) {
-        drag.moved = true;
+    if (drag && drag.active && drag.pointerId === e.pointerId) {
+      if (drag.isDeploymentDrag && drag.dragOpUid) {
+        e.stopPropagation();
+        drag.clientX = e.clientX;
+        drag.clientY = e.clientY;
+        if (
+          !drag.moved &&
+          Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) >= 6
+        ) {
+          drag.moved = true;
+        }
+        if (!drag.moved) return;
+
+        const rawPt = eventToInches(e.clientX, e.clientY, true);
+        if (!rawPt) return;
+        const dragOp = state.operatives.find(
+          (o) => o.uid === drag.dragOpUid && o.hp > 0 && !o.inReserve
+        );
+        if (!dragOp) return;
+
+        const spot = resolveDropZoneSpot(state, dragOp, rawPt.x, rawPt.y);
+        drag.worldX = rawPt.x;
+        drag.worldY = rawPt.y;
+        drag.deployPreview = spot;
+        hoverInchesRef.current = { x: spot.x, y: spot.y };
+        scheduleDrawRef.current();
+        return;
       }
-      if (!drag.moved) return;
 
-      const rawPt = eventToInches(e.clientX, e.clientY, true);
-      if (!rawPt) return;
+      if (selectedOp) {
+        e.stopPropagation();
+        drag.clientX = e.clientX;
+        drag.clientY = e.clientY;
+        if (
+          !drag.moved &&
+          Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) >= 8
+        ) {
+          drag.moved = true;
+        }
+        if (!drag.moved) return;
 
-      const eligibleAnchors =
-        state.actionMode === 'idle'
-          ? snapAnchorsRef.current
-          : state.actionMode === 'move' || state.actionMode === 'dash'
-          ? snapAnchorsRef.current.filter((a) => a.actionKind === state.actionMode)
-          : [];
-      const quantized = quantizeAndSnapMovePoint(
-        rawPt.x,
-        rawPt.y,
-        selectedOp,
-        state.killzone,
-        eligibleAnchors,
-        desiredMoveFloor
-      );
-      hoverInchesRef.current = { x: quantized.x, y: quantized.y };
+        const rawPt = eventToInches(e.clientX, e.clientY, true);
+        if (!rawPt) return;
 
-      const moveRes = resolveSpatialMovePreview(
-        state,
-        selectedOp,
-        quantized.x,
-        quantized.y,
-        quantized.elevation,
-        snapAnchorsRef.current
-      );
-      drag.worldX = rawPt.x;
-      drag.worldY = rawPt.y;
-      drag.actionKind = moveRes?.actionKind ?? null;
-      drag.preview = moveRes?.preview ?? null;
-      drag.snappedAnchor = moveRes?.snappedAnchor ?? quantized.snappedAnchor ?? null;
-      drag.dockedToCover = Boolean(moveRes?.dockedToCover || quantized.dockedToCover);
-      scheduleDrawRef.current();
-      return;
+        const curPlacementMode = placementModeRef.current;
+        const eligibleAnchors =
+          curPlacementMode === 'free'
+            ? []
+            : state.actionMode === 'idle'
+            ? snapAnchorsRef.current
+            : state.actionMode === 'move' || state.actionMode === 'dash'
+            ? snapAnchorsRef.current.filter((a) => a.actionKind === state.actionMode)
+            : [];
+        const quantizeOpts =
+          curPlacementMode === 'free'
+            ? ({ mode: 'free', freeStepInches: 0.05 } as const)
+            : ({ mode: 'snap', anchorSnapRadius: 0.45, coverDockExtraRange: 0.28 } as const);
+        const quantized = quantizeAndSnapMovePoint(
+          rawPt.x,
+          rawPt.y,
+          selectedOp,
+          state.killzone,
+          eligibleAnchors,
+          desiredMoveFloor,
+          0.5,
+          quantizeOpts
+        );
+        hoverInchesRef.current = { x: quantized.x, y: quantized.y };
+
+        const moveRes = resolveSpatialMovePreview(
+          state,
+          selectedOp,
+          quantized.x,
+          quantized.y,
+          quantized.elevation,
+          curPlacementMode === 'free' ? [] : snapAnchorsRef.current,
+          curPlacementMode
+        );
+        drag.worldX = rawPt.x;
+        drag.worldY = rawPt.y;
+        drag.actionKind = moveRes?.actionKind ?? null;
+        drag.preview = moveRes?.preview ?? null;
+        drag.snappedAnchor = moveRes?.snappedAnchor ?? quantized.snappedAnchor ?? null;
+        drag.dockedToCover = Boolean(moveRes?.dockedToCover || quantized.dockedToCover);
+        const nextSnappedId = drag.snappedAnchor?.id ?? null;
+        if (nextSnappedId && nextSnappedId !== lastSnappedAnchorIdRef.current) {
+          sfx.playSnapTick();
+        }
+        lastSnappedAnchorIdRef.current = nextSnappedId;
+        scheduleDrawRef.current();
+        return;
+      }
     }
 
     if (e.buttons || e.pointerType === 'touch') return;
@@ -1395,11 +1565,15 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     e.stopPropagation();
 
     const wasMoved = drag.moved;
+    const isDeploymentDrag = Boolean(drag.isDeploymentDrag);
+    const dragOpUid = drag.dragOpUid;
+    const deployPreview = drag.deployPreview ?? null;
     const preview = drag.preview;
     const actionKind = drag.actionKind;
     const dropWorldX = drag.worldX;
     const dropWorldY = drag.worldY;
     dragMoveRef.current = null;
+    lastSnappedAnchorIdRef.current = null;
 
     if (!wasMoved) {
       scheduleDrawRef.current();
@@ -1409,6 +1583,24 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     suppressNextClickUntilRef.current = Date.now() + 350;
     hoverInchesRef.current = null;
     pendingTouchConfirmRef.current = null;
+
+    if (isDeploymentDrag) {
+      if (deployPreview?.ok && dragOpUid) {
+        callbacksRef.current.onRepositionDeploymentAt(
+          deployPreview.x,
+          deployPreview.y,
+          dragOpUid
+        );
+      } else if (deployPreview && !deployPreview.ok) {
+        showCanvasFeedback(
+          dropWorldX,
+          dropWorldY,
+          `⚠️ ${deployPreview.reason || '无法部署在该处'}`
+        );
+      }
+      scheduleDrawRef.current();
+      return;
+    }
 
     if (
       preview &&
@@ -1440,6 +1632,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     if (!drag || !drag.active || drag.pointerId !== e.pointerId) return;
     e.stopPropagation();
     dragMoveRef.current = null;
+    lastSnappedAnchorIdRef.current = null;
     hoverInchesRef.current = null;
     scheduleDrawRef.current();
   };
@@ -1594,6 +1787,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
     }
 
     // Unified 1-Thumb Direct Spatial Intent Resolver (Deployment + Firefight Idle / Move / Dash / Fall Back / Shoot / Charge / Fight)
+    const curPlacementMode = placementModeRef.current;
     const intent = resolveSpatialBoardIntent(
       state,
       pt.x,
@@ -1601,7 +1795,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       lastPointerTypeRef.current,
       pendingTouchConfirmRef.current,
       desiredMoveFloor,
-      snapAnchorsRef.current
+      curPlacementMode === 'free' ? [] : snapAnchorsRef.current,
+      curPlacementMode
     );
 
     switch (intent.type) {
@@ -2246,6 +2441,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         focusedZoneId,
         blockedNotice,
         pieceStyle: curPieceStyle,
+        placementMode: curPlacementMode,
       } = latestPropsRef.current;
       const hoverInches = hoverInchesRef.current;
       const hoveredOpId = hoveredOpIdRef.current;
@@ -2387,8 +2583,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
         const dzBanner =
           deployer === 'player'
-            ? '蓝方 4" 部署区 · 点击空地摆放选中特工'
-            : '红方 4" 部署区 · 点击空地摆放选中特工';
+            ? '蓝方 4" 部署区 · 直接拖拽或点选调整站位'
+            : '红方 4" 部署区 · 直接拖拽或点选调整站位';
         const bannerCy =
           deployer === 'player' ? 24.8 * PX_PER_INCH : 5.2 * PX_PER_INCH;
         deferredTopLabels.push(() =>
@@ -2401,12 +2597,90 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           })
         );
 
-        if (hoverInches && selectedOp && selectedOp.side === deployer && !hoveredOpId) {
+        if (
+          curDragMove &&
+          curDragMove.active &&
+          curDragMove.moved &&
+          curDragMove.isDeploymentDrag &&
+          curDragMove.dragOpUid &&
+          curDragMove.deployPreview
+        ) {
+          const dragOp = state.operatives.find(
+            (o) => o.uid === curDragMove.dragOpUid && o.hp > 0 && !o.inReserve
+          );
+          if (dragOp) {
+            const dp = curDragMove.deployPreview;
+            const sx = dragOp.x * PX_PER_INCH;
+            const sy = dragOp.y * PX_PER_INCH;
+            const dx = dp.x * PX_PER_INCH;
+            const dy = dp.y * PX_PER_INCH;
+            const { rx: grx, ry: gry } =
+              curPieceStyle === 'token'
+                ? getTokenBaseRadiiPx(dragOp.template.baseSize, PX_PER_INCH)
+                : getBaseEllipsePx(dragOp.template.baseSize);
+
+            // Dashed tether line from old position to new drop spot
+            ctx.save();
+            ctx.strokeStyle = dp.ok ? '#34d399' : '#ef4444';
+            ctx.lineWidth = 2.2;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(dx, dy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Origin marker pin
+            ctx.strokeStyle = 'rgba(248, 250, 252, 0.58)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Crisp ghost base + valid emerald / invalid red ring
+            ctx.fillStyle = dp.ok
+              ? 'rgba(52, 211, 153, 0.30)'
+              : 'rgba(239, 68, 68, 0.28)';
+            ctx.beginPath();
+            ctx.ellipse(dx, dy, grx, gry, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = dp.ok ? '#34d399' : '#ef4444';
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+
+            ctx.strokeStyle = dp.ok
+              ? 'rgba(110, 231, 183, 0.55)'
+              : 'rgba(248, 113, 113, 0.55)';
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.ellipse(dx, dy, grx + 3.5, gry + 3.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+
+            const dragTip = dp.ok
+              ? `${dragOp.template.shortName} (${dp.x.toFixed(2)}", ${dp.y.toFixed(2)}")`
+              : dp.reason || '请拖入 4" 高亮部署框内';
+            deferredTopLabels.push(() =>
+              drawHdPill(ctx, dx, dy - gry - 16, dragTip, {
+                bg: dp.ok ? 'rgba(6, 46, 34, 0.96)' : 'rgba(42, 12, 16, 0.96)',
+                border: dp.ok ? '#34d399' : '#ef4444',
+                color: dp.ok ? '#d1fae5' : '#fecaca',
+                dotColor: dp.ok ? '#34d399' : '#ef4444',
+                fontSize: 11,
+              })
+            );
+          }
+        } else if (hoverInches && selectedOp && selectedOp.side === deployer && !hoveredOpId) {
           const inZone =
             deployer === 'player' ? hoverInches.y >= 25.3 : hoverInches.y <= 4.7;
           const hx = hoverInches.x * PX_PER_INCH;
           const hy = hoverInches.y * PX_PER_INCH;
-          const { rx: grx, ry: gry } = getBaseEllipsePx(selectedOp.template.baseSize);
+          const { rx: grx, ry: gry } =
+            curPieceStyle === 'token'
+              ? getTokenBaseRadiiPx(selectedOp.template.baseSize, PX_PER_INCH)
+              : getBaseEllipsePx(selectedOp.template.baseSize);
           ctx.fillStyle = inZone
             ? 'rgba(110, 240, 170, 0.34)'
             : 'rgba(255, 95, 85, 0.28)';
@@ -2418,8 +2692,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           ctx.stroke();
 
           const tip = inZone
-            ? `部署【${selectedOp.template.shortName}】至 (${hoverInches.x.toFixed(1)}", ${hoverInches.y.toFixed(1)}")`
-            : '请点击 4" 高亮部署框内';
+            ? `部署【${selectedOp.template.shortName}】至 (${hoverInches.x.toFixed(2)}", ${hoverInches.y.toFixed(2)}")`
+            : '请拖拽或点击 4" 高亮部署框内';
           deferredTopLabels.push(() =>
             drawHdPill(ctx, hx, hy - gry - 16, tip, {
               bg: 'rgba(15, 20, 28, 0.95)',
@@ -2814,6 +3088,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
         // 7.0 Glowing Tactical Magnetic Snap Anchors (Objective / 2F Vantage / Cover+Shot / Stealth Cover / Flank Advance)
         if (
+          curPlacementMode !== 'free' &&
           curCanControl &&
           selectedOp.side === state.activeTurnSide &&
           !state.shootingModal &&
@@ -3224,7 +3499,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
                 (!hoveredOpId || Boolean(curDragMove?.moved)) &&
                 (curAffordances.canDirectMove || curAffordances.canDirectDash)
               ? (() => {
-                  const idleMpKey = `idle|${state.stateVersion}|${selectedOp.uid}|${desiredMoveFloor}|${hoverInches.x}|${hoverInches.y}|${state.selectedWeaponId ?? ''}`;
+                  const idleMpKey = `idle|${state.stateVersion}|${selectedOp.uid}|${desiredMoveFloor}|${hoverInches.x}|${hoverInches.y}|${state.selectedWeaponId ?? ''}|${curPlacementMode}`;
                   let cached = movePreviewCacheRef.current;
                   if (!cached || cached.key !== idleMpKey) {
                     const res = resolveSpatialMovePreview(
@@ -3233,7 +3508,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
                       hoverInches.x,
                       hoverInches.y,
                       desiredMoveFloor,
-                      curSnapAnchors
+                      curPlacementMode === 'free' ? [] : curSnapAnchors,
+                      curPlacementMode
                     );
                     if (!res) return null;
                     const telemetry = res.preview.valid
@@ -3425,7 +3701,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           ctx.restore();
 
           if (hoverInches) {
-            const mpCacheKey = `${state.stateVersion}|${selectedOp.uid}|${state.actionMode}|${desiredMoveFloor}|${hoverInches.x}|${hoverInches.y}|${extra}|${state.selectedWeaponId ?? ''}`;
+            const mpCacheKey = `${state.stateVersion}|${selectedOp.uid}|${state.actionMode}|${desiredMoveFloor}|${hoverInches.x}|${hoverInches.y}|${extra}|${state.selectedWeaponId ?? ''}|${curPlacementMode}`;
             let cachedMp = movePreviewCacheRef.current;
             if (!cachedMp || cachedMp.key !== mpCacheKey) {
               const spatialRes =
@@ -3436,7 +3712,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
                       hoverInches.x,
                       hoverInches.y,
                       desiredMoveFloor,
-                      curSnapAnchors
+                      curPlacementMode === 'free' ? [] : curSnapAnchors,
+                      curPlacementMode
                     )
                   : null;
               const prev =
@@ -3949,6 +4226,14 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         });
 
       const animFrame: 0 | 1 = Math.floor(now / 520) % 2 === 0 ? 0 : 1;
+      const counteractEligibleIds =
+        state.phase === 'firefight'
+          ? new Set(
+              getEligibleCounteractOperatives(state, state.activeTurnSide).map(
+                (o) => o.uid
+              )
+            )
+          : new Set<string>();
       const engagedFightIds =
         curPieceStyle === 'token' &&
         selectedOp &&
@@ -3977,6 +4262,8 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           op.side === 'player'
             ? state.cosmetics?.playerSkinId
             : state.cosmetics?.enemySkinId;
+        const canCounteract = counteractEligibleIds.has(op.uid);
+        const isActiveTurnSide = op.side === state.activeTurnSide;
 
         // Layer View Mode Dimming (1F Cutaway ghosts 2F units; 2F View dims 1F units)
         const layerDimAlpha =
@@ -4027,12 +4314,16 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             shootableReticle,
             chargeableReticle,
             fightableReticle,
+            canCounteract,
+            isActiveTurnSide,
           });
 
           const { ry: tokRy } = getTokenBaseRadiiPx(op.template.baseSize, PX_PER_INCH);
           tagY = Math.round(trueGroundY - tokRy - 14);
         } else {
           // 8A. True-Scale Non-Occluding Translucent Base Ring (see terrain & objectives right underneath!)
+          const isSpent = op.activatedThisTurn && !op.isCounteracting;
+          const isReactive = Boolean(op.isCounteracting || canCounteract || op.onGuard);
 
           // If on 2F, draw golden 2.5D pedestal rim shadow underneath
           if (opFloor === 2) {
@@ -4045,6 +4336,77 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             ctx.stroke();
           }
 
+          // Whole-piece Activation Readiness Outer Halo (emerald green, matching token mode)
+          if (!isSpent && !op.isCounteracting) {
+            const activeBoost = isActiveTurnSide ? 1.0 : 0.72;
+            ctx.save();
+            ctx.strokeStyle = `rgba(34, 197, 94, ${(0.32 * activeBoost).toFixed(2)})`;
+            ctx.lineWidth = 3.2;
+            ctx.beginPath();
+            ctx.ellipse(ox, oy, rx + 3.2, ry + 3.2, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.strokeStyle = isActiveTurnSide ? '#4ade80' : '#22c55e';
+            ctx.globalAlpha *= 0.9 * activeBoost;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.ellipse(ox, oy, rx + 1.8, ry + 1.8, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Reactive Outer Ring (Active Counteract / Counteract Eligible / Guard Overwatch)
+          if (isReactive) {
+            ctx.save();
+            ctx.globalAlpha = layerDimAlpha;
+            if (op.isCounteracting) {
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.36)';
+              ctx.lineWidth = 3.6;
+              ctx.beginPath();
+              ctx.ellipse(ox, oy, rx + 3.4, ry + 3.4, 0, 0, Math.PI * 2);
+              ctx.stroke();
+
+              ctx.strokeStyle = '#38bdf8';
+              ctx.lineWidth = 2.0;
+              ctx.setLineDash([6, 3]);
+              ctx.beginPath();
+              ctx.ellipse(ox, oy, rx + 2.1, ry + 2.1, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            } else if (canCounteract) {
+              ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
+              ctx.lineWidth = 3.0;
+              ctx.beginPath();
+              ctx.ellipse(ox, oy, rx + 3.1, ry + 3.1, 0, 0, Math.PI * 2);
+              ctx.stroke();
+
+              ctx.strokeStyle = '#fbbf24';
+              ctx.lineWidth = 1.9;
+              ctx.setLineDash([5, 3]);
+              ctx.beginPath();
+              ctx.ellipse(ox, oy, rx + 2.6, ry + 2.6, 0, 0, Math.PI * 2);
+              ctx.stroke();
+
+              ctx.strokeStyle = '#38bdf8';
+              ctx.lineWidth = 1.2;
+              ctx.setLineDash([3, 5]);
+              ctx.lineDashOffset = 4;
+              ctx.beginPath();
+              ctx.ellipse(ox, oy, rx + 1.5, ry + 1.5, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            } else if (op.onGuard) {
+              ctx.strokeStyle = '#fbbf24';
+              ctx.lineWidth = 1.8;
+              ctx.setLineDash([4.5, 3]);
+              ctx.beginPath();
+              ctx.ellipse(ox, oy, rx + 2.4, ry + 2.4, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+            ctx.restore();
+          }
+
           // Translucent Glass Base & Stylized Pedestal Rim (INV-11: exact getBaseEllipsePx & centerAlpha <= 0.22)
           const pedestalId =
             op.side === 'player'
@@ -4054,12 +4416,10 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             ? op.isCounteracting
               ? '#7ce8ff'
               : '#ffe066'
+            : isSpent
+            ? '#64748b'
             : op.side === 'player'
-            ? op.activatedThisTurn
-              ? '#5fa5f5'
-              : '#4fc3f7'
-            : op.activatedThisTurn
-            ? '#eb6e64'
+            ? '#4fc3f7'
             : '#ff6b63';
           drawStylizedPedestalRim(
             ctx,
@@ -4083,7 +4443,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           // 8B. Stature-Matched Tight-Cropped Chibi Standee anchored cleanly on upper base rim (with walk-hop bounce)
           const spriteInfo = getOperativeBoardSprite(
             op.template,
-            op.activatedThisTurn && !op.isCounteracting ? 0 : animFrame,
+            isSpent ? 0 : animFrame,
             RENDER_SCALE,
             opSkinId
           );
@@ -4092,25 +4452,35 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           const footY = oy + Math.round(ry * 0.22) - Math.round(opPose.hopOffsetPx);
           const isHitFlashing = Boolean(op.hitFlashUntil && op.hitFlashUntil > wallNow);
 
-          if (op.activatedThisTurn && !isSelected && !op.isCounteracting) {
-            ctx.globalAlpha = layerDimAlpha * 0.75;
+          if (isSpent && !isSelected) {
+            ctx.globalAlpha = layerDimAlpha * 0.74;
           }
 
+          const canUseFilter = 'filter' in ctx;
+          if (isSpent && canUseFilter) {
+            ctx.filter = 'grayscale(100%) brightness(0.7)';
+          }
           ctx.imageSmoothingEnabled = false;
-          if (op.facing === 'left') {
-            ctx.save();
-            ctx.translate(ox, footY);
-            ctx.scale(-1, 1);
-            ctx.drawImage(spriteInfo.canvas, -drawW / 2, -drawH, drawW, drawH);
-            ctx.restore();
-          } else {
-            ctx.drawImage(
-              spriteInfo.canvas,
-              ox - drawW / 2,
-              footY - drawH,
-              drawW,
-              drawH
-            );
+          try {
+            if (op.facing === 'left') {
+              ctx.save();
+              ctx.translate(ox, footY);
+              ctx.scale(-1, 1);
+              ctx.drawImage(spriteInfo.canvas, -drawW / 2, -drawH, drawW, drawH);
+              ctx.restore();
+            } else {
+              ctx.drawImage(
+                spriteInfo.canvas,
+                ox - drawW / 2,
+                footY - drawH,
+                drawW,
+                drawH
+              );
+            }
+          } finally {
+            if (isSpent && canUseFilter) {
+              ctx.filter = 'none';
+            }
           }
 
           if (isHitFlashing) {
@@ -4167,11 +4537,45 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
             ctx.fillText(flTag, flX, flY + 0.5);
           }
 
+          // Upper-left Reaction / Counteract / Guard corner badge (Chibi parity with Token mode)
+          if (isReactive) {
+            const rxBadgeText = op.isCounteracting
+              ? '反制'
+              : canCounteract
+              ? '⚡反制'
+              : op.onGuard
+              ? '戒备'
+              : '';
+            if (rxBadgeText) {
+              const rxBorder = op.isCounteracting ? '#38bdf8' : '#fbbf24';
+              const rxBg = op.isCounteracting ? '#0b1726' : '#1c1406';
+              const rxInk = op.isCounteracting ? '#7dd3fc' : '#fde68a';
+              ctx.save();
+              ctx.globalAlpha = layerDimAlpha;
+              ctx.font = `800 7.4px ${HD_UI_FONT}`;
+              const tw = ctx.measureText(rxBadgeText).width;
+              const badgeW = Math.ceil(tw + 6);
+              const badgeH = 11;
+              const bx = ox - rx * 0.85 - badgeW * 0.5;
+              const by = oy - ry * 0.85 - badgeH / 2 - 4;
+              ctx.fillStyle = rxBg;
+              ctx.fillRect(bx, by, badgeW, badgeH);
+              ctx.strokeStyle = rxBorder;
+              ctx.lineWidth = 1.2;
+              ctx.strokeRect(bx, by, badgeW, badgeH);
+              ctx.fillStyle = rxInk;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(rxBadgeText, bx + badgeW / 2, by + badgeH / 2 + 0.4);
+              ctx.restore();
+            }
+          }
+
           // KT Order Token Badge on right rim
           const tokX = ox + rx + 4;
           const tokY = oy - 2;
           if (op.order === 'engage') {
-            ctx.fillStyle = '#ff7b29';
+            ctx.fillStyle = isSpent ? '#64748b' : '#ff7b29';
             ctx.beginPath();
             ctx.moveTo(tokX, tokY - 6);
             ctx.lineTo(tokX + 6, tokY + 5);
@@ -4184,10 +4588,10 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           } else {
             ctx.fillStyle = '#232832';
             ctx.fillRect(tokX - 6, tokY - 5, 12, 10);
-            ctx.strokeStyle = '#9be0ff';
+            ctx.strokeStyle = isSpent ? '#64748b' : '#9be0ff';
             ctx.lineWidth = 1.2;
             ctx.strokeRect(tokX - 6, tokY - 5, 12, 10);
-            ctx.fillStyle = '#9be0ff';
+            ctx.fillStyle = isSpent ? '#94a3b8' : '#9be0ff';
             ctx.fillRect(tokX - 2, tokY - 2, 4, 4);
           }
 
@@ -4551,14 +4955,22 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
       // Close world-space Camera2D transform so screen-space banners & magnifier loupe stay crisp
       ctx.restore();
 
-      // 10.8 Above-Thumb 2.4x Tactical Magnifier Loupe during 1-Thumb Precision Move Drag
+      // 10.8 Above-Thumb 2.4x Tactical Magnifier Loupe during 1-Thumb Precision Move / Deployment Drag
+      const loupeOp = curDragMove?.isDeploymentDrag && curDragMove.dragOpUid
+        ? state.operatives.find(
+            (o) => o.uid === curDragMove.dragOpUid && o.hp > 0 && !o.inReserve
+          ) ?? null
+        : selectedOp;
       if (
         curDragMove &&
         curDragMove.active &&
         curDragMove.moved &&
-        selectedOp &&
-        staticTerrainCacheRef.current
+        loupeOp &&
+        staticTerrainCacheRef.current &&
+        (!curDragMove.isDeploymentDrag || lastPointerTypeRef.current === 'touch' || curDragMove.moved)
       ) {
+        const isDeployLoupe = Boolean(curDragMove.isDeploymentDrag);
+        const deployPrev = curDragMove.deployPreview ?? null;
         const loupeRadius = 52;
         const LOUPE_ZOOM = 2.4;
         const fingerCanvasX =
@@ -4578,40 +4990,55 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
           Math.min(CANVAS_H - loupeRadius - 10, rawLoupeY)
         );
 
-        const loupePrev = curDragMove.preview;
-        const focusInchX = loupePrev ? loupePrev.destX : curDragMove.worldX;
-        const focusInchY = loupePrev ? loupePrev.destY : curDragMove.worldY;
-        const focusElev: FloorLevel = loupePrev?.destElevation ?? 1;
+        const loupePrev = isDeployLoupe ? null : curDragMove.preview;
+        const focusInchX = isDeployLoupe
+          ? deployPrev
+            ? deployPrev.x
+            : curDragMove.worldX
+          : loupePrev
+          ? loupePrev.destX
+          : curDragMove.worldX;
+        const focusInchY = isDeployLoupe
+          ? deployPrev
+            ? deployPrev.y
+            : curDragMove.worldY
+          : loupePrev
+          ? loupePrev.destY
+          : curDragMove.worldY;
+        const focusElev: FloorLevel = isDeployLoupe ? 1 : loupePrev?.destElevation ?? 1;
         const focusPxX = focusInchX * PX_PER_INCH;
         const focusPxY =
           focusInchY * PX_PER_INCH -
           (curPieceStyle === 'chibi' && focusElev === 2 ? 6 : 0);
 
-        const isValid = Boolean(loupePrev?.valid);
-        const isSnapped = Boolean(curDragMove.snappedAnchor);
-        const loupeTelemetry = isValid && loupePrev
-          ? (() => {
-              const cachedTel = movePreviewCacheRef.current?.telemetry;
-              if (
-                cachedTel &&
-                cachedTel.destX === loupePrev.destX &&
-                cachedTel.destY === loupePrev.destY &&
-                cachedTel.destFloor === focusElev
-              ) {
-                return cachedTel;
-              }
-              return computeSpotThreatTelemetry(
-                selectedOp,
-                loupePrev.destX,
-                loupePrev.destY,
-                focusElev,
-                state
-              );
-            })()
-          : null;
+        const isValid = isDeployLoupe ? Boolean(deployPrev?.ok) : Boolean(loupePrev?.valid);
+        const isSnapped = !isDeployLoupe && Boolean(curDragMove.snappedAnchor);
+        const loupeTelemetry =
+          !isDeployLoupe && isValid && loupePrev
+            ? (() => {
+                const cachedTel = movePreviewCacheRef.current?.telemetry;
+                if (
+                  cachedTel &&
+                  cachedTel.destX === loupePrev.destX &&
+                  cachedTel.destY === loupePrev.destY &&
+                  cachedTel.destFloor === focusElev
+                ) {
+                  return cachedTel;
+                }
+                return computeSpotThreatTelemetry(
+                  loupeOp,
+                  loupePrev.destX,
+                  loupePrev.destY,
+                  focusElev,
+                  state
+                );
+              })()
+            : null;
         const hasLoupeThreat = (loupeTelemetry?.incomingThreats.length ?? 0) > 0;
         const ringColor = !isValid
           ? '#ef4444'
+          : isDeployLoupe
+          ? '#34d399'
           : isSnapped
           ? '#fbbf24'
           : hasLoupeThreat
@@ -4702,7 +5129,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
 
         // Nearby other operatives' true-scale bases inside loupe
         for (const other of aliveOps) {
-          if (other.uid === selectedOp.uid) continue;
+          if (other.uid === loupeOp.uid) continue;
           const ov = getOperativeVisualCenterPx(other, kz, curPieceStyle);
           if (Math.abs(ov.x - focusPxX) > 68 || Math.abs(ov.y - focusPxY) > 68) continue;
           const { rx: orx, ry: ory } =
@@ -4724,10 +5151,12 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         // Destination real-scale base ellipse
         const { rx: lrx, ry: lry } =
           curPieceStyle === 'token'
-            ? getTokenBaseRadiiPx(selectedOp.template.baseSize, PX_PER_INCH)
-            : getBaseEllipsePx(selectedOp.template.baseSize);
+            ? getTokenBaseRadiiPx(loupeOp.template.baseSize, PX_PER_INCH)
+            : getBaseEllipsePx(loupeOp.template.baseSize);
         ctx.fillStyle = !isValid
           ? 'rgba(239, 68, 68, 0.32)'
+          : isDeployLoupe
+          ? 'rgba(52, 211, 153, 0.30)'
           : isSnapped
           ? 'rgba(251, 191, 36, 0.30)'
           : 'rgba(56, 189, 248, 0.28)';
@@ -4739,7 +5168,7 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         ctx.stroke();
 
         // Cover halo & real-time outgoing/incoming threat sightlines inside loupe
-        if (isValid && loupePrev) {
+        if (!isDeployLoupe && isValid && loupePrev) {
           if (loupePrev.inCoverFromEnemies > 0 || curDragMove.dockedToCover) {
             ctx.strokeStyle = '#34d399';
             ctx.lineWidth = 1.5;
@@ -4796,7 +5225,11 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         ctx.stroke();
         ctx.restore();
 
-        const loupeHeaderText = !isValid
+        const loupeHeaderText = isDeployLoupe
+          ? isValid
+            ? `${loupeOp.template.shortName} (${focusInchX.toFixed(2)}", ${focusInchY.toFixed(2)}")`
+            : deployPrev?.reason || '超出 4" 部署区'
+          : !isValid
           ? '不可落脚'
           : loupeTelemetry
           ? formatTelemetryReadout(loupePrev!.totalInches, loupeTelemetry)
@@ -4805,11 +5238,19 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
         drawHdPill(ctx, loupeCx, loupeCy - loupeRadius - 12, loupeHeaderText, {
           bg: !isValid
             ? 'rgba(42, 12, 16, 0.96)'
+            : isDeployLoupe
+            ? 'rgba(6, 46, 34, 0.96)'
             : isSnapped
             ? 'rgba(34, 24, 8, 0.96)'
             : 'rgba(11, 17, 29, 0.96)',
           border: ringColor,
-          color: !isValid ? '#fecaca' : isSnapped ? '#fef3c7' : '#e0f2fe',
+          color: !isValid
+            ? '#fecaca'
+            : isDeployLoupe
+            ? '#d1fae5'
+            : isSnapped
+            ? '#fef3c7'
+            : '#e0f2fe',
           dotColor: ringColor,
           fontSize: 10.6,
         });
@@ -5002,6 +5443,40 @@ const BattlefieldCanvasInner: React.FC<BattlefieldCanvasProps> = ({
               }`}
             >
               立绘
+            </span>
+          </button>
+
+          <button
+            id="toggle-placement-mode-btn"
+            type="button"
+            className={`piece-style-toggle-btn placement-mode-toggle-btn ${
+              placementMode === 'free' ? 'is-free' : 'is-snap'
+            }`}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              handleTogglePlacementMode();
+            }}
+            aria-label={
+              placementMode === 'free'
+                ? '当前为自由落位模式，点击切换推荐点位吸附'
+                : '当前为推荐点位吸附模式，点击切换自由落位'
+            }
+            title='切换移动落位模式：推荐点位（轻吸附） / 自由落位（0.05"精确微调）'
+          >
+            <span
+              className={`piece-style-opt ${
+                placementMode === 'snap' ? 'active' : ''
+              }`}
+            >
+              推荐
+            </span>
+            <span className="piece-style-sep">/</span>
+            <span
+              className={`piece-style-opt ${
+                placementMode === 'free' ? 'active' : ''
+              }`}
+            >
+              自由
             </span>
           </button>
 

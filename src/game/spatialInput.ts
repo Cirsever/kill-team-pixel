@@ -37,7 +37,11 @@ import {
   getEffectiveMaxFights,
   getEffectiveMaxShoots,
 } from '../engine/gameLogic';
-import { quantizeAndSnapMovePoint, type TacticalSnapAnchor } from './tacticalSnap';
+import {
+  quantizeAndSnapMovePoint,
+  type MovePlacementMode,
+  type TacticalSnapAnchor,
+} from './tacticalSnap';
 
 export interface SpatialShootTargetInfo {
   weapon: WeaponProfile;
@@ -490,7 +494,8 @@ export function resolveSpatialMovePreview(
   worldX: number,
   worldY: number,
   desiredFloor: FloorLevel,
-  snapAnchors?: TacticalSnapAnchor[]
+  snapAnchors?: TacticalSnapAnchor[],
+  placementMode: MovePlacementMode = 'snap'
 ): {
   actionKind: 'move' | 'dash' | 'fall_back';
   preview: MovePreview;
@@ -525,18 +530,29 @@ export function resolveSpatialMovePreview(
   let snappedAnchor: TacticalSnapAnchor | null | undefined;
   let dockedToCover: boolean | undefined;
 
-  if (snapAnchors !== undefined && (actionKind === 'move' || actionKind === 'dash')) {
+  if (
+    (snapAnchors !== undefined || placementMode === 'free') &&
+    (actionKind === 'move' || actionKind === 'dash')
+  ) {
     const eligibleAnchors =
-      state.actionMode === 'idle'
-        ? snapAnchors
-        : snapAnchors.filter((a) => a.actionKind === actionKind);
+      placementMode === 'free'
+        ? []
+        : state.actionMode === 'idle'
+        ? snapAnchors ?? []
+        : (snapAnchors ?? []).filter((a) => a.actionKind === actionKind);
+    const quantizeOpts =
+      placementMode === 'free'
+        ? ({ mode: 'free', freeStepInches: 0.05 } as const)
+        : ({ mode: 'snap', anchorSnapRadius: 0.45, coverDockExtraRange: 0.28 } as const);
     const quantized = quantizeAndSnapMovePoint(
       worldX,
       worldY,
       selectedOp,
       state.killzone,
       eligibleAnchors,
-      desiredFloor
+      desiredFloor,
+      0.5,
+      quantizeOpts
     );
     if (quantized.snappedAnchor) {
       return {
@@ -575,7 +591,7 @@ export function resolveSpatialMovePreview(
     ignoreHeavyMoveLimit
   );
 
-  if (snapAnchors !== undefined) {
+  if (snapAnchors !== undefined || placementMode === 'free') {
     return { actionKind, preview, snappedAnchor, dockedToCover };
   }
   return { actionKind, preview };
@@ -622,7 +638,8 @@ export function resolveSpatialBoardIntent(
   pointerType: 'mouse' | 'touch' | 'pen',
   pendingTouchConfirm: PendingTouchMoveConfirm | null,
   desiredFloor: FloorLevel,
-  snapAnchors?: TacticalSnapAnchor[]
+  snapAnchors?: TacticalSnapAnchor[],
+  placementMode: MovePlacementMode = 'snap'
 ): SpatialBoardIntent {
   const clickedOp = findOperativeAtPoint(state, worldX, worldY, pointerType);
   const selectedOp =
@@ -635,6 +652,14 @@ export function resolveSpatialBoardIntent(
     const deployer = state.deployingSide ?? 'player';
     if (clickedOp) {
       if (clickedOp.side === deployer) {
+        if (
+          selectedOp &&
+          clickedOp.uid === selectedOp.uid &&
+          canControlDeploymentSide(state) &&
+          distPoints(worldX, worldY, selectedOp.x, selectedOp.y) > 0.25
+        ) {
+          return { type: 'reposition_deployment', x: worldX, y: worldY };
+        }
         return { type: 'select_friendly', opUid: clickedOp.uid };
       }
       return { type: 'inspect_unit', opUid: clickedOp.uid };
@@ -657,6 +682,7 @@ export function resolveSpatialBoardIntent(
 
   // Check if player tapped directly on a Tactical Magnetic Anchor (takes priority over stale touch staging)
   const tappedMagneticAnchor =
+    placementMode !== 'free' &&
     snapAnchors &&
     snapAnchors.length > 0 &&
     isControllableFirefightOp(state, selectedOp) &&
@@ -669,7 +695,7 @@ export function resolveSpatialBoardIntent(
             Math.min(
               distPoints(worldX, worldY, a.x, a.y),
               distPoints(worldX, worldY, a.preview.destX, a.preview.destY)
-            ) <= 0.75
+            ) <= 0.45
         ) ?? null
       : null;
 
@@ -842,7 +868,8 @@ export function resolveSpatialBoardIntent(
       worldX,
       worldY,
       desiredFloor,
-      snapAnchors
+      snapAnchors,
+      placementMode
     );
     if (!moveRes) {
       return { type: 'none', blockedReason: '当前特工无法执行移动或冲刺' };

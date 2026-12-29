@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { RolledDie } from '../types/game';
 import { DEFAULT_VFX_ID, resolveDiceSkinClass } from '../data/cosmetics';
 
@@ -25,6 +25,7 @@ export interface PixelD6FaceProps {
     | 'blue'
     | 'red';
   isTumbling?: boolean;
+  isRerolledResult?: boolean;
   label?: string;
   canReroll?: boolean;
   diceSkinClass?: string;
@@ -36,6 +37,7 @@ export const PixelD6Cube: React.FC<PixelD6FaceProps> = ({
   value,
   variant,
   isTumbling = false,
+  isRerolledResult = false,
   label,
   canReroll = false,
   diceSkinClass,
@@ -47,30 +49,39 @@ export const PixelD6Cube: React.FC<PixelD6FaceProps> = ({
 
   useEffect(() => {
     if (!isTumbling) return;
-    const iv = setInterval(() => {
+    const iv = globalThis.setInterval(() => {
       setScrambleVal((prev) => ((prev + Math.floor(Math.random() * 5)) % 6) + 1);
     }, 50);
-    return () => clearInterval(iv);
+    return () => globalThis.clearInterval(iv);
   }, [isTumbling]);
 
   const shownValue = isTumbling ? scrambleVal : value;
   const pips = shownValue && PIP_PATTERNS[shownValue] ? PIP_PATTERNS[shownValue] : null;
+  const showRerollRing = isRerolledResult && !isTumbling;
 
   return (
     <button
       type="button"
       className={`px-d6-wrap ${resolvedSkinClass} variant-${
         isTumbling ? 'tumbling' : variant
-      } ${canReroll && !isTumbling ? 'reroll-ready' : ''}`}
+      } ${canReroll && !isTumbling ? 'reroll-ready' : ''}${
+        showRerollRing ? ' is-rerolled-result' : ''
+      }`}
       disabled={!canReroll || isTumbling}
       onClick={canReroll && !isTumbling ? onClick : undefined}
       title={
         canReroll && !isTumbling
           ? '点击重投这颗失败骰！'
+          : showRerollRing
+          ? '已重投骰面结果'
           : undefined
       }
     >
-      <div className={`px-d6-cube ${resolvedSkinClass} ${isTumbling ? 'anim-tumble' : 'anim-land'}`}>
+      <div
+        className={`px-d6-cube ${resolvedSkinClass} ${
+          isTumbling ? 'anim-tumble' : 'anim-land'
+        }${showRerollRing ? ' is-rerolled-result' : ''}`}
+      >
         {variant === 'cover' && !isTumbling ? (
           <span className="px-d6-special-icon">🛡️</span>
         ) : variant === 'pierced' ? (
@@ -110,6 +121,7 @@ export interface AnimatedDiceRowProps {
   diceSkinClass?: string;
   diceSkinId?: string;
   onRerollDie?: (dieId: string) => void;
+  onRerollAnimationStateChange?: (isRerolling: boolean) => void;
   onAnimationComplete?: () => void;
 }
 
@@ -123,22 +135,39 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
   diceSkinClass,
   diceSkinId = DEFAULT_VFX_ID,
   onRerollDie,
+  onRerollAnimationStateChange,
   onAnimationComplete,
 }) => {
   const [landedCount, setLandedCount] = useState<number>(0);
   const [rerollingDieId, setRerollingDieId] = useState<string | null>(null);
+  const rerollTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+  const onRerollStateChangeRef = useRef(onRerollAnimationStateChange);
   const resolvedSkinClass = resolveDiceSkinClass(diceSkinClass, diceSkinId);
 
   useEffect(() => {
+    onRerollStateChangeRef.current = onRerollAnimationStateChange;
+  }, [onRerollAnimationStateChange]);
+
+  useEffect(() => {
+    return () => {
+      if (rerollTimerRef.current !== null) {
+        globalThis.clearTimeout(rerollTimerRef.current);
+        rerollTimerRef.current = null;
+        onRerollStateChangeRef.current?.(false);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (dice.length === 0) return;
-    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const timers: Array<ReturnType<typeof globalThis.setTimeout>> = [];
     dice.forEach((d, idx) => {
       // Auto-cover dice are already locked on the board immediately
       const delay =
         d.status === 'auto_cover' || d.status === 'auto_cover_crit'
           ? 40
           : 420 + idx * 105;
-      const t = setTimeout(() => {
+      const t = globalThis.setTimeout(() => {
         setLandedCount((prev) => Math.max(prev, idx + 1));
         if (idx === dice.length - 1 && onAnimationComplete) {
           onAnimationComplete();
@@ -146,17 +175,24 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
       }, delay);
       timers.push(t);
     });
-    return () => timers.forEach(clearTimeout);
+    return () => timers.forEach((t) => globalThis.clearTimeout(t));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rollTriggerKey]);
 
   const handleSingleReroll = (dieId: string) => {
     if (!onRerollDie) return;
+    if (rerollTimerRef.current !== null) {
+      globalThis.clearTimeout(rerollTimerRef.current);
+      rerollTimerRef.current = null;
+    }
     setRerollingDieId(dieId);
+    onRerollStateChangeRef.current?.(true);
     onRerollDie(dieId);
-    setTimeout(() => {
+    rerollTimerRef.current = globalThis.setTimeout(() => {
+      rerollTimerRef.current = null;
       setRerollingDieId(null);
-    }, 460);
+      onRerollStateChangeRef.current?.(false);
+    }, 480);
   };
 
   // Unrolled Preview Slots before rolling!
@@ -210,20 +246,29 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
             ? 'discarded'
             : 'fail';
 
-        const caption =
-          d.status === 'crit'
-            ? `💥${d.value} 暴击`
-            : d.status === 'auto_cover_crit'
-            ? '🛡️暴击掩体'
-            : d.status === 'auto_cover'
-            ? '🛡️掩体保底'
+        const isRerolledResult = Boolean(d.rerolled) && !isStillTumbling;
+
+        const caption = d.rerolled
+          ? d.status === 'crit'
+            ? `重投💥${d.value}`
             : d.status === 'normal'
-            ? `✓${d.value} 成功`
+            ? `重投✓${d.value}`
             : d.status === 'discarded'
-            ? `${d.value} 遮蔽弃`
-            : canRerollFail
-            ? `${d.value} 点此重投`
-            : `${d.value} 未中`;
+            ? `重投${d.value}弃`
+            : `重投✗${d.value}`
+          : d.status === 'crit'
+          ? `💥${d.value} 暴击`
+          : d.status === 'auto_cover_crit'
+          ? '🛡️暴击掩体'
+          : d.status === 'auto_cover'
+          ? '🛡️掩体保底'
+          : d.status === 'normal'
+          ? `✓${d.value} 成功`
+          : d.status === 'discarded'
+          ? `${d.value} 遮蔽弃`
+          : canRerollFail
+          ? `${d.value} 点此重投`
+          : `${d.value} 未中`;
 
         return (
           <PixelD6Cube
@@ -231,6 +276,7 @@ export const AnimatedDiceRow: React.FC<AnimatedDiceRowProps> = ({
             value={d.value}
             variant={variant}
             isTumbling={isStillTumbling}
+            isRerolledResult={isRerolledResult}
             label={caption}
             canReroll={canRerollFail && d.status === 'fail' && !isStillTumbling}
             diceSkinClass={resolvedSkinClass}

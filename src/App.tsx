@@ -343,12 +343,15 @@ export function App() {
   const soundscapeHasDuel = Boolean(
     gameState?.shootingModal || gameState?.meleeModal
   );
+  const soundscapeKillzoneId = gameState?.killzone.id ?? null;
 
   useEffect(() => {
     if (soundscapeScreen !== 'battle') {
+      sfx.setMapAudioTheme(null);
       sfx.setSoundscapeState('lobby');
       return;
     }
+    sfx.setMapAudioTheme(soundscapeKillzoneId);
     if (soundscapeHasDuel || soundscapeTp >= 4) {
       sfx.setSoundscapeState('battle_duel_or_endgame');
     } else if (soundscapePhase === 'firefight') {
@@ -356,7 +359,13 @@ export function App() {
     } else {
       sfx.setSoundscapeState('battle_deploy');
     }
-  }, [soundscapeScreen, soundscapePhase, soundscapeTp, soundscapeHasDuel]);
+  }, [
+    soundscapeScreen,
+    soundscapePhase,
+    soundscapeTp,
+    soundscapeHasDuel,
+    soundscapeKillzoneId,
+  ]);
 
   const prevAudioCueStateRef = useRef<{
     screen: GameState['screen'];
@@ -364,6 +373,7 @@ export function App() {
     phase: GameState['phase'];
     activeTurnSide: GameState['activeTurnSide'];
     winner: GameState['winner'];
+    aliveUids: Set<string>;
   } | null>(null);
 
   useEffect(() => {
@@ -371,16 +381,32 @@ export function App() {
       prevAudioCueStateRef.current = null;
       return;
     }
+    const curAliveUids = new Set(
+      gameState.operatives.filter((o) => o.hp > 0).map((o) => o.uid)
+    );
     const cur = {
       screen: gameState.screen,
       turningPoint: gameState.turningPoint,
       phase: gameState.phase,
       activeTurnSide: gameState.activeTurnSide,
       winner: gameState.winner,
+      aliveUids: curAliveUids,
     };
     const prev = prevAudioCueStateRef.current;
     prevAudioCueStateRef.current = cur;
     if (!prev) return;
+
+    if (
+      prev.screen === 'battle' &&
+      (cur.screen === 'battle' || cur.screen === 'gameover')
+    ) {
+      const hasNewlyDownOperative = gameState.operatives.some(
+        (o) => o.hp <= 0 && prev.aliveUids.has(o.uid)
+      );
+      if (hasNewlyDownOperative) {
+        sfx.playUnitDown();
+      }
+    }
 
     if (prev.screen === 'battle' && cur.screen === 'gameover') {
       const isPlayerWin =
@@ -1298,8 +1324,32 @@ export function App() {
     explicitMode?: 'move' | 'dash' | 'fall_back' | 'charge'
   ) => {
     if (!preview.valid) return;
-    pushUndoSnapshot(latestGameStateRef.current);
-    sfx.playMove();
+    const stBefore = latestGameStateRef.current;
+    pushUndoSnapshot(stBefore);
+    const movingOp = stBefore?.selectedOperativeId
+      ? stBefore.operatives.find((o) => o.uid === stBefore.selectedOperativeId)
+      : undefined;
+    const prevFloor =
+      stBefore && movingOp
+        ? getOperativeFloor(movingOp, stBefore.killzone)
+        : undefined;
+    const nextFloor =
+      stBefore && movingOp
+        ? getOperativeFloor(
+            {
+              ...movingOp,
+              x: preview.destX,
+              y: preview.destY,
+              elevation: preview.destElevation,
+            },
+            stBefore.killzone
+          )
+        : undefined;
+    if (prevFloor !== undefined && nextFloor !== undefined && prevFloor !== nextFloor) {
+      sfx.playClimbVantage();
+    } else {
+      sfx.playMove();
+    }
     setGameState((prev) => {
       if (!prev || !prev.selectedOperativeId) return prev;
       const op = prev.operatives.find((o) => o.uid === prev.selectedOperativeId);
@@ -1488,8 +1538,32 @@ export function App() {
     flipToEngage: boolean
   ) => {
     if (!landingPreview.valid) return;
-    pushUndoSnapshot(latestGameStateRef.current);
-    sfx.playMove();
+    const stBefore = latestGameStateRef.current;
+    pushUndoSnapshot(stBefore);
+    const chargingOp = stBefore?.selectedOperativeId
+      ? stBefore.operatives.find((o) => o.uid === stBefore.selectedOperativeId)
+      : undefined;
+    const prevFloor =
+      stBefore && chargingOp
+        ? getOperativeFloor(chargingOp, stBefore.killzone)
+        : undefined;
+    const nextFloor =
+      stBefore && chargingOp
+        ? getOperativeFloor(
+            {
+              ...chargingOp,
+              x: landingPreview.destX,
+              y: landingPreview.destY,
+              elevation: landingPreview.destElevation,
+            },
+            stBefore.killzone
+          )
+        : undefined;
+    if (prevFloor !== undefined && nextFloor !== undefined && prevFloor !== nextFloor) {
+      sfx.playClimbVantage();
+    } else {
+      sfx.playMove();
+    }
     setGameState((prev) => {
       if (!prev || !prev.selectedOperativeId) return prev;
       let working = prev;
@@ -1941,7 +2015,7 @@ export function App() {
   };
 
   const handleRerollAttackDie = (dieId: string) => {
-    sfx.playDiceClatter(1);
+    sfx.playRerollDie();
     setGameState((prev) => {
       if (!prev || !prev.shootingModal) return prev;
       const seq = prev.shootingModal;
@@ -2038,7 +2112,7 @@ export function App() {
   };
 
   const handleRerollDefenseDie = (dieId: string) => {
-    sfx.playDiceClatter(1);
+    sfx.playRerollDie();
     setGameState((prev) => {
       if (!prev || !prev.shootingModal) return prev;
       const seq = prev.shootingModal;
@@ -2831,13 +2905,19 @@ export function App() {
     setGameState((p) => (p ? { ...p, inspectOperativeId: uid } : p));
   }, []);
 
-  const handleRepositionDeploymentAt = useCallback((x: number, y: number) => {
-    const st = latestGameStateRef.current;
-    if (!st?.selectedOperativeId) return;
-    const opId = st.selectedOperativeId;
-    sfx.playMove();
-    setGameState((prev) => (prev ? repositionDeploymentOperative(prev, opId, x, y) : prev));
-  }, []);
+  const handleRepositionDeploymentAt = useCallback(
+    (x: number, y: number, opUid?: string) => {
+      const st = latestGameStateRef.current;
+      if (!st) return;
+      const opId = opUid ?? st.selectedOperativeId;
+      if (!opId) return;
+      sfx.playMove();
+      setGameState((prev) =>
+        prev ? repositionDeploymentOperative(prev, opId, x, y) : prev
+      );
+    },
+    []
+  );
 
   const handleCommitUniqueActionAt = useCallback(
     (x: number, y: number, targetUid?: string) => {
@@ -3335,7 +3415,7 @@ export function App() {
   const handleTriggerDoorToggle = (doorId: string) => {
     if (!activeOp || activeOp.ap < 1) return;
     pushUndoSnapshot(gameState);
-    sfx.playClick();
+    sfx.playHatchToggle();
     setShowInteractTray(false);
     setGameState((p) =>
       p
@@ -4380,8 +4460,12 @@ export function App() {
                     <span className="hud-riled-tag">😡</span>
                   )}
                 </div>
-                <div className="hud-ap-row">
-                  <span className="hud-ap-num">⚡{activeOp.ap}/{activeOp.maxAp}</span>
+                <div
+                  className={`hud-ap-row hud-ap-pill${activeOp.ap <= 0 ? ' is-empty' : ''}`}
+                  title={`行动点 APL ${activeOp.ap}/${activeOp.maxAp}`}
+                >
+                  <span className="hud-ap-label">AP</span>
+                  <span className="hud-ap-num">{activeOp.ap}/{activeOp.maxAp}</span>
                   <span className="hud-ap-dots">
                     {Array.from({ length: activeOp.maxAp }).map((_, i) => (
                       <i
@@ -5220,7 +5304,7 @@ export function App() {
                   const triggerDoor = () => {
                     if (disabled) return;
                     pushUndoSnapshot(gameState);
-                    sfx.playClick();
+                    sfx.playHatchToggle();
                     setShowInteractTray(false);
                     setGameState((p) =>
                       p

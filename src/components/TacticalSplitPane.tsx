@@ -959,9 +959,37 @@ export const TacticalSplitRightPane: React.FC<TacticalSplitRightPaneProps> = ({
                 aria-label="当前特工快捷战术动作"
               >
                 <div className="tsp-section-head">
-                  <span className="tsp-section-title">
-                    战术动作 · {activeOp.ap}/{activeOp.maxAp} AP
-                  </span>
+                  <div className="tsp-section-title tsp-actions-title">
+                    <span>战术动作</span>
+                    <span
+                      className={`tsp-ap-badge${
+                        activeOp.ap <= 0 ? ' is-empty' : ''
+                      }`}
+                      aria-label={`剩余行动点 ${activeOp.ap}/${activeOp.maxAp}`}
+                    >
+                      <span className="tsp-ap-pips" aria-hidden="true">
+                        {Array.from(
+                          {
+                            length: Math.min(
+                              5,
+                              Math.max(activeOp.maxAp, activeOp.ap, 1)
+                            ),
+                          },
+                          (_, idx) => (
+                            <span
+                              key={idx}
+                              className={`tsp-ap-pip${
+                                idx < activeOp.ap ? ' is-on' : ''
+                              }`}
+                            />
+                          )
+                        )}
+                      </span>
+                      <strong>
+                        {activeOp.ap}/{activeOp.maxAp} AP
+                      </strong>
+                    </span>
+                  </div>
                   <button
                     type="button"
                     className="tsp-link-btn"

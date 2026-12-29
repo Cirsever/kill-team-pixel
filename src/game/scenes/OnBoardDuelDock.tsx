@@ -45,6 +45,13 @@ function buildWeaponRuleEntries(weapon: WeaponProfile): KtGlossaryEntry[] {
   return entries;
 }
 
+function describeRolledDieOutcome(die: RolledDie): string {
+  if (die.status === 'crit') return `${die.value} 暴击`;
+  if (die.status === 'normal') return `${die.value} 成功`;
+  if (die.status === 'discarded') return `${die.value} 遮蔽弃`;
+  return `${die.value} 未中`;
+}
+
 export interface OnBoardShootingDockProps {
   state: GameState;
   seq: ShootingResolutionState;
@@ -149,6 +156,7 @@ const DOCK_SCOPED_CSS = `
   left: auto;
   bottom: auto;
   transform: none;
+  z-index: 2;
   width: 100%;
   max-height: none;
   box-shadow: none;
@@ -221,6 +229,37 @@ const DOCK_SCOPED_CSS = `
   background: rgba(180, 83, 9, 0.28);
   border-color: rgba(251, 191, 36, 0.55);
   color: #fef3c7;
+}
+.onboard-duel-dock .duel-reroll-result-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.34) 0%, rgba(180, 83, 9, 0.28) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.22);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.onboard-duel-dock .duel-reroll-result-banner.is-rolling {
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fef3c7;
+}
+.onboard-duel-dock .px-d6-cube.is-rerolled-result {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75), 0 0 12px rgba(251, 191, 36, 0.55);
+}
+.onboard-duel-dock .px-d6-wrap.variant-crit .px-d6-cube.is-rerolled-result {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.88), 0 0 14px rgba(251, 191, 36, 0.68);
+}
+.onboard-duel-dock .px-d6-wrap.is-rerolled-result .px-d6-caption {
+  color: #7dd3fc;
 }
 .onboard-duel-dock .duel-weapon-rules-row {
   display: flex;
@@ -756,6 +795,20 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
     () => preferredSmartDiceMode
   );
   const ruleScopeKey = `${seq.attackerId}_${seq.defenderId}_${seq.weapon.id}`;
+  const currentStageKey = `${seq.attackerId}_${seq.defenderId}_${seq.weapon.id}_${seq.stage}`;
+  const [manualHoldStageKey, setManualHoldStageKey] = useState<string | null>(
+    null
+  );
+  const [rerollingState, setRerollingState] = useState<{
+    atkStageKey: string | null;
+    defStageKey: string | null;
+  }>({ atkStageKey: null, defStageKey: null });
+  const [rerollCapture, setRerollCapture] = useState<{
+    stageKey: string;
+    side: 'atk' | 'def';
+    dieId: string;
+    oldValue: number;
+  } | null>(null);
   const [scopedRules, setScopedRules] = useState<{
     key: string;
     stack: KtGlossaryEntry[];
@@ -773,8 +826,14 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   const isReadingRuleCard = ruleStack.length > 0;
   const atkReady = atkDoneKey === atkRollKey || seq.attackDice.length === 0;
   const defReady = defDoneKey === defRollKey || seq.defenseDice.length === 0;
+  const isDieRerolling =
+    rerollingState.atkStageKey === currentStageKey ||
+    rerollingState.defStageKey === currentStageKey;
+  const holdForManualConfirm = manualHoldStageKey === currentStageKey;
 
-  const shootingDecision = evaluateShootingDecisionStep(state, seq);
+  const shootingDecision = evaluateShootingDecisionStep(state, seq, {
+    holdForManualConfirm,
+  });
   const shootingAction = shootingDecision.action;
   const shootingDelayMs = shootingDecision.delayMs;
 
@@ -802,7 +861,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   ]);
 
   useEffect(() => {
-    if (!smartDiceMode || isReadingRuleCard) return;
+    if (!smartDiceMode || isReadingRuleCard || isDieRerolling) return;
     if (
       shootingAction === 'idle' ||
       shootingAction === 'pause_for_attacker' ||
@@ -838,6 +897,7 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
   }, [
     smartDiceMode,
     isReadingRuleCard,
+    isDieRerolling,
     shootingAction,
     shootingDelayMs,
     atkReady,
@@ -1101,6 +1161,115 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
       ? `${atkHitsCount}中${atkCritsCount > 0 ? `(${atkCritsCount}暴)` : ''}`
       : `伤${seq.weapon.dmgNormal}/${seq.weapon.dmgCrit} · ${seq.targeting.distanceInches}"`;
 
+  const handleRerollAtkDie = (dieId: string) => {
+    const prevDie = seq.attackDice.find((d) => d.id === dieId);
+    setManualHoldStageKey(currentStageKey);
+    if (prevDie) {
+      setRerollCapture({
+        stageKey: currentStageKey,
+        side: 'atk',
+        dieId,
+        oldValue: prevDie.value,
+      });
+    }
+    sfx.playRerollDie();
+    onCommandRerollAttackDie(dieId);
+  };
+
+  const handleRerollDefDie = (dieId: string) => {
+    const prevDie = seq.defenseDice.find((d) => d.id === dieId);
+    setManualHoldStageKey(currentStageKey);
+    if (prevDie) {
+      setRerollCapture({
+        stageKey: currentStageKey,
+        side: 'def',
+        dieId,
+        oldValue: prevDie.value,
+      });
+    }
+    sfx.playRerollDie();
+    onCommandRerollDefenseDie(dieId);
+  };
+
+  const activeCapture =
+    rerollCapture && rerollCapture.stageKey === currentStageKey
+      ? rerollCapture
+      : null;
+  const capturedUpdatedDie = activeCapture
+    ? (activeCapture.side === 'atk' ? seq.attackDice : seq.defenseDice).find(
+        (d) => d.id === activeCapture.dieId
+      )
+    : undefined;
+
+  let rerollResultBanner: { text: string; isRolling: boolean } | null = null;
+  if (activeCapture && isDieRerolling) {
+    rerollResultBanner = {
+      text:
+        activeCapture.side === 'atk'
+          ? `重投翻滚中：原 ${activeCapture.oldValue} 点 · 等待新骰面落地...`
+          : `防骰重投翻滚中：原 ${activeCapture.oldValue} 点 · 等待新骰面落地...`,
+      isRolling: true,
+    };
+  } else if (activeCapture && capturedUpdatedDie) {
+    const prefix = activeCapture.side === 'atk' ? '重投结果' : '防骰重投';
+    rerollResultBanner = {
+      text: `${prefix}：${activeCapture.oldValue} → ${describeRolledDieOutcome(
+        capturedUpdatedDie
+      )} · 请核对后手动确认`,
+      isRolling: false,
+    };
+  } else if (
+    seq.stage === 'settled' &&
+    seq.riledSpentInAction &&
+    seq.riledIgnoreRoll !== undefined
+  ) {
+    rerollResultBanner = {
+      text: `激怒掷骰：${seq.riledIgnoreRoll} · 免除 ${
+        seq.riledIgnoredDamage ?? 0
+      } 伤 · 请确认`,
+      isRolling: false,
+    };
+  } else if (seq.stage === 'roll_defense' && seq.attackerRerolled) {
+    const rerolledAtk = seq.attackDice.find((d) => d.rerolled);
+    if (rerolledAtk) {
+      rerollResultBanner = {
+        text: `重投结果：${describeRolledDieOutcome(
+          rerolledAtk
+        )} · 请核对后手动确认`,
+        isRolling: false,
+      };
+    }
+  } else if (seq.stage === 'settled' && seq.defenderRerolled) {
+    const rerolledDef = seq.defenseDice.find((d) => d.rerolled);
+    if (rerolledDef) {
+      rerollResultBanner = {
+        text: `防骰重投：${describeRolledDieOutcome(
+          rerolledDef
+        )} · 请核对后手动确认`,
+        isRolling: false,
+      };
+    }
+  } else if (
+    (seq.stage === 'roll_defense' && seq.luckyGrotUsedAtk) ||
+    (seq.stage === 'settled' && seq.luckyGrotUsedDef)
+  ) {
+    rerollResultBanner = {
+      text: '走运屁精改骰完成 · 请核对骰面后手动确认',
+      isRolling: false,
+    };
+  }
+
+  const hasManualResultToConfirm =
+    (seq.stage === 'roll_defense' &&
+      (seq.attackerRerolled ||
+        Boolean(seq.luckyGrotUsedAtk) ||
+        holdForManualConfirm)) ||
+    (seq.stage === 'settled' &&
+      (seq.defenderRerolled ||
+        Boolean(seq.luckyGrotUsedDef) ||
+        Boolean(seq.riledSpentInAction) ||
+        holdForManualConfirm));
+
   const smartStatusBanner = isReadingRuleCard
     ? { text: '查阅词条规则中 · 自动推进已暂停', isDecision: false }
     : smartDiceMode &&
@@ -1207,6 +1376,18 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
         </div>
       )}
 
+      {rerollResultBanner && (
+        <div
+          className={`duel-reroll-result-banner${
+            rerollResultBanner.isRolling ? ' is-rolling' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <span>{rerollResultBanner.text}</span>
+        </div>
+      )}
+
       {/* 1b. Zero-Icon Clickable Weapon Rules Row + Inline Rule Focus Card */}
       {weaponRuleEntries.length > 0 && (
         <div className="duel-weapon-rules-row" aria-label="武器规则词条">
@@ -1264,9 +1445,16 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
               dice={seq.attackDice}
               expectedCount={seq.expectedAttackDice}
               rollTriggerKey={atkRollKey}
-              canRerollFail={canHumanRerollAtk}
+              canRerollFail={canHumanRerollAtk && !isDieRerolling}
               diceSkinId={atkVfxId}
-              onRerollDie={onCommandRerollAttackDie}
+              onRerollDie={handleRerollAtkDie}
+              onRerollAnimationStateChange={(isRolling) => {
+                setRerollingState((prev) => {
+                  const nextKey = isRolling ? currentStageKey : null;
+                  if (prev.atkStageKey === nextKey) return prev;
+                  return { ...prev, atkStageKey: nextKey };
+                });
+              }}
               onAnimationComplete={() => {
                 setAtkDoneKey(atkRollKey);
                 if (seq.attackDice.some((d) => d.status === 'crit')) {
@@ -1299,9 +1487,16 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
               autoCoverCount={seq.expectedAutoCover}
               piercedCount={seq.piercingApplied}
               rollTriggerKey={defRollKey}
-              canRerollFail={canHumanRerollDef}
+              canRerollFail={canHumanRerollDef && !isDieRerolling}
               diceSkinId={defVfxId}
-              onRerollDie={onCommandRerollDefenseDie}
+              onRerollDie={handleRerollDefDie}
+              onRerollAnimationStateChange={(isRolling) => {
+                setRerollingState((prev) => {
+                  const nextKey = isRolling ? currentStageKey : null;
+                  if (prev.defStageKey === nextKey) return prev;
+                  return { ...prev, defStageKey: nextKey };
+                });
+              }}
               onAnimationComplete={() => setDefDoneKey(defRollKey)}
             />
           </div>
@@ -1349,6 +1544,8 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
               type="button"
               className="duel-chip-btn armed"
               onClick={() => {
+                setManualHoldStageKey(currentStageKey);
+                setRerollCapture(null);
                 sfx.playDiceClatter(1);
                 onTriggerRiledIgnoreShooting!();
               }}
@@ -1362,6 +1559,8 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
               className="duel-chip-btn"
               disabled={humanTeam.cp < 1}
               onClick={() => {
+                setManualHoldStageKey(currentStageKey);
+                setRerollCapture(null);
                 sfx.playStormOrBuff();
                 onTriggerLuckyGrotShooting!(
                   luckyGrotDefReady ? 'defender' : 'attacker'
@@ -1391,6 +1590,10 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
                 disabled={humanTeam.cp < fp.cpCost}
                 title={fp.description}
                 onClick={() => {
+                  setManualHoldStageKey(currentStageKey);
+                  if (isLuckyGrot) {
+                    setRerollCapture(null);
+                  }
                   sfx.playStormOrBuff();
                   if (isLuckyGrot && onTriggerLuckyGrotShooting) {
                     onTriggerLuckyGrotShooting(
@@ -1476,15 +1679,19 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
             id="roll-defense-dice-btn"
             type="button"
             className="duel-cta-primary"
-            disabled={!atkReady}
+            disabled={!atkReady || isDieRerolling}
             onClick={() => {
               setDefDoneKey(null);
               sfx.playDiceClatter(Math.max(1, seq.expectedDefenseDice));
               onRollDefenseDice();
             }}
           >
-            {!atkReady
+            {isDieRerolling
+              ? '重投翻滚中...'
+              : !atkReady
               ? '攻击骰翻滚结算中...'
+              : hasManualResultToConfirm
+              ? `确认重投结果 · 投防方骰 (${seq.expectedDefenseDice} 颗)`
               : `投掷防方骰 (${seq.expectedDefenseDice} 颗)`}
           </button>
         )}
@@ -1494,15 +1701,21 @@ export const OnBoardShootingDock: React.FC<OnBoardShootingDockProps> = ({
             id="confirm-shooting-btn"
             type="button"
             className="duel-cta-primary"
-            disabled={!defReady}
+            disabled={!defReady || isDieRerolling}
             onClick={() => {
               sfx.playShoot(Boolean(seq.weapon.isPlasma));
               onVisualBurst?.('impact', seq.finalCritHits > 0);
               onApplyFinalDamage();
             }}
           >
-            {!defReady
+            {isDieRerolling
+              ? '重投翻滚中...'
+              : !defReady
               ? '防方骰翻滚结算中...'
+              : hasManualResultToConfirm
+              ? netDamageAfterDr > 0
+                ? `确认结果 · 结算伤害 (-${netDamageAfterDr} HP)`
+                : '确认结果 · 结算交火 (0 伤)'
               : netDamageAfterDr > 0
               ? `结算伤害 (-${netDamageAfterDr} HP)`
               : '结算交火 (0 伤)'}
@@ -1539,6 +1752,10 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
     () => preferredSmartDiceMode
   );
   const ruleScopeKey = `${duel.attackerId}_${duel.defenderId}_${duel.attackerWeapon.id}_${duel.defenderWeapon.id}`;
+  const currentMeleeStageKey = `${duel.attackerId}_${duel.defenderId}_${duel.attackerWeapon.id}_${duel.stage}`;
+  const [manualHoldStageKey, setManualHoldStageKey] = useState<string | null>(
+    null
+  );
   const [scopedRules, setScopedRules] = useState<{
     key: string;
     stack: KtGlossaryEntry[];
@@ -1592,8 +1809,11 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
 
   const atkReady = atkDoneKey === matkRollKey || duel.attackerRawRolls.length === 0;
   const defReady = defDoneKey === mdefRollKey || duel.defenderRawRolls.length === 0;
+  const holdForManualConfirm = manualHoldStageKey === currentMeleeStageKey;
 
-  const meleeDecision = evaluateMeleeDecisionStep(state, duel);
+  const meleeDecision = evaluateMeleeDecisionStep(state, duel, {
+    holdForManualConfirm,
+  });
   const meleeAction = meleeDecision.action;
   const meleeDelayMs = meleeDecision.delayMs;
 
@@ -2082,6 +2302,16 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
         </div>
       )}
 
+      {duel.stage === 'roll_defender' && duel.luckyGrotUsedAtk && (
+        <div
+          className="duel-reroll-result-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <span>走运屁精改骰完成 · 请核对攻方骰面后手动确认</span>
+        </div>
+      )}
+
       {/* 1b. Zero-Icon Clickable Melee Weapon Rules Row + Inline Rule Focus Card */}
       {(atkWeaponRuleEntries.length > 0 || defWeaponRuleEntries.length > 0) && (
         <div className="duel-weapon-rules-row" aria-label="近战武器规则词条">
@@ -2235,13 +2465,14 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
             <button
               type="button"
               className="duel-chip-btn"
-              onClick={() =>
+              onClick={() => {
+                setManualHoldStageKey(currentMeleeStageKey);
                 onFlipNobzEngageAndRileMelee!(
                   'attacker',
                   attacker.order === 'conceal',
                   (attacker.riledTokens ?? 0) < 1
-                )
-              }
+                );
+              }}
             >
               {attacker.order === 'conceal' ? '▲ 交战' : ''}
               {(attacker.riledTokens ?? 0) < 1 ? ' 获激怒' : ''}
@@ -2251,13 +2482,14 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
             <button
               type="button"
               className="duel-chip-btn"
-              onClick={() =>
+              onClick={() => {
+                setManualHoldStageKey(currentMeleeStageKey);
                 onFlipNobzEngageAndRileMelee!(
                   'defender',
                   defender.order === 'conceal',
                   (defender.riledTokens ?? 0) < 1
-                )
-              }
+                );
+              }}
             >
               {defender.order === 'conceal' ? '▲ 交战' : ''}
               {(defender.riledTokens ?? 0) < 1 ? ' 获激怒' : ''}
@@ -2271,7 +2503,10 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                 <button
                   type="button"
                   className={`duel-chip-btn ${duel.attackerRiledStrikeArmed ? 'armed' : ''}`}
-                  onClick={() => onToggleMeleeRiledEffect('attacker', 'strike_d3')}
+                  onClick={() => {
+                    setManualHoldStageKey(currentMeleeStageKey);
+                    onToggleMeleeRiledEffect('attacker', 'strike_d3');
+                  }}
                 >
                   {duel.attackerRiledStrikeArmed
                     ? '已装填 · 激怒+1D3重劈'
@@ -2280,7 +2515,10 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                 <button
                   type="button"
                   className={`duel-chip-btn ${duel.attackerRiledIgnoreEnabled ? 'armed' : ''}`}
-                  onClick={() => onToggleMeleeRiledEffect('attacker', 'ignore_1d6')}
+                  onClick={() => {
+                    setManualHoldStageKey(currentMeleeStageKey);
+                    onToggleMeleeRiledEffect('attacker', 'ignore_1d6');
+                  }}
                 >
                   {duel.attackerRiledIgnoreEnabled
                     ? '已装填 · 激怒免伤1D6'
@@ -2296,7 +2534,10 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                 <button
                   type="button"
                   className={`duel-chip-btn ${duel.defenderRiledStrikeArmed ? 'armed' : ''}`}
-                  onClick={() => onToggleMeleeRiledEffect('defender', 'strike_d3')}
+                  onClick={() => {
+                    setManualHoldStageKey(currentMeleeStageKey);
+                    onToggleMeleeRiledEffect('defender', 'strike_d3');
+                  }}
                 >
                   {duel.defenderRiledStrikeArmed
                     ? '已装填 · 迎战+1D3重劈'
@@ -2305,7 +2546,10 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                 <button
                   type="button"
                   className={`duel-chip-btn ${duel.defenderRiledIgnoreEnabled ? 'armed' : ''}`}
-                  onClick={() => onToggleMeleeRiledEffect('defender', 'ignore_1d6')}
+                  onClick={() => {
+                    setManualHoldStageKey(currentMeleeStageKey);
+                    onToggleMeleeRiledEffect('defender', 'ignore_1d6');
+                  }}
                 >
                   {duel.defenderRiledIgnoreEnabled
                     ? '已装填 · 迎战免伤1D6'
@@ -2319,6 +2563,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
               className="duel-chip-btn"
               disabled={humanTeam.cp < 1}
               onClick={() => {
+                setManualHoldStageKey(currentMeleeStageKey);
                 sfx.playStormOrBuff();
                 onTriggerLuckyGrotMelee!(
                   luckyGrotDefReady ? 'defender' : 'attacker'
@@ -2346,6 +2591,7 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
                 disabled={humanTeam.cp < fp.cpCost}
                 title={fp.description}
                 onClick={() => {
+                  setManualHoldStageKey(currentMeleeStageKey);
                   sfx.playStormOrBuff();
                   if (isLuckyGrot && onTriggerLuckyGrotMelee) {
                     onTriggerLuckyGrotMelee(
@@ -2425,6 +2671,8 @@ export const OnBoardMeleeDock: React.FC<OnBoardMeleeDockProps> = ({
           >
             {!atkReady
               ? '攻方骰翻滚中...'
+              : duel.luckyGrotUsedAtk || holdForManualConfirm
+              ? `确认改骰结果 · 投防方骰 (${duel.defExpectedDice} 颗)`
               : `投防方骰 (${duel.defExpectedDice} 颗)`}
           </button>
         )}

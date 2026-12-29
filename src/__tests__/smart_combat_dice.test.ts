@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import smartCombatDiceRaw from '../game/smartCombatDice.ts?raw';
 import onBoardDuelDockRaw from '../game/scenes/OnBoardDuelDock.tsx?raw';
+import pixelDiceRollerRaw from '../components/PixelDiceRoller.tsx?raw';
 import { ALL_ROSTERS } from '../data/factions';
 import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
 import { createInitialGameState } from '../engine/gameLogic';
@@ -283,18 +284,66 @@ describe('evaluateShootingDecisionStep', () => {
     });
   });
 
-  it('auto-advances to defense roll once attacker has already used Command Reroll', () => {
-    const state = buildState({ mode: 'pve', playerCp: 2 });
-    const seq = makeShootingSeq(state, 'player', {
+  it('NEVER auto-skips at roll_defense after human attack Command Reroll, Lucky Grot, or holdForManualConfirm', () => {
+    const state = buildState({ mode: 'pve', playerCp: 0 });
+    const rerolledSeq = makeShootingSeq(state, 'player', {
       stage: 'roll_defense',
       attackerRerolled: true,
       attackDice: [
-        { id: 'd1', value: 1, status: 'fail', rerolled: true },
+        { id: 'd1', value: 6, status: 'crit', rerolled: true },
         { id: 'd2', value: 5, status: 'normal' },
       ],
     });
 
-    expect(evaluateShootingDecisionStep(state, seq)).toEqual({
+    expect(evaluateShootingDecisionStep(state, rerolledSeq)).toEqual({
+      action: 'pause_for_attacker',
+      delayMs: 0,
+      pauseReason: '重投结果待确认',
+    });
+
+    const luckyGrotSeq = makeShootingSeq(state, 'player', {
+      stage: 'roll_defense',
+      attackerRerolled: false,
+      luckyGrotUsedAtk: true,
+      attackDice: [
+        { id: 'd1', value: 6, status: 'crit' },
+        { id: 'd2', value: 5, status: 'normal' },
+      ],
+    });
+    expect(evaluateShootingDecisionStep(state, luckyGrotSeq)).toEqual({
+      action: 'pause_for_attacker',
+      delayMs: 0,
+      pauseReason: '重投结果待确认',
+    });
+
+    const manualHoldSeq = makeShootingSeq(state, 'player', {
+      stage: 'roll_defense',
+      attackerRerolled: false,
+      attackDice: [
+        { id: 'd1', value: 5, status: 'normal' },
+        { id: 'd2', value: 4, status: 'normal' },
+      ],
+    });
+    expect(
+      evaluateShootingDecisionStep(state, manualHoldSeq, {
+        holdForManualConfirm: true,
+      })
+    ).toEqual({
+      action: 'pause_for_attacker',
+      delayMs: 0,
+      pauseReason: '重投结果待确认',
+    });
+
+    // AI attacker with rerolled die in PvE still auto-advances when human defender has 0 CP / no reaction
+    const aiRerolledSeq = makeShootingSeq(state, 'enemy', {
+      stage: 'roll_defense',
+      attackerRerolled: true,
+      attackDice: [
+        { id: 'd1', value: 5, status: 'normal', rerolled: true },
+        { id: 'd2', value: 2, status: 'fail' },
+      ],
+    });
+    expect(evaluateShootingDecisionStep(state, aiRerolledSeq)).toEqual({
       action: 'auto_roll_defense',
       delayMs: 360,
     });
@@ -463,6 +512,106 @@ describe('evaluateShootingDecisionStep', () => {
     expect(step.action).toBe('pause_for_defender');
     expect(step.delayMs).toBe(0);
   });
+
+  it('NEVER auto-skips at settled after human defense reroll, Lucky Grot, Riled 1D6, or holdForManualConfirm (even at 0 damage / 0 CP)', () => {
+    const state = buildState({ mode: 'pve', playerCp: 0, enemyCp: 2 });
+
+    const defRerolledZeroDmg = makeShootingSeq(state, 'enemy', {
+      stage: 'settled',
+      defenderRerolled: true,
+      totalDamage: 0,
+      drSavedDamage: 0,
+      finalNormalHits: 0,
+      finalCritHits: 0,
+      defenseDice: [
+        { id: 'df1', value: 6, status: 'crit', rerolled: true },
+        { id: 'df2', value: 5, status: 'normal' },
+      ],
+    });
+    expect(evaluateShootingDecisionStep(state, defRerolledZeroDmg)).toEqual({
+      action: 'pause_for_defender',
+      delayMs: 0,
+      pauseReason: '重投/减伤结果待确认',
+    });
+
+    const defLuckyGrot = makeShootingSeq(state, 'enemy', {
+      stage: 'settled',
+      defenderRerolled: false,
+      luckyGrotUsedDef: true,
+      totalDamage: 3,
+      drSavedDamage: 0,
+      defenseDice: [{ id: 'df1', value: 5, status: 'normal' }],
+    });
+    expect(evaluateShootingDecisionStep(state, defLuckyGrot)).toEqual({
+      action: 'pause_for_defender',
+      delayMs: 0,
+      pauseReason: '重投/减伤结果待确认',
+    });
+
+    const defRiledSpent = makeShootingSeq(state, 'enemy', {
+      stage: 'settled',
+      defenderRerolled: false,
+      riledSpentInAction: true,
+      riledIgnoreRoll: 4,
+      riledIgnoredDamage: 4,
+      totalDamage: 4,
+      drSavedDamage: 0,
+      defenseDice: [{ id: 'df1', value: 2, status: 'fail' }],
+    });
+    expect(evaluateShootingDecisionStep(state, defRiledSpent)).toEqual({
+      action: 'pause_for_defender',
+      delayMs: 0,
+      pauseReason: '重投/减伤结果待确认',
+    });
+
+    const defManualHold = makeShootingSeq(state, 'enemy', {
+      stage: 'settled',
+      defenderRerolled: false,
+      totalDamage: 0,
+      drSavedDamage: 0,
+      defenseDice: [{ id: 'df1', value: 5, status: 'normal' }],
+    });
+    expect(
+      evaluateShootingDecisionStep(state, defManualHold, {
+        holdForManualConfirm: true,
+      })
+    ).toEqual({
+      action: 'pause_for_defender',
+      delayMs: 0,
+      pauseReason: '重投/减伤结果待确认',
+    });
+
+    // Human attacker firing on AI defender with holdForManualConfirm at settled also pauses
+    const atkManualHold = makeShootingSeq(state, 'player', {
+      stage: 'settled',
+      defenderRerolled: false,
+      totalDamage: 4,
+      drSavedDamage: 0,
+      defenseDice: [{ id: 'df1', value: 1, status: 'fail' }],
+    });
+    expect(
+      evaluateShootingDecisionStep(state, atkManualHold, {
+        holdForManualConfirm: true,
+      })
+    ).toEqual({
+      action: 'pause_for_attacker',
+      delayMs: 0,
+      pauseReason: '重投结果待确认',
+    });
+
+    // AI defender with defenderRerolled in PvE still auto-applies damage cleanly
+    const aiDefRerolled = makeShootingSeq(state, 'player', {
+      stage: 'settled',
+      defenderRerolled: true,
+      totalDamage: 4,
+      drSavedDamage: 0,
+      defenseDice: [{ id: 'df1', value: 2, status: 'fail', rerolled: true }],
+    });
+    expect(evaluateShootingDecisionStep(state, aiDefRerolled)).toEqual({
+      action: 'auto_apply_damage',
+      delayMs: 520,
+    });
+  });
 });
 
 describe('evaluateMeleeDecisionStep', () => {
@@ -514,19 +663,80 @@ describe('evaluateMeleeDecisionStep', () => {
       delayMs: 620,
     });
   });
+
+  it('NEVER auto-skips melee roll_defender after human Lucky Grot or holdForManualConfirm, while AI still auto-advances', () => {
+    const state = buildState({ mode: 'pve', playerCp: 0 });
+
+    const humanLuckyGrot = makeMeleeDuel(state, 'player', {
+      stage: 'roll_defender',
+      finished: false,
+      luckyGrotUsedAtk: true,
+    });
+    expect(evaluateMeleeDecisionStep(state, humanLuckyGrot)).toEqual({
+      action: 'pause_for_resolution',
+      delayMs: 0,
+      pauseReason: '改骰结果待确认',
+    });
+
+    const humanManualHold = makeMeleeDuel(state, 'player', {
+      stage: 'roll_defender',
+      finished: false,
+    });
+    expect(
+      evaluateMeleeDecisionStep(state, humanManualHold, {
+        holdForManualConfirm: true,
+      })
+    ).toEqual({
+      action: 'pause_for_resolution',
+      delayMs: 0,
+      pauseReason: '改骰结果待确认',
+    });
+
+    const aiLuckyGrot = makeMeleeDuel(state, 'enemy', {
+      stage: 'roll_defender',
+      finished: false,
+      luckyGrotUsedAtk: true,
+    });
+    expect(evaluateMeleeDecisionStep(state, aiLuckyGrot)).toEqual({
+      action: 'auto_roll_defender',
+      delayMs: 180,
+    });
+  });
 });
 
-describe('OnBoardDuelDock smart-dice & embedded split-screen wiring', () => {
-  it('exposes embedded inline pane mode, globalThis timers, and rule-card pause safeguard', () => {
+describe('OnBoardDuelDock smart-dice, reroll confirmation & embedded split-screen wiring', () => {
+  it('exposes embedded inline pane z-index fix, reroll confirmation banner, globalThis timers, and rule-card pause safeguard', () => {
     expect(onBoardDuelDockRaw).toContain('embedded?: boolean');
     expect(onBoardDuelDockRaw).toContain('.onboard-duel-dock.is-embedded');
+    expect(onBoardDuelDockRaw).toMatch(
+      /\.onboard-duel-dock\.is-embedded[\s\S]{0,260}z-index:\s*2;/
+    );
     expect(onBoardDuelDockRaw).toContain('evaluateShootingDecisionStep');
     expect(onBoardDuelDockRaw).toContain('evaluateMeleeDecisionStep');
+    expect(onBoardDuelDockRaw).toContain('holdForManualConfirm');
+    expect(onBoardDuelDockRaw).toContain('isDieRerolling');
+    expect(onBoardDuelDockRaw).toContain('duel-reroll-result-banner');
+    expect(onBoardDuelDockRaw).toContain('.px-d6-cube.is-rerolled-result');
+    expect(onBoardDuelDockRaw).toContain('确认重投结果');
+    expect(onBoardDuelDockRaw).toContain('重投翻滚中...');
     expect(onBoardDuelDockRaw).toContain('globalThis.setTimeout');
     expect(onBoardDuelDockRaw).toContain('globalThis.clearTimeout');
     expect(onBoardDuelDockRaw).not.toMatch(/\bwindow\.(?:setTimeout|clearTimeout)\b/);
     expect(onBoardDuelDockRaw).toContain('isReadingRuleCard');
     expect(onBoardDuelDockRaw).toContain('智能快决');
     expect(onBoardDuelDockRaw).toContain('手动分步');
+  });
+
+  it('wires PixelDiceRoller reroll tumble callbacks, is-rerolled-result visuals, and WX-11 globalThis timers', () => {
+    expect(pixelDiceRollerRaw).toContain('onRerollAnimationStateChange');
+    expect(pixelDiceRollerRaw).toContain('is-rerolled-result');
+    expect(pixelDiceRollerRaw).toContain('globalThis.setTimeout');
+    expect(pixelDiceRollerRaw).toContain('globalThis.clearTimeout');
+    expect(pixelDiceRollerRaw).toContain('globalThis.setInterval');
+    expect(pixelDiceRollerRaw).toContain('globalThis.clearInterval');
+    expect(pixelDiceRollerRaw).not.toMatch(/\bwindow\.(?:setTimeout|clearTimeout|setInterval|clearInterval)\b/);
+    expect(pixelDiceRollerRaw).toContain('重投💥');
+    expect(pixelDiceRollerRaw).toContain('重投✓');
+    expect(pixelDiceRollerRaw).toContain('重投✗');
   });
 });

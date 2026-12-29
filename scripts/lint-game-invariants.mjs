@@ -3233,7 +3233,7 @@ export function checkInv25TacticalTerminalAndThreeFormFactorSplit(
   return violations;
 }
 
-/** INV-26: v4.1 Tactical Audio & Adaptive Soundscape (20 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues) */
+/** INV-26: v4.2 Tactical Audio & Adaptive Soundscape (28 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues) */
 export function checkInv26TacticalAudioAndSoundscape(
   audioManifestJson,
   audioFilesByteSizes,
@@ -3244,14 +3244,14 @@ export function checkInv26TacticalAudioAndSoundscape(
   const violations = [];
   const MAX_TOTAL_AUDIO_BYTES = 3_000_000;
   const MIN_ASSET_BYTES = 1024;
-  const EXPECTED_ASSET_COUNT = 20;
+  const EXPECTED_ASSET_COUNT = 28;
 
-  // Sub-check 1: public/audio/manifest.json & 20 stereo MP3 files on disk
+  // Sub-check 1: public/audio/manifest.json & 28 stereo MP3 files on disk
   if (typeof audioManifestJson !== 'string' || audioManifestJson.trim().length === 0) {
     violations.push({
       file: 'public/audio/manifest.json',
       line: 1,
-      detail: 'Missing public/audio/manifest.json for v4.1 tactical audio pack (INV-26)',
+      detail: 'Missing public/audio/manifest.json for v4.2 tactical audio pack (INV-26)',
     });
   } else {
     let parsed = null;
@@ -3396,6 +3396,7 @@ export function checkInv26TacticalAudioAndSoundscape(
   const sfxClean = stripJsCommentsPreservingLines(sfxSrc ?? '');
   const requiredSfxSymbols = [
     { name: 'setSoundscapeState', re: /(?:public\s+|async\s+)?(?:function\s+)?setSoundscapeState\s*\(/ },
+    { name: 'setMapAudioTheme', re: /(?:public\s+|async\s+)?(?:function\s+)?setMapAudioTheme\s*\(/ },
     { name: 'bgmMuted', re: /(?:public\s+)?get\s+bgmMuted\s*\(|\bbgmMuted\s*(?::|=)/ },
     { name: 'setBgmMuted', re: /(?:public\s+|async\s+)?(?:function\s+)?setBgmMuted\s*\(/ },
     { name: 'playPhaseTransition', re: /(?:public\s+|async\s+)?(?:function\s+)?playPhaseTransition\s*\(/ },
@@ -3426,6 +3427,7 @@ export function checkInv26TacticalAudioAndSoundscape(
   const appClean = stripJsCommentsPreservingLines(appSrc ?? '');
   const requiredAppAudioCalls = [
     'setSoundscapeState',
+    'setMapAudioTheme',
     'playTurnReady',
     'playPhaseTransition',
     'playObjectiveCapture',
@@ -3763,7 +3765,7 @@ export function runAllInvariantChecks(repoRoot = DEFAULT_REPO_ROOT, options = {}
     },
     {
       id: 'INV-26',
-      name: 'v4.1 Tactical Audio & Adaptive Soundscape (20 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues)',
+      name: 'v4.2 Tactical Audio & Adaptive Soundscape (28 stereo MP3 manifest, zero-404 standalone guard, sfx engine & App cues)',
       violations: checkInv26TacticalAudioAndSoundscape(
         audioManifestJson,
         audioFilesByteSizes,

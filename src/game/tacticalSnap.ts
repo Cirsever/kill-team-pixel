@@ -74,6 +74,15 @@ export interface QuantizedMoveResult {
   dockedToCover: boolean;
 }
 
+export type MovePlacementMode = 'snap' | 'free';
+
+export interface QuantizeMoveOptions {
+  mode?: MovePlacementMode;
+  anchorSnapRadius?: number;
+  coverDockExtraRange?: number;
+  freeStepInches?: number;
+}
+
 const MAGNETIC_ANCHOR_SNAP_RADIUS_INCHES = 0.75;
 const COVER_DOCK_EXTRA_RANGE_INCHES = 0.45;
 const COVER_DOCK_INSIDE_TOLERANCE_INCHES = 0.15;
@@ -846,14 +855,47 @@ export function quantizeAndSnapMovePoint(
   killzone: KillzoneMap,
   anchors: TacticalSnapAnchor[],
   desiredFloor: FloorLevel = 1,
-  stepInches = 0.5
+  stepInches = 0.5,
+  options?: QuantizeMoveOptions
 ): QuantizedMoveResult {
   const minX = 0.5;
   const maxX = Math.max(minX, killzone.boardWidth - 0.5);
   const minY = 0.5;
   const maxY = Math.max(minY, killzone.boardHeight - 0.5);
 
-  // Priority 1: Magnetic Anchor Snap (within 0.75")
+  if (options?.mode === 'free') {
+    const freeStep =
+      options.freeStepInches !== undefined &&
+      options.freeStepInches > 0 &&
+      Number.isFinite(options.freeStepInches)
+        ? options.freeStepInches
+        : 0.05;
+    const fx = clamp(quantizeCoord(rawX, freeStep), minX, maxX);
+    const fy = clamp(quantizeCoord(rawY, freeStep), minY, maxY);
+    const gridElev: FloorLevel = getVantageBuildingAt(fx, fy, killzone) ? desiredFloor : 1;
+    return {
+      x: fx,
+      y: fy,
+      elevation: gridElev,
+      snappedAnchor: null,
+      dockedToCover: false,
+    };
+  }
+
+  const anchorSnapRadius =
+    options?.anchorSnapRadius !== undefined &&
+    options.anchorSnapRadius >= 0 &&
+    Number.isFinite(options.anchorSnapRadius)
+      ? options.anchorSnapRadius
+      : MAGNETIC_ANCHOR_SNAP_RADIUS_INCHES;
+  const coverDockExtraRange =
+    options?.coverDockExtraRange !== undefined &&
+    options.coverDockExtraRange >= 0 &&
+    Number.isFinite(options.coverDockExtraRange)
+      ? options.coverDockExtraRange
+      : COVER_DOCK_EXTRA_RANGE_INCHES;
+
+  // Priority 1: Magnetic Anchor Snap (default <= 0.75", configurable via options.anchorSnapRadius)
   let nearestAnchor: TacticalSnapAnchor | null = null;
   let nearestAnchorDist = Infinity;
   for (const anchor of anchors) {
@@ -861,7 +903,7 @@ export function quantizeAndSnapMovePoint(
       distPoints(rawX, rawY, anchor.x, anchor.y),
       distPoints(rawX, rawY, anchor.preview.destX, anchor.preview.destY)
     );
-    if (d <= MAGNETIC_ANCHOR_SNAP_RADIUS_INCHES && d < nearestAnchorDist) {
+    if (d <= anchorSnapRadius && d < nearestAnchorDist) {
       nearestAnchorDist = d;
       nearestAnchor = anchor;
     }
@@ -878,7 +920,7 @@ export function quantizeAndSnapMovePoint(
 
   // Priority 2: Real-Base Cover Edge Auto-Docking (light / heavy / wall terrains)
   const baseR = getBaseRadiusInches(mover.template.baseSize);
-  const maxDockOutside = baseR + COVER_DOCK_EXTRA_RANGE_INCHES;
+  const maxDockOutside = baseR + coverDockExtraRange;
   const dockOffset = baseR + COVER_DOCK_FLUSH_MARGIN_INCHES;
   const vantageAtRaw =
     desiredFloor === 2 ? getVantageBuildingAt(rawX, rawY, killzone) : null;

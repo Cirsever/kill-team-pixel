@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import tacticalSnapRaw from '../game/tacticalSnap.ts?raw';
 import { ALL_ROSTERS } from '../data/factions';
 import { CRIT_OPS, KILLZONES, TAC_OPS } from '../data/missions';
-import { createInitialGameState } from '../engine/gameLogic';
+import { createInitialGameState, resolveDropZoneSpot } from '../engine/gameLogic';
 import { distPoints, getBaseRadiusInches } from '../engine/geometry';
 import {
   computeTacticalSnapAnchors,
@@ -394,5 +394,296 @@ describe('v3.5 Tactical Magnetic Snap Anchors & Quantization Engine', () => {
     const forbidden =
       /\b(?:window|document|navigator|wx|fetch|localStorage|sessionStorage)\b|from\s+['"](?:react|[^'"]*(?:cosmetics|platform))['"]/g;
     expect(stripped.match(forbidden)).toBeNull();
+  });
+
+  it('v4.2 quantizeAndSnapMovePoint free mode bypasses magnetic anchors & cover dock with 0.05" precision', () => {
+    const state = buildVolkusFirefightState();
+    const p0 = state.operatives[0];
+    const anchors = computeTacticalSnapAnchors(state, 1);
+    const targetAnchor = anchors[0];
+    expect(targetAnchor).toBeDefined();
+
+    // Right next to a magnetic anchor (0.12" away) -> free mode MUST NOT snap to anchor
+    const freeNearAnchor = quantizeAndSnapMovePoint(
+      targetAnchor.x + 0.12,
+      targetAnchor.y - 0.08,
+      p0,
+      state.killzone,
+      anchors,
+      1,
+      0.5,
+      { mode: 'free', freeStepInches: 0.05 }
+    );
+    expect(freeNearAnchor.snappedAnchor).toBeNull();
+    expect(freeNearAnchor.dockedToCover).toBe(false);
+    expect(freeNearAnchor.x).toBeCloseTo(
+      Math.round((targetAnchor.x + 0.12) * 20) / 20,
+      4
+    );
+    expect(freeNearAnchor.y).toBeCloseTo(
+      Math.round((targetAnchor.y - 0.08) * 20) / 20,
+      4
+    );
+
+    // Right next to a heavy cover wall -> free mode MUST NOT dock to cover edge, rounds to 0.05"
+    const { grot25mm } = buildNobzTestOperatives();
+    const wallKillzone: KillzoneMap = {
+      ...state.killzone,
+      terrains: [
+        {
+          id: 'test_free_wall',
+          name: '自由模式测试墙',
+          trait: 'heavy',
+          x: 8.0,
+          y: 14.0,
+          width: 6.0,
+          height: 1.0,
+          visualStyle: 'ruin_l_wall',
+        },
+      ],
+    };
+    const freeNearWall = quantizeAndSnapMovePoint(
+      11.23,
+      15.67,
+      grot25mm,
+      wallKillzone,
+      [],
+      1,
+      0.5,
+      { mode: 'free', freeStepInches: 0.05 }
+    );
+    expect(freeNearWall.snappedAnchor).toBeNull();
+    expect(freeNearWall.dockedToCover).toBe(false);
+    expect(freeNearWall.x).toBeCloseTo(11.25, 4);
+    expect(freeNearWall.y).toBeCloseTo(15.65, 4);
+  });
+
+  it('v4.2 softer snap mode ({ anchorSnapRadius: 0.45, coverDockExtraRange: 0.28 }) misses at 0.60" and hits at 0.40"', () => {
+    const state = buildVolkusFirefightState();
+    const p0 = state.operatives[0];
+    const anchors = computeTacticalSnapAnchors(state, 1);
+    const targetAnchor = anchors[0];
+    expect(targetAnchor).toBeDefined();
+
+    // 0.60" away from anchor -> legacy default (0.75") snaps, softer snap (0.45") misses!
+    const softMiss = quantizeAndSnapMovePoint(
+      targetAnchor.x + 0.6,
+      targetAnchor.y,
+      p0,
+      state.killzone,
+      [targetAnchor],
+      1,
+      0.5,
+      { mode: 'snap', anchorSnapRadius: 0.45, coverDockExtraRange: 0.28 }
+    );
+    expect(softMiss.snappedAnchor).toBeNull();
+
+    // 0.40" away from anchor -> softer snap (0.45") hits!
+    const softHit = quantizeAndSnapMovePoint(
+      targetAnchor.x + 0.4,
+      targetAnchor.y,
+      p0,
+      state.killzone,
+      [targetAnchor],
+      1,
+      0.5,
+      { mode: 'snap', anchorSnapRadius: 0.45, coverDockExtraRange: 0.28 }
+    );
+    expect(softHit.snappedAnchor?.id).toBe(targetAnchor.id);
+
+    // Cover dock with softer coverDockExtraRange (0.28") vs legacy (0.45") for 25mm base (r = 0.50")
+    const { grot25mm } = buildNobzTestOperatives();
+    const wallKillzone: KillzoneMap = {
+      ...state.killzone,
+      terrains: [
+        {
+          id: 'test_soft_cover',
+          name: '轻吸附测试墙',
+          trait: 'heavy',
+          x: 8.0,
+          y: 14.0,
+          width: 6.0,
+          height: 1.0, // bottom edge at y = 15.0
+          visualStyle: 'ruin_l_wall',
+        },
+      ],
+    };
+    // outBottom = 0.88" -> > 0.50 + 0.28 (0.78"), <= 0.50 + 0.45 (0.95")
+    const softCoverMiss = quantizeAndSnapMovePoint(
+      11.0,
+      15.88,
+      grot25mm,
+      wallKillzone,
+      [],
+      1,
+      0.5,
+      { mode: 'snap', anchorSnapRadius: 0.45, coverDockExtraRange: 0.28 }
+    );
+    expect(softCoverMiss.dockedToCover).toBe(false);
+
+    // outBottom = 0.72" -> <= 0.50 + 0.28 (0.78") -> docks cleanly
+    const softCoverHit = quantizeAndSnapMovePoint(
+      11.0,
+      15.72,
+      grot25mm,
+      wallKillzone,
+      [],
+      1,
+      0.5,
+      { mode: 'snap', anchorSnapRadius: 0.45, coverDockExtraRange: 0.28 }
+    );
+    expect(softCoverHit.dockedToCover).toBe(true);
+  });
+
+  it('v4.2 resolveSpatialMovePreview & resolveSpatialBoardIntent skip tappedMagneticAnchor in free mode', () => {
+    const state = buildVolkusFirefightState();
+    const p0 = state.operatives[0];
+    const openState: GameState = {
+      ...state,
+      killzone: {
+        ...state.killzone,
+        terrains: [],
+        objectives: [],
+      },
+    };
+    const anchors = computeTacticalSnapAnchors(openState, 1);
+    const targetAnchor = anchors[0];
+    expect(targetAnchor).toBeDefined();
+
+    // Slightly offset from anchor on clear ground
+    const tapX = targetAnchor.x + 0.14;
+    const tapY = targetAnchor.y - 0.12;
+
+    const freePreview = resolveSpatialMovePreview(
+      openState,
+      p0,
+      tapX,
+      tapY,
+      1,
+      anchors,
+      'free'
+    );
+    expect(freePreview).not.toBeNull();
+    expect(freePreview!.snappedAnchor).toBeNull();
+    expect(freePreview!.dockedToCover).toBe(false);
+    expect(freePreview!.preview.valid).toBe(true);
+    expect(freePreview!.preview.destX).toBeCloseTo(Math.round(tapX * 20) / 20, 4);
+    expect(freePreview!.preview.destY).toBeCloseTo(Math.round(tapY * 20) / 20, 4);
+
+    // On touch in 'free' mode, tapping right on an anchor MUST stage touch confirm instead of 1-tap anchor snap!
+    const freeTouchIntent = resolveSpatialBoardIntent(
+      openState,
+      tapX,
+      tapY,
+      'touch',
+      null,
+      1,
+      anchors,
+      'free'
+    );
+    expect(freeTouchIntent.type).toBe('stage_touch_move_confirm');
+    if (freeTouchIntent.type === 'stage_touch_move_confirm') {
+      expect(freeTouchIntent.preview.destX).toBeCloseTo(Math.round(tapX * 20) / 20, 4);
+      expect(freeTouchIntent.preview.destY).toBeCloseTo(Math.round(tapY * 20) / 20, 4);
+    }
+
+    // In 'snap' mode, tapping 0.60" from anchor misses tappedMagneticAnchor (tightened to 0.45")
+    const snapMissIntent = resolveSpatialBoardIntent(
+      openState,
+      targetAnchor.x + 0.6,
+      targetAnchor.y,
+      'touch',
+      null,
+      1,
+      [targetAnchor],
+      'snap'
+    );
+    expect(snapMissIntent.type).toBe('stage_touch_move_confirm');
+  });
+
+  it('v4.2 deployment micro-nudge (> 0.25" from selected op center) repositions while <= 0.25" keeps selection', () => {
+    const base = buildVolkusFirefightState();
+    const p0 = { ...base.operatives[0], x: 11.0, y: 28.0 };
+    const p1 = { ...base.operatives[1], x: 6.0, y: 28.0 };
+    const e0 = { ...base.operatives[2], x: 11.0, y: 2.0 };
+    const deployState: GameState = {
+      ...base,
+      phase: 'deployment',
+      deployingSide: 'player',
+      selectedOperativeId: p0.uid,
+      operatives: [p0, p1, e0],
+    };
+
+    // Micro-nudge 0.40" off selected op center (still inside operative hit pad) -> reposition_deployment
+    const microNudge = resolveSpatialBoardIntent(
+      deployState,
+      p0.x + 0.4,
+      p0.y,
+      'mouse',
+      null,
+      1
+    );
+    expect(microNudge).toEqual({
+      type: 'reposition_deployment',
+      x: p0.x + 0.4,
+      y: p0.y,
+    });
+
+    // Click within 0.25" of selected op center -> select_friendly
+    const centerTap = resolveSpatialBoardIntent(
+      deployState,
+      p0.x + 0.15,
+      p0.y - 0.1,
+      'mouse',
+      null,
+      1
+    );
+    expect(centerTap).toEqual({ type: 'select_friendly', opUid: p0.uid });
+
+    // Click a different friendly op -> select_friendly
+    const otherFriendlyTap = resolveSpatialBoardIntent(
+      deployState,
+      p1.x + 0.35,
+      p1.y,
+      'mouse',
+      null,
+      1
+    );
+    expect(otherFriendlyTap).toEqual({ type: 'select_friendly', opUid: p1.uid });
+
+    // Click an enemy op -> inspect_unit
+    const enemyTap = resolveSpatialBoardIntent(
+      deployState,
+      e0.x,
+      e0.y,
+      'mouse',
+      null,
+      1
+    );
+    expect(enemyTap).toEqual({ type: 'inspect_unit', opUid: e0.uid });
+  });
+
+  it('v4.2 resolveDropZoneSpot preserves fine 0.05" micro-adjustments during opening deployment', () => {
+    const base = buildVolkusFirefightState();
+    const p0 = { ...base.operatives[0], x: 11.0, y: 28.0 };
+    const deployState: GameState = {
+      ...base,
+      phase: 'deployment',
+      deployingSide: 'player',
+      killzone: {
+        ...base.killzone,
+        terrains: [],
+      },
+      operatives: [p0],
+    };
+
+    const spot = resolveDropZoneSpot(deployState, p0, 11.24, 27.63);
+    expect(spot.ok).toBe(true);
+    expect(spot.x).toBeCloseTo(11.25, 4);
+    expect(spot.y).toBeCloseTo(27.65, 4);
+
+    // Out of blue 4" drop zone -> rejected
+    const outSpot = resolveDropZoneSpot(deployState, p0, 11.25, 24.5);
+    expect(outSpot.ok).toBe(false);
   });
 });

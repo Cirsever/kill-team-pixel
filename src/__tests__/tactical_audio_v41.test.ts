@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AMBIENT_STEM_IDS,
   AUDIO_ASSET_IDS,
   AUDIO_ASSET_URLS,
   AUDIO_PREFS_STORAGE_KEY,
+  MAP_AMBIENT_STEM_BY_THEME,
   SOUNDSCAPE_MIX_TARGETS,
+  resolveKillzoneAudioTheme,
   sfx,
   type AudioCueId,
   type CosmeticAudioKind,
   type CosmeticAudioPreset,
+  type KillzoneAudioTheme,
   type SoundscapeMode,
 } from '../engine/sfx';
 import { platform, type WebAudioLikeContext, type WxGlobalLike } from '../platform';
@@ -489,15 +493,23 @@ async function readAudioManifestJson(): Promise<string> {
   return fsMod.readFileSync(pathMod.resolve(dir, '../../public/audio/manifest.json'), 'utf8');
 }
 
-describe('v4.1 audio manifest & SFX engine', () => {
-  it('maps all 20 stereo MP3 cues matching public/audio/manifest.json verbatim', async () => {
+describe('v4.1/v4.2 audio manifest & SFX engine', () => {
+  it('maps all 28 stereo MP3 cues matching public/audio/manifest.json verbatim', async () => {
     const manifest = JSON.parse(await readAudioManifestJson()) as {
       totalCount: number;
       assets: Array<{ id: string; url: string }>;
     };
 
-    expect(manifest.totalCount).toBe(20);
-    expect(AUDIO_ASSET_IDS).toHaveLength(20);
+    expect(manifest.totalCount).toBe(28);
+    expect(AUDIO_ASSET_IDS).toHaveLength(28);
+    expect(AMBIENT_STEM_IDS).toEqual([
+      'amb_lobby_terminal',
+      'amb_killzone_base',
+      'amb_map_gallowdark',
+      'amb_map_fenris_rig',
+      'amb_map_armageddon',
+      'amb_combat_pulse',
+    ]);
 
     for (const asset of manifest.assets) {
       expect(AUDIO_ASSET_IDS).toContain(asset.id as AudioCueId);
@@ -586,9 +598,9 @@ describe('v4.1 audio manifest & SFX engine', () => {
     expect(getCompressorCount()).toBe(1);
     expect(oscillators.length).toBeGreaterThanOrEqual(3);
 
-    // Wait for prewarmed 20 MP3 cues to finish fetching & decoding
+    // Wait for prewarmed 28 MP3 cues to finish fetching & decoding
     await flushMicrotasks();
-    expect(fetchMock).toHaveBeenCalledTimes(20);
+    expect(fetchMock).toHaveBeenCalledTimes(28);
 
     // Sample lobby stem should now be running as a loop at gain 0.30
     const lobbyStem = bufferSources.find((s) => s.loop === true);
@@ -684,12 +696,12 @@ describe('v4.1 audio manifest & SFX engine', () => {
     expect(bufferSources[3].playbackRate.value).toBeCloseTo(1.14, 2);
   });
 
-  it('executes all 16+ SFX/cue methods cleanly without throwing on minimal and rich WebAudio mocks', () => {
+  it('executes all 21+ SFX/cue methods cleanly without throwing on minimal and rich WebAudio mocks', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-28T06:00:00.000Z'));
 
     const runFullSurface = () => {
-      const step = () => vi.advanceTimersByTime(40);
+      const step = () => vi.advanceTimersByTime(65);
       sfx.playClick();
       step();
       sfx.playDiceClatter(5);
@@ -726,6 +738,16 @@ describe('v4.1 audio manifest & SFX engine', () => {
       step();
       sfx.playClockWarningTick(true);
       step();
+      sfx.playHatchToggle();
+      step();
+      sfx.playClimbVantage();
+      step();
+      sfx.playRerollDie();
+      step();
+      sfx.playUnitDown();
+      step();
+      sfx.playSnapTick();
+      step();
 
       const presets: CosmeticAudioPreset[] = [
         'standard',
@@ -749,9 +771,13 @@ describe('v4.1 audio manifest & SFX engine', () => {
 
     expect(() => {
       sfx.setSoundscapeState('lobby');
+      sfx.setMapAudioTheme('volkus');
       sfx.setSoundscapeState('battle_deploy');
+      sfx.setMapAudioTheme('gallowdark');
       sfx.setSoundscapeState('battle_firefight');
+      sfx.setMapAudioTheme('fenris_rig');
       sfx.setSoundscapeState('battle_duel_or_endgame');
+      sfx.setMapAudioTheme('armageddon_3');
       runFullSurface();
       sfx.setSoundscapeState('off');
     }).not.toThrow();
@@ -765,10 +791,10 @@ describe('v4.1 audio manifest & SFX engine', () => {
     setGlobal('AudioContext', createAudioContextCtor(() => richCtx));
 
     expect(() => runFullSurface()).not.toThrow();
-    expect(oscillators.length).toBeGreaterThan(25);
-    expect(bufferSources.length).toBeGreaterThan(10);
-    expect(filters.length).toBeGreaterThan(10);
-    expect(panners.length).toBeGreaterThan(3);
+    expect(oscillators.length).toBeGreaterThan(35);
+    expect(bufferSources.length).toBeGreaterThan(14);
+    expect(filters.length).toBeGreaterThan(14);
+    expect(panners.length).toBeGreaterThan(5);
   });
 
   it('auto-starts pending lobby soundscape once unlockOnFirstGesture unlocks WebAudio', () => {
@@ -800,5 +826,250 @@ describe('v4.1 audio manifest & SFX engine', () => {
     unlocked = true;
     listeners.get('pointerdown')?.();
     expect(oscillators.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('resolves KillzoneAudioTheme across Volkus, Gallowdark, Fenris Rig, and Armageddon 1–6 and crossfades active map ambient stems', async () => {
+    // Pure theme resolver coverage
+    expect(resolveKillzoneAudioTheme(undefined)).toBe('volkus');
+    expect(resolveKillzoneAudioTheme(null)).toBe('volkus');
+    expect(resolveKillzoneAudioTheme('')).toBe('volkus');
+    expect(resolveKillzoneAudioTheme('volkus')).toBe('volkus');
+    expect(resolveKillzoneAudioTheme('gallowdark')).toBe('gallowdark');
+    expect(resolveKillzoneAudioTheme(' GALLOWDARK ')).toBe('gallowdark');
+    expect(resolveKillzoneAudioTheme('fenris_rig')).toBe('fenris_rig');
+    expect(resolveKillzoneAudioTheme('armageddon')).toBe('armageddon');
+    for (const n of [2, 3, 4, 5, 6]) {
+      expect(resolveKillzoneAudioTheme(`armageddon_${n}`)).toBe('armageddon');
+    }
+    expect(resolveKillzoneAudioTheme('unknown_sector')).toBe('volkus');
+
+    // Stem routing & crossfade out of inactive map ambient stems
+    setHttpsWebWindow();
+    const { ctx, bufferSources } = createRichMockAudioContext();
+    setGlobal('AudioContext', createAudioContextCtor(() => ctx));
+
+    const urlToCode = new Map<string, number>();
+    const codeToId = new Map<number, AudioCueId>();
+    AUDIO_ASSET_IDS.forEach((id, idx) => {
+      const code = idx + 1;
+      urlToCode.set(AUDIO_ASSET_URLS[id], code);
+      codeToId.set(code, id);
+    });
+
+    vi.mocked(ctx.decodeAudioData!).mockImplementation(async (ab: ArrayBuffer) => {
+      const code = new Uint8Array(ab)[0];
+      return {
+        duration: 13,
+        length: 573300,
+        numberOfChannels: 2,
+        sampleRate: 44100,
+        _cueId: codeToId.get(code),
+      } as unknown as AudioBuffer;
+    });
+
+    setGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([urlToCode.get(url) ?? 0]).buffer,
+      }))
+    );
+
+    sfx.prewarmAudioPack();
+    await flushMicrotasks();
+
+    const getStemSource = (stemId: AudioCueId) =>
+      bufferSources.find(
+        (s) => s.loop && (s.buffer as unknown as { _cueId?: AudioCueId })?._cueId === stemId
+      );
+    const getLastRampTarget = (stemId: AudioCueId): number | undefined => {
+      const src = getStemSource(stemId);
+      if (!src) return undefined;
+      const g = src.connectedTarget as MockGainRecord;
+      const calls = g.gain.linearRampToValueAtTime.mock.calls;
+      return calls.length > 0 ? (calls[calls.length - 1][0] as number) : undefined;
+    };
+
+    // Start battle_firefight on default Volkus
+    expect(sfx.getMapAudioTheme()).toBe('volkus');
+    sfx.setSoundscapeState('battle_firefight');
+    expect(getLastRampTarget('amb_killzone_base')).toBe(0.26);
+    expect(getLastRampTarget('amb_combat_pulse')).toBe(0.22);
+    expect(getStemSource('amb_map_gallowdark')).toBeUndefined();
+    expect(getStemSource('amb_map_fenris_rig')).toBeUndefined();
+    expect(getStemSource('amb_map_armageddon')).toBeUndefined();
+
+    // Switch through Gallowdark -> Fenris Rig -> Armageddon 1..6 -> Volkus
+    const transitions: Array<[string, KillzoneAudioTheme]> = [
+      ['gallowdark', 'gallowdark'],
+      ['fenris_rig', 'fenris_rig'],
+      ['armageddon', 'armageddon'],
+      ['armageddon_4', 'armageddon'],
+      ['armageddon_6', 'armageddon'],
+      ['volkus', 'volkus'],
+    ];
+    for (const [killzoneId, expectedTheme] of transitions) {
+      sfx.setMapAudioTheme(killzoneId);
+      expect(sfx.getMapAudioTheme()).toBe(expectedTheme);
+      const activeStem = MAP_AMBIENT_STEM_BY_THEME[expectedTheme];
+      expect(getLastRampTarget(activeStem)).toBe(0.26);
+      expect(getLastRampTarget('amb_combat_pulse')).toBe(0.22);
+      for (const theme of ['volkus', 'gallowdark', 'fenris_rig', 'armageddon'] as KillzoneAudioTheme[]) {
+        const stem = MAP_AMBIENT_STEM_BY_THEME[theme];
+        if (stem !== activeStem && getStemSource(stem)) {
+          expect(getLastRampTarget(stem)).toBe(0);
+        }
+      }
+    }
+
+    // Switching back to lobby fades out active map & combat stems and brings up lobby terminal
+    sfx.setSoundscapeState('lobby');
+    expect(getLastRampTarget('amb_lobby_terminal')).toBe(0.3);
+    expect(getLastRampTarget('amb_killzone_base')).toBe(0);
+    expect(getLastRampTarget('amb_combat_pulse')).toBe(0);
+  });
+
+  it('differentiates offline procedural fallback bed frequency/filter profiles across all 4 KillzoneAudioThemes', () => {
+    const { ctx, oscillators, filters } = createRichMockAudioContext();
+    setGlobal('AudioContext', createAudioContextCtor(() => ctx));
+
+    sfx.setMapAudioTheme('volkus');
+    sfx.setSoundscapeState('battle_firefight');
+    expect(oscillators).toHaveLength(3);
+    expect(filters).toHaveLength(1);
+
+    const volkusFreq = oscillators[0].frequency.value;
+    const volkusCutoff = filters[0].frequency.value;
+    const volkusQ = filters[0].Q.value;
+    expect(filters[0].type).toBe('lowpass');
+
+    // Gallowdark: tighter metallic resonant drone
+    sfx.setMapAudioTheme('gallowdark');
+    expect(oscillators).toHaveLength(3); // Reuses existing fallback bed without spawning duplicates
+    const gallowdarkFreq = oscillators[0].frequency.value;
+    const gallowdarkQ = filters[0].Q.value;
+    expect(filters[0].type).toBe('bandpass');
+    expect(gallowdarkQ).toBeGreaterThan(volkusQ);
+    expect(gallowdarkFreq).toBeGreaterThan(volkusFreq);
+
+    // Fenris Rig: colder higher airy filter sweep
+    sfx.setMapAudioTheme('fenris_rig');
+    const fenrisFreq = oscillators[0].frequency.value;
+    const fenrisCutoff = filters[0].frequency.value;
+    expect(filters[0].type).toBe('lowpass');
+    expect(fenrisFreq).toBeGreaterThan(gallowdarkFreq);
+    expect(fenrisCutoff).toBeGreaterThan(volkusCutoff);
+
+    // Armageddon: deeper furnace/artillery sub-drone
+    sfx.setMapAudioTheme('armageddon_5');
+    const armageddonFreq = oscillators[0].frequency.value;
+    const armageddonCutoff = filters[0].frequency.value;
+    expect(filters[0].type).toBe('lowpass');
+    expect(armageddonFreq).toBeLessThan(volkusFreq);
+    expect(armageddonCutoff).toBeLessThan(volkusCutoff);
+  });
+
+  it('plays all 5 v4.2 detail cues sample-first, supports minimal-mock DSP fallback, and enforces 60ms debounce on playSnapTick', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-28T06:00:00.000Z'));
+    setHttpsWebWindow();
+
+    const { ctx, bufferSources } = createRichMockAudioContext();
+    setGlobal('AudioContext', createAudioContextCtor(() => ctx));
+
+    const urlToCode = new Map<string, number>();
+    const codeToId = new Map<number, AudioCueId>();
+    AUDIO_ASSET_IDS.forEach((id, idx) => {
+      const code = idx + 1;
+      urlToCode.set(AUDIO_ASSET_URLS[id], code);
+      codeToId.set(code, id);
+    });
+
+    vi.mocked(ctx.decodeAudioData!).mockImplementation(async (ab: ArrayBuffer) => {
+      const code = new Uint8Array(ab)[0];
+      return {
+        duration: 0.35,
+        length: 15435,
+        numberOfChannels: 2,
+        sampleRate: 44100,
+        _cueId: codeToId.get(code),
+      } as unknown as AudioBuffer;
+    });
+
+    setGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([urlToCode.get(url) ?? 0]).buffer,
+      }))
+    );
+
+    sfx.prewarmAudioPack();
+    await flushMicrotasks();
+
+    // Verify all 5 new cues play their exact decoded sample buffers
+    const detailCalls: Array<[() => void, AudioCueId]> = [
+      [() => sfx.playHatchToggle(), 'sfx_door_hatch'],
+      [() => sfx.playClimbVantage(), 'sfx_climb_vantage'],
+      [() => sfx.playRerollDie(), 'sfx_reroll_die'],
+      [() => sfx.playUnitDown(), 'sfx_unit_down'],
+      [() => sfx.playSnapTick(), 'sfx_snap_tick'],
+    ];
+
+    for (const [fn, expectedCueId] of detailCalls) {
+      const before = bufferSources.length;
+      fn();
+      expect(bufferSources).toHaveLength(before + 1);
+      const played = bufferSources[bufferSources.length - 1];
+      expect((played.buffer as unknown as { _cueId?: AudioCueId })?._cueId).toBe(expectedCueId);
+      vi.advanceTimersByTime(70);
+    }
+
+    // Verify 60ms anti-spam debounce on playSnapTick in sample-first mode
+    const beforeSnap = bufferSources.length;
+    sfx.playSnapTick();
+    expect(bufferSources).toHaveLength(beforeSnap + 1);
+
+    vi.advanceTimersByTime(35); // > 30ms default, still < 60ms snap debounce -> MUST be debounced
+    sfx.playSnapTick();
+    expect(bufferSources).toHaveLength(beforeSnap + 1);
+
+    vi.advanceTimersByTime(24); // total 59ms -> still debounced
+    sfx.playSnapTick();
+    expect(bufferSources).toHaveLength(beforeSnap + 1);
+
+    vi.advanceTimersByTime(1); // total 60ms -> fires cleanly again
+    sfx.playSnapTick();
+    expect(bufferSources).toHaveLength(beforeSnap + 2);
+
+    // Verify minimal-mock DSP fallback + 60ms snap debounce offline (no decoded samples)
+    deleteGlobal('window');
+    platform.audio.resetAudioForTest();
+    sfx.resetForTest(false);
+    const { ctx: minimalCtx, oscStarts } = createMinimalMockAudioContext();
+    setGlobal('AudioContext', createAudioContextCtor(() => minimalCtx));
+
+    expect(() => {
+      sfx.playHatchToggle();
+      sfx.playClimbVantage();
+      sfx.playRerollDie();
+      sfx.playUnitDown();
+    }).not.toThrow();
+    const startsBeforeSnap = oscStarts.mock.calls.length;
+    expect(startsBeforeSnap).toBeGreaterThan(0);
+
+    sfx.playSnapTick();
+    const startsAfterFirstSnap = oscStarts.mock.calls.length;
+    expect(startsAfterFirstSnap).toBeGreaterThan(startsBeforeSnap);
+
+    vi.advanceTimersByTime(50);
+    sfx.playSnapTick();
+    expect(oscStarts.mock.calls.length).toBe(startsAfterFirstSnap);
+
+    vi.advanceTimersByTime(15);
+    sfx.playSnapTick();
+    expect(oscStarts.mock.calls.length).toBeGreaterThan(startsAfterFirstSnap);
   });
 });

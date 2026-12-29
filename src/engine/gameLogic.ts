@@ -557,14 +557,14 @@ export function resolveDropZoneSpot(
   const clampedY = Math.max(minY, Math.min(maxY, rawY));
 
   const otherOps = state.operatives.filter((o) => o.uid !== op.uid && o.hp > 0);
-  const radii = [0, 0.55, 1.05, 1.55, 2.1];
+  const radii = [0, 0.18, 0.36, 0.65, 1.05, 1.55];
   const angles = [0, Math.PI, Math.PI / 2, -Math.PI / 2, 0.6, -0.6, 2.5, -2.5];
 
   for (const r of radii) {
     const testAngles = r === 0 ? [0] : angles;
     for (const a of testAngles) {
-      const tx = Math.round(Math.max(minX, Math.min(maxX, clampedX + Math.cos(a) * r)) * 10) / 10;
-      const ty = Math.round(Math.max(minY, Math.min(maxY, clampedY + Math.sin(a) * r)) * 10) / 10;
+      const tx = Math.round(Math.max(minX, Math.min(maxX, clampedX + Math.cos(a) * r)) * 20) / 20;
+      const ty = Math.round(Math.max(minY, Math.min(maxY, clampedY + Math.sin(a) * r)) * 20) / 20;
       const check = isValidStandingSpot(tx, ty, op, state.killzone, otherOps, false);
       if (check.ok) {
         return { ok: true, x: tx, y: ty };
